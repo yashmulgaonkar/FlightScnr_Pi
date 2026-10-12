@@ -1221,5 +1221,13 @@
   "updates.bubble.available": "Mise à jour disponible — touchez pour les notes",
   "settings.opt.map.voyager": "Rue : Voyager",
   "tracked.starts_live": "Démarre lorsque le vol est en direct",
-  "radar.facing.drag": "Glissez pour tourner"
+  "radar.facing.drag": "Glissez pour tourner",
+  "disclaimer.countdown": "Continuer dans {seconds}…",
+  "disclaimer.title": "PAS POUR UN USAGE CRITIQUE DE SÉCURITÉ",
+  "disclaimer.hobby": "C’est un projet de loisir pour les passionnés d’aviation comme vous, uniquement pour le divertissement et la curiosité.",
+  "disclaimer.apis": "Il dépend d’API tierces. Le fonctionnement, la précision et la disponibilité ne sont pas garantis.",
+  "disclaimer.acknowledge": "En continuant, vous reconnaissez ces limites.",
+  "disclaimer.accept": "ACCEPTER",
+  "disclaimer.safety": "N’utilisez pas FlightScnrPi pour des applications critiques de sécurité, la navigation ou toute décision dont dépendent des vies ou des aéronefs.",
+  "disclaimer.remember": "Ne plus afficher"
 }
