@@ -1451,5 +1451,6 @@
   "portal.bluetooth.state.not_paired": "Not paired",
   "audio.error.mpv_missing": "mpv not installed (sudo apt install mpv)",
   "portal.response.settings_write_error": "Could not write settings: {error}",
-  "updates.already_synced": "Install is already in sync."
+  "updates.already_synced": "Install is already in sync.",
+  "radar_hud.aqi": "AQI"
 }

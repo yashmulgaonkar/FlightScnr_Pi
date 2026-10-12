@@ -964,9 +964,9 @@
   "settings.row.alert_emergency": "Riasztás vészhelyzeti transzponderkódra (7700/7600/7500)",
   "settings.row.hide_non_alerted": "Nem riasztott repülőgépek elrejtése a radaron",
   "flight.breadcrumb.follow": "Követés",
-  "radar_hud.channel.speaker": "HANGSZÓRÓ",
-  "radar_hud.channel.chime": "HANGJELZÉS",
-  "radar_hud.channel.alert": "RIASZTÁS",
+  "radar_hud.channel.speaker": "Fő hangerő",
+  "radar_hud.channel.chime": "Óránkénti jelzés",
+  "radar_hud.channel.alert": "Riasztás",
   "radar_hud.channel.atc": "ATC",
   "draw.display_error": "Kijelzőhiba",
   "draw.return_to_radar": "Koppints vagy húzz a radarhoz való visszatéréshez",
@@ -1451,5 +1451,6 @@
   "portal.bluetooth.state.not_paired": "Nincs párosítva",
   "audio.error.mpv_missing": "Az mpv nincs telepítve (sudo apt install mpv)",
   "portal.response.settings_write_error": "A beállítások nem írhatók: {error}",
-  "updates.already_synced": "A telepítés már szinkronban van."
+  "updates.already_synced": "A telepítés már szinkronban van.",
+  "radar_hud.aqi": "AQI"
 }

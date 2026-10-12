@@ -702,7 +702,7 @@
   "nav.footer.prev": "Vorige",
   "nav.footer.next": "Volgende",
   "nav.footer.back": "Terug",
-  "settings.page.hud": "HUD & volume",
+  "settings.page.hud": "HUD en volume",
   "settings.page.options": "Opties",
   "settings.page.layers": "Lagen",
   "settings.page.atc": "ATC",
@@ -964,7 +964,7 @@
   "settings.row.alert_emergency": "Waarschuwen bij noodsquawk (7700/7600/7500)",
   "settings.row.hide_non_alerted": "Niet-gewaarschuwde vliegtuigen verbergen",
   "flight.breadcrumb.follow": "Volgen",
-  "radar_hud.channel.speaker": "Hoofd",
+  "radar_hud.channel.speaker": "Hoofdvolume",
   "radar_hud.channel.chime": "Uurgong",
   "radar_hud.channel.alert": "Waarschuwing",
   "radar_hud.channel.atc": "ATC",
@@ -996,7 +996,7 @@
   "settings.opt.airport_size.small_paved": "Klein (alleen verhard)",
   "settings.opt.airport_size.small": "Alle kleine stripjes",
   "radar_hud.channel.lofi": "LoFi",
-  "radar_hud.floor": "FLOOR",
+  "radar_hud.floor": "MIN. HOOGTE",
   "favourite.saved_default": "Opgeslagen",
   "favourite.title": "Favorieten",
   "lofi.plays_under_atc": "Speelt onder ATC-audio",
@@ -1451,5 +1451,6 @@
   "portal.bluetooth.state.not_paired": "Niet gekoppeld",
   "audio.error.mpv_missing": "mpv niet geïnstalleerd (sudo apt install mpv)",
   "portal.response.settings_write_error": "Instellingen konden niet worden geschreven: {error}",
-  "updates.already_synced": "Installatie is al gesynchroniseerd."
+  "updates.already_synced": "Installatie is al gesynchroniseerd.",
+  "radar_hud.aqi": "AQI"
 }
