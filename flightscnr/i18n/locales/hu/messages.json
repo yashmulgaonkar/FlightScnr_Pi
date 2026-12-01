@@ -1,4 +1,8 @@
 {
+  "settings.fonts.title": "Címkék betűmérete",
+  "settings.fonts.callsign": "Járatszám mérete",
+  "settings.fonts.detail": "Típus/magasság mérete",
+  "settings.fonts.done": "Kész",
   "common.radar": "Radar",
   "common.clock": "Óra",
   "common.forecast": "Előrejelzés",

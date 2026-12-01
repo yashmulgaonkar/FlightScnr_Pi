@@ -1204,6 +1204,7 @@ def targets_json():
 
     return jsonify(
         {
+            "fonts": {kind: settings.radar_font_size(kind) for kind in ("callsign", "detail")},
             "categories": {
                 cat: {
                     "color": _hex(settings.target_color(cat)),
@@ -1240,6 +1241,16 @@ def targets_save():
             return None
 
     data = request.get_json(silent=True) or {}
+    fonts = data.get("fonts", {}) if isinstance(data, dict) else None
+    if not isinstance(fonts, dict):
+        return jsonify({"ok": False}), 400
+    try:
+        sizes = {kind: settings.normalise_radar_font_size(kind, fonts[kind])
+                 for kind in ("callsign", "detail") if kind in fonts}
+    except (TypeError, ValueError, OverflowError):
+        return jsonify({"ok": False}), 400
+    for kind, size in sizes.items():
+        settings.set_radar_font_size(kind, size)
     cats = data.get("categories") or {}
     for cat in settings.TARGET_CATEGORIES:
         entry = cats.get(cat) or {}

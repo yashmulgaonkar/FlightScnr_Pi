@@ -785,7 +785,7 @@ def _draw_grid(surface, *, calibrate: bool = False):
 
 
 def _tag_block_metrics():
-    """Return (block_height, row_offsets) for callsign + smaller type/alt lines."""
+    """Return (block_height, row_offsets) for independently sized callsign/type/alt lines."""
     main_font = draw.load_font(theme.FONT_TAG, bold=True)
     sub_font = draw.load_font(theme.FONT_TAG_SUB, bold=True)
     main_h = main_font.get_height()
@@ -1373,6 +1373,7 @@ def _draw_labels(surface, inner_items, blips, live_ids=None, live_labels=None):
                 sig_text, place.tier, on_right, tuple(leader_color[:3]),
                 place.rect.size, (place.rect.left - x, place.rect.top - y),
                 settings.show_tag_leaders(), _tag_text_shadow_enabled(),
+                theme.FONT_TAG, theme.FONT_TAG_SUB,
             )
             lb = _label_state.get(live_id)
             if lb is None or lb.get("sig") != sig:

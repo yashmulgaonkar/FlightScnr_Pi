@@ -844,6 +844,7 @@ def _atc_output_picker_items() -> list[dict]:
 # --- Targets page: per-category visibility editors -------------------------
 
 TARGETS_ACTIONS = (
+    "tgt_fonts",
     "tgt_plane",
     "tgt_heli",
     "tgt_drone",
@@ -853,6 +854,7 @@ TARGETS_ACTIONS = (
 )
 TARGETS_EDITOR_KINDS = frozenset(TARGETS_ACTIONS)
 _TARGETS_TITLES = {
+    "tgt_fonts": "settings.fonts.title",
     "tgt_plane": "settings.targets.tgt_plane",
     "tgt_heli": "settings.targets.tgt_heli",
     "tgt_drone": "settings.targets.tgt_drone",
@@ -929,6 +931,8 @@ def _tgt_preview_center() -> tuple[int, int]:
 
 
 def _tgt_slider_rows(kind: str) -> list[str]:
+    if kind == "tgt_fonts":
+        return ["callsign", "detail"]
     if kind == "tgt_compass":
         return ["opacity"]
     if kind == "tgt_blip":
@@ -940,6 +944,11 @@ def _tgt_slider_geometry(kind: str, which: str) -> tuple[pygame.Rect, int, int] 
     rows = _tgt_slider_rows(kind)
     if which not in rows:
         return None
+    if kind == "tgt_fonts":
+        track_x, track_w = theme.CENTER_X - theme.s(90), theme.s(180)
+        cy = theme.CENTER_Y + theme.s(25 + 65 * rows.index(which))
+        return pygame.Rect(track_x - theme.s(10), cy - theme.s(12),
+                           track_w + theme.s(20), theme.s(24)), track_x, track_w
     x0, y0, cell = _tgt_grid_origin()
     body_font = _display_font()
     label_w = max(body_font.size(t)[0] for t in ("Size", "Opacity"))
@@ -1001,6 +1010,9 @@ def targets_editor_slider_value_at(kind: str, which: str, x: int) -> int | None:
         return None
     _, track_x, track_w = geom
     t = (x - track_x) / max(1, track_w)
+    if kind == "tgt_fonts":
+        lo, hi = settings.RADAR_FONT_SIZE_MIN, settings.RADAR_FONT_SIZE_MAX
+        return max(lo, min(hi, int(round(lo + t * (hi - lo)))))
     if which == "size":
         lo, hi = settings.TARGET_SIZE_MIN, settings.TARGET_SIZE_MAX
         return _snap5(lo + t * (hi - lo), lo, hi)
@@ -1083,6 +1095,8 @@ def _draw_targets_blip_preview(
 
 def _draw_targets_editor_preview(surface: pygame.Surface, kind: str) -> None:
     """Live glyph under the curved title — mirrors radar rendering."""
+    if kind == "tgt_fonts":
+        return
     cx, cy = _tgt_preview_center()
     color = _tgt_preview_color(kind)
     if kind == "tgt_compass":
@@ -1099,6 +1113,46 @@ def _draw_targets_editor_preview(surface: pygame.Surface, kind: str) -> None:
     aircraft.draw_plane_icon(
         surface, cx, cy, 45.0, color, compact=True, flight=flight,
     )
+
+
+def _draw_font_editor_contents(surface) -> int:
+    """Two direct-size sliders with a preview using the real radar fonts."""
+    from display.round_touch import arc_ui, radar_hud
+    import math as _math
+
+    main = draw.load_font(theme.FONT_TAG, bold=True)
+    detail = draw.load_font(theme.FONT_TAG_SUB, bold=True)
+    preview = [(main, "UAL123", theme.GRID), (detail, "B738", theme.TAG_TYPE),
+               (detail, "12 000 ft", theme.TAG_ALT_ASCEND)]
+    height = sum(font.get_height() + theme.s(3) for font, _, _ in preview)
+    y = theme.CENTER_Y - theme.s(65) - height // 2
+    for font, text, color in preview:
+        image = font.render(text, True, color)
+        surface.blit(image, image.get_rect(midtop=(theme.CENTER_X, y)))
+        y += image.get_height() + theme.s(3)
+    font = _display_font()
+    for which in ("callsign", "detail"):
+        hit, x, width = _tgt_slider_geometry("tgt_fonts", which)
+        value = settings.radar_font_size(which)
+        label = font.render(tr(f"settings.fonts.{which}"), True, theme.LABEL)
+        surface.blit(label, label.get_rect(midbottom=(theme.CENTER_X, hit.centery - theme.s(13))))
+        percent = 100 * (value - settings.RADAR_FONT_SIZE_MIN) / (settings.RADAR_FONT_SIZE_MAX - settings.RADAR_FONT_SIZE_MIN)
+        draw.draw_slider(surface, x, hit.centery, width, percent)
+        image = font.render(str(value), True, theme.MUTED)
+        surface.blit(image, image.get_rect(midleft=(x + width + theme.s(12), hit.centery)))
+    radius = _tgt_title_arc_r()
+    mid = _math.pi / 2
+    half = theme.s(40) / radius
+    radar_hud._draw_curved_white_pill(surface, theme.CENTER_X, theme.CENTER_Y,
+                                    radius, mid, theme.s(30), (14, 58, 24, 240),
+                                    arc_a0=mid-half, arc_a1=mid+half)
+    font = draw.load_font(theme.s(12), bold=True)
+    arc_ui.blit_arc_items(surface, [font.render(c, True, theme.SWEEP) for c in tr("settings.fonts.done")],
+                          r=radius, mid=mid, bottom=True, cx=theme.CENTER_X, cy=theme.CENTER_Y)
+    hit = pygame.Rect(0, 0, theme.s(100), theme.s(46))
+    hit.center = (theme.CENTER_X, theme.CENTER_Y + radius)
+    _atc_picker_hits.append(("close", "", hit))
+    return 0
 
 
 def _draw_targets_editor(surface, kind: str) -> int:
@@ -1127,6 +1181,8 @@ def _draw_targets_editor(surface, kind: str) -> int:
         cx=theme.CENTER_X, cy=theme.CENTER_Y,
     )
 
+    if kind == "tgt_fonts":
+        return _draw_font_editor_contents(surface)
     _draw_targets_editor_preview(surface, kind)
 
     # Swatch grid: Auto cell + the crayon palette.
@@ -1262,6 +1318,9 @@ def targets_apply_segment(kind: str, value: str) -> None:
 
 
 def targets_apply_slider(kind: str, which: str, value: int, *, persist: bool) -> None:
+    if kind == "tgt_fonts":
+        settings.set_radar_font_size(which, value, persist=persist)
+        return
     if which == "size":
         if kind == "tgt_blip":
             settings.set_blip_size_pct(value, persist=persist)

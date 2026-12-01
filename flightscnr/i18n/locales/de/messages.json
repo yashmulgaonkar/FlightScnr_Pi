@@ -1,4 +1,8 @@
 {
+  "settings.fonts.title": "Beschriftungsschrift",
+  "settings.fonts.callsign": "Flugnummerngröße",
+  "settings.fonts.detail": "Typ-/Höhengröße",
+  "settings.fonts.done": "Fertig",
   "common.radar": "Radar",
   "common.clock": "Uhr",
   "common.forecast": "Vorhersage",

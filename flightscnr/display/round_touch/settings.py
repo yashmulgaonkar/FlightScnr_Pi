@@ -11,6 +11,7 @@
 
 import json
 import logging
+import math
 import os
 import re
 
@@ -548,6 +549,8 @@ _defaults = {
     "tgt_heli_color": "",
     "tgt_drone_color": "",
     "tgt_vessel_color": "",
+    "radar_callsign_font_size": 12,
+    "radar_detail_font_size": 11,
     "tgt_plane_size": 100,
     "tgt_heli_size": 100,
     "tgt_drone_size": 100,
@@ -1442,6 +1445,8 @@ except OSError:
 def _settings_snapshot(state: dict) -> tuple:
     """Comparable tuple of portal-synced settings."""
     return (
+        state.get("radar_callsign_font_size", 12),
+        state.get("radar_detail_font_size", 11),
         state.get("scale_index"),
         state.get("distance_units"),
         state.get("unit_preset"),
@@ -2034,6 +2039,44 @@ def set_target_color(cat: str, rgb, *, persist: bool = True) -> None:
     if cat not in TARGET_CATEGORIES:
         return
     _rmw_save({f"tgt_{cat}_color": _rgb_str(rgb)})
+
+
+RADAR_FONT_SIZE_MIN = 5
+RADAR_FONT_SIZE_MAX = 24
+_RADAR_FONT_DEFAULTS = {"callsign": 12, "detail": 11}
+
+
+def normalise_radar_font_size(kind: str, value) -> int:
+    if kind not in _RADAR_FONT_DEFAULTS or isinstance(value, bool):
+        raise ValueError("Invalid radar font size")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Radar font size must be finite")
+    return max(RADAR_FONT_SIZE_MIN, min(RADAR_FONT_SIZE_MAX, int(round(number))))
+
+
+def radar_font_size(kind: str) -> int:
+    default = _RADAR_FONT_DEFAULTS[kind]
+    try:
+        return normalise_radar_font_size(kind, _state.get(f"radar_{kind}_font_size", default))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def apply_radar_font_sizes() -> None:
+    theme.set_tag_font_sizes(radar_font_size("callsign"), radar_font_size("detail"))
+
+
+def set_radar_font_size(kind: str, value, *, persist: bool = True) -> None:
+    global _disk_synced
+    value = normalise_radar_font_size(kind, value)
+    key = f"radar_{kind}_font_size"
+    if persist:
+        _rmw_save({key: value})
+    else:
+        _state[key] = value
+        _disk_synced = False
+    apply_radar_font_sizes()
 
 
 def target_size_pct(cat: str) -> int:
@@ -3684,6 +3727,7 @@ def set_clock_timeout_s(value: int):
 
 
 def apply_theme_colors():
+    apply_radar_font_sizes()
     palette = color_presets.palette_from_rgb(*custom_theme_rgb())
     theme.GRID = palette["grid"]
     theme.CROSSHAIR = palette.get("crosshair", palette["grid"])

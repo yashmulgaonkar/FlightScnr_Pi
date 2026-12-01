@@ -4924,7 +4924,18 @@ document.addEventListener("DOMContentLoaded", () => {
         html += colorRow("tgt_blip");
         html += rangeRow("tgt_blip_size", "portal.targets.size", "Size", 50, 150, 100);
         html += rangeRow("tgt_blip_opacity", "portal.targets.opacity", "Opacity", 20, 100, 100);
+        html += '<p data-i18n="settings.fonts.title" style="margin:.9rem 0 .2rem;font-weight:600"></p>';
+        html += '<label for="radar_callsign_font_size"><span data-i18n="settings.fonts.callsign"></span> <span id="radar_callsign_font_size_label">12</span></label>';
+        html += '<input id="radar_callsign_font_size" type="range" min="5" max="24" step="1" value="12">';
+        html += '<label for="radar_detail_font_size"><span data-i18n="settings.fonts.detail"></span> <span id="radar_detail_font_size_label">11</span></label>';
+        html += '<input id="radar_detail_font_size" type="range" min="5" max="24" step="1" value="11">';
         body.innerHTML = html;
+        for (const kind of ["callsign", "detail"]) {
+            const input = $("radar_" + kind + "_font_size");
+            input.addEventListener("input", () => {
+                $(input.id + "_label").textContent = input.value;
+            });
+        }
 
         function syncColorEnabled(id) {
             const auto = $(id + "_auto"), color = $(id + "_color");
@@ -4967,6 +4978,11 @@ document.addEventListener("DOMContentLoaded", () => {
                     setRange("tgt_" + cat + "_size", c.size ?? 100);
                     if ($("tgt_" + cat + "_form")) $("tgt_" + cat + "_form").value = c.form || "icon";
                 }
+                for (const kind of ["callsign", "detail"]) {
+                    const value = (d.fonts || {})[kind] ?? (kind === "callsign" ? 12 : 11);
+                    $("radar_" + kind + "_font_size").value = String(value);
+                    $("radar_" + kind + "_font_size_label").textContent = String(value);
+                }
                 const cp = d.compass || {};
                 setColor("tgt_compass", cp.color || "");
                 setRange("tgt_compass_opacity", cp.opacity ?? 100);
@@ -4980,7 +4996,10 @@ document.addEventListener("DOMContentLoaded", () => {
         load();
         const btn = $("btn-targets");
         if (btn) btn.addEventListener("click", async () => {
-            const payload = {categories: {}, compass: {}, blip: {}};
+            const payload = {categories: {}, compass: {}, blip: {}, fonts: {
+                callsign: Number($("radar_callsign_font_size").value),
+                detail: Number($("radar_detail_font_size").value),
+            }};
             for (const [cat] of CATS) {
                 payload.categories[cat] = {
                     color: getColor("tgt_" + cat),

@@ -1,4 +1,8 @@
 {
+  "settings.fonts.title": "Label fonts",
+  "settings.fonts.callsign": "Flight number size",
+  "settings.fonts.detail": "Type/altitude size",
+  "settings.fonts.done": "Done",
   "common.radar": "Radar",
   "common.clock": "Clock",
   "common.forecast": "Forecast",

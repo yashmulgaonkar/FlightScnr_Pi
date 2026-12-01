@@ -1,4 +1,8 @@
 {
+  "settings.fonts.title": "Police des étiquettes",
+  "settings.fonts.callsign": "Taille du numéro de vol",
+  "settings.fonts.detail": "Taille du type/altitude",
+  "settings.fonts.done": "Terminé",
   "common.radar": "Radar",
   "common.clock": "Horloge",
   "common.forecast": "Prévisions",
