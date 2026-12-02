@@ -39,6 +39,7 @@ BEACON_URL = "https://api.beacondb.net/v1/geolocate"
 IP_URL = "http://ip-api.com/json/?fields=status,message,lat,lon"
 HEADERS = {"User-Agent": "FlightScnr-Pi/1.0 (+https://github.com/yashmulgaonkar/FlightScnr_Pi)"}
 LOOKUP_INTERVAL = 15 * 60
+RECENT_WIFI_AGE = 30 * 60
 MIN_INTERVAL = 60
 PROBE_INTERVAL = 30
 MAX_BODY = 16384
@@ -92,6 +93,11 @@ def _locked(path):
 
 
 def _write(data, path):
+    data = dict(data)
+    fix = _validated_fix(data.get("auto_location"))
+    if fix:
+        data["auto_location"] = dict(data["auto_location"],
+                                     lat=round(fix["lat"], 4), lon=round(fix["lon"], 4))
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(os.path.abspath(path)),
@@ -269,9 +275,10 @@ def _strongest(aps):
 
 def parse_nmcli(text):
     aps = []
-    for line in text.splitlines():
-        fields = _fields(line)
-        if len(fields) != 4:
+    rows = [_fields(line) for line in text.splitlines()]
+    connected = {fields[0].lower() for fields in rows if len(fields) == 4 and fields[3] == "*"}
+    for fields in rows:
+        if len(fields) != 4 or fields[0].lower() in connected:
             continue
         try:
             quality = int(fields[1])
@@ -282,13 +289,13 @@ def parse_nmcli(text):
     return _strongest(aps)
 
 
-def parse_iwlist(text):
+def parse_iwlist(text, *, connected=""):
     aps = []
     for cell in re.split(r"\bCell\s+\d+\s+-\s+", text)[1:]:
         mac = re.search(r"Address:\s*([0-9a-fA-F:]{17})", cell)
         ssid = re.search(r'ESSID:"([^"\n]*)"', cell)
         signal = re.search(r"Signal level[=:]\s*(-?\d+)\s*dBm", cell)
-        if mac and ssid and signal:
+        if mac and ssid and signal and mac[1].lower() != connected.lower():
             aps.append(_usable_ap(mac[1], ssid[1], signal[1]))
     return _strongest(aps)
 
@@ -315,9 +322,19 @@ def scan_wifi():
                     return parse_nmcli(proc.stdout)
             except (OSError, subprocess.SubprocessError):
                 pass
+            # Identify the connected AP before using the legacy scanner. Fail
+            # closed if neither tool can tell us, rather than disclose it.
+            link = subprocess.run(["iw", "dev", iface, "link"], capture_output=True,
+                                  text=True, timeout=4, check=False)
+            if link.returncode != 0:
+                return []
+            match = re.search(r"Connected to ([0-9a-fA-F:]{17})", link.stdout)
+            if not match and "Not connected" not in link.stdout:
+                return []
+            connected = match[1] if match else ""
             proc = subprocess.run(["iwlist", iface, "scan"], capture_output=True,
                                   text=True, timeout=15, check=False)
-            return parse_iwlist(proc.stdout) if proc.returncode == 0 else []
+            return parse_iwlist(proc.stdout, connected=connected) if proc.returncode == 0 else []
     except (OSError, subprocess.SubprocessError, TimeoutError):
         return []
 
@@ -370,7 +387,7 @@ def _request_json(method, url, **kwargs):
         return data
 
 
-def lookup(*, cancelled=lambda: False):
+def lookup(*, cancelled=lambda: False, allow_ip=True):
     aps = scan_wifi()
     if cancelled():
         return None
@@ -385,7 +402,7 @@ def lookup(*, cancelled=lambda: False):
                     return fix
         except (requests.RequestException, KeyError, TypeError, ValueError, OverflowError):
             pass
-    if cancelled():
+    if cancelled() or not allow_ip:
         return None
     try:
         data = _request_json("GET", IP_URL)
@@ -406,6 +423,15 @@ def _update(generation, updates):
         return True
 
 
+def _recent_wifi_fix(state):
+    fix = _validated_fix(state.get("auto_location"))
+    try:
+        age = time.time() - float(state["auto_location"]["updated_at"])
+        return bool(fix and fix["provider"] == "beacondb" and 0 <= age < RECENT_WIFI_AGE)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def worker_once():
     global _last_attempt, _last_network, _last_generation, _blocked_until, _failures
     state = read_state()
@@ -423,7 +449,7 @@ def worker_once():
     if not _update(generation, {"checking_at": time.time()}):
         return False
     try:
-        fix = lookup(cancelled=lambda: not generation_active(generation))
+        fix = lookup(cancelled=lambda: not generation_active(generation), allow_ip=not _recent_wifi_fix(state))
     except RateLimited as exc:
         _blocked_until = max(_blocked_until, now + exc.retry_after)
         fix = None

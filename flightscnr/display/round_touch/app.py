@@ -2494,7 +2494,10 @@ class RoundTouchDisplay:
             if choice in ("manual", "wifi"):
                 from config import manual_location_home
                 from utilities import wifi_location
-                wifi_location.set_mode(choice, fallback=manual_location_home())
+                if choice == "wifi":
+                    self._system_confirm = "location_wifi"
+                else:
+                    wifi_location.set_mode(choice, fallback=manual_location_home())
                 info.invalidate_atc_labels()
             return
         if kind == "favourite":
@@ -4887,6 +4890,12 @@ class RoundTouchDisplay:
 
     def _execute_system_action(self, action: str):
         """Run reboot / shutdown / app restart / Wi-Fi setup after confirmation."""
+        if action == "location_wifi":
+            from config import manual_location_home
+            from utilities import wifi_location
+            wifi_location.set_mode("wifi", fallback=manual_location_home())
+            info.invalidate_atc_labels()
+            return
         if action == "wifi_setup":
             if wifi_setup_util.skip_requested():
                 logger.info("Start Wi-Fi setup ignored — FLIGHTSCNR_SKIP_WIFI_SETUP set")

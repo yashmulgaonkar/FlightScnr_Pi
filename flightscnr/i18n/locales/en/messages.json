@@ -3,7 +3,7 @@
   "location.mode.manual": "Manual",
   "location.mode.wifi": "Wi-Fi automatic",
   "location.mode.row": "Location: {value}",
-  "location.help": "Automatic mode sends nearby Wi-Fi network names, IDs and signal strengths to beaconDB. If unavailable, IP-API provides an approximate location over HTTP. No API key is needed. Saved manual locations remain available.",
+  "location.help": "Automatic mode sends nearby Wi-Fi names, IDs and signals to beaconDB over HTTPS, excluding the connected router/hotspot. beaconDB also sees your public IP. When no Wi-Fi fix is less than 30 minutes old, IP-API can provide an approximate location over unencrypted HTTP. Manual locations remain available.",
   "location.save": "Save location source",
   "location.refresh": "Locate now",
   "location.manual_center": "Manual radar center (lat, lon)",
@@ -1189,5 +1189,9 @@
   "portal.display.pixel_shift.hint": "Pixel shift: nudges the whole picture by a pixel or two on a slow cycle so static elements do not sit on the same pixels for hours. Same as Settings → Display on the device.",
   "settings.row.pixel_shift": "Burn-In Protection",
   "settings.row.pixel_shift_every": "Shift Every › {value} min",
-  "settings.picker.pixel_shift_every": "Shift every"
+  "settings.picker.pixel_shift_every": "Shift every",
+  "location.consent.title": "Enable Wi-Fi location?",
+  "location.consent.detail": "Send nearby Wi-Fi names, IDs and signals to beaconDB (HTTPS)? Your connected hotspot is excluded. Providers see your public IP. Without a recent Wi-Fi fix, IP-API uses unencrypted HTTP. Estimates may be inaccurate.",
+  "location.consent.cancel": "Cancel",
+  "location.consent.enable": "Enable"
 }

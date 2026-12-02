@@ -46,7 +46,7 @@ def test_disabled_mode_makes_no_requests_or_threads(monkeypatch):
 
 
 def test_nmcli_escaped_fields_optouts_hidden_addresses_and_duplicates():
-    text = r'''00\:11\:22\:33\:44\:55:90:Example\: router:*
+    text = r'''00\:11\:22\:33\:44\:55:90:Example\: router:
 00\:11\:22\:33\:44\:55:60:Example\: router:
 10\:11\:22\:33\:44\:66:70:Other:
 20\:11\:22\:33\:44\:77:99:Private_nomap:
@@ -243,12 +243,13 @@ def test_iwlist_fallback_has_timeouts_and_no_sudo(monkeypatch):
     monkeypatch.setattr(loc, "_radio_busy", lambda: False)
     run = mock.Mock(side_effect=[
         SimpleNamespace(returncode=1, stdout=""),
+        SimpleNamespace(returncode=0, stdout="Not connected."),
         SimpleNamespace(returncode=0, stdout='Cell 01 - Address: 00:11:22:33:44:55\nSignal level=-45 dBm\nESSID:"Example"'),
     ])
     monkeypatch.setattr(loc.subprocess, "run", run)
     assert REAL_SCAN()[0]["ssid"] == "Example"
     assert run.call_args.args[0][0] == "iwlist"
-    assert all(call.kwargs["timeout"] == 15 for call in run.call_args_list)
+    assert all(call.kwargs["timeout"] in (4, 15) for call in run.call_args_list)
     assert all("sudo" not in call.args[0] for call in run.call_args_list)
 
 
@@ -423,3 +424,90 @@ def test_boolean_accuracy_is_not_a_one_meter_fix(monkeypatch):
         {"status":"success","lat":40,"lon":-105},
     ]))
     assert loc.lookup()["provider"] == "ip-api"
+
+def test_connected_ap_is_excluded_even_if_duplicated():
+    text = r"00\:11\:22\:33\:44\:55:90:Own:*" + "\n" + r"00\:11\:22\:33\:44\:55:80:Own:" + "\n" + r"10\:11\:22\:33\:44\:66:70:Other:"
+    assert [ap["macAddress"] for ap in loc.parse_nmcli(text)] == [APS[1]["macAddress"]]
+
+
+def test_persisted_automatic_coordinates_are_rounded(monkeypatch):
+    loc.set_mode("wifi")
+    monkeypatch.setattr(loc, "lookup", lambda **_: {"lat": 40.1234567, "lon": -105.2345678, "accuracy_m": 25, "provider": "beacondb"})
+    assert loc.worker_once()
+    assert loc.read_state()["auto_location"]["lat"] == 40.1235
+
+
+def test_lookup_can_suppress_ip_fallback(monkeypatch):
+    request = mock.Mock(side_effect=ValueError("unavailable"))
+    monkeypatch.setattr(loc, "_request_json", request)
+    assert loc.lookup(allow_ip=False) is None
+    assert request.call_count == 1
+
+
+def test_worker_retains_recent_wifi_fix_on_provider_error(monkeypatch):
+    loc.set_mode("wifi")
+    loc._update(loc.read_state()["generation"], {"auto_location": {"lat": 40, "lon": -105, "accuracy_m": 25, "provider": "beacondb", "updated_at": loc.time.time()}})
+    request = mock.Mock(side_effect=ValueError("unavailable"))
+    monkeypatch.setattr(loc, "_request_json", request)
+    assert not loc.worker_once()
+    assert loc.status()["provider"] == "beacondb"
+    assert request.call_count == 1
+
+
+def test_settings_backup_omits_automatic_fix_and_consent(tmp_path):
+    from utilities import settings_backup
+    state = {"lat": 10.1234567, "lon": 20, "mode": "wifi", "generation": "secret", "checking_at": 123,
+             "auto_location": {"lat": 40.1234567, "lon": -105, "updated_at": 123}}
+    path = tmp_path / "location.json"
+    path.write_text(json.dumps(state), encoding="utf-8")
+    data = settings_backup.collect_user_settings(data_dir=str(tmp_path))["settings"]["location"]
+    assert data == {"lat": 10.1234567, "lon": 20, "mode": "manual"}
+    assert json.loads(path.read_text())["mode"] == "wifi"
+    payload = {"format": settings_backup.FORMAT_ID, "version": 1, "settings": {"location": state}}
+    settings_backup.apply_user_settings(payload, data_dir=str(tmp_path))
+    assert json.loads(path.read_text()) == data
+
+
+def test_device_wifi_choice_requires_confirmation(monkeypatch):
+    from display.round_touch import app as app_mod
+    display = object.__new__(app_mod.RoundTouchDisplay)
+    display._system_confirm = None
+    display._apply_list_picker_choice("location_source", "wifi")
+    assert loc.mode() == "manual"
+    assert display._system_confirm == "location_wifi"
+    display._execute_system_action("location_wifi")
+    assert loc.mode() == "wifi"
+
+
+@pytest.mark.parametrize("age, expected", [(1799, True), (1800, False), (3600, False), (-1, False)])
+def test_recent_wifi_fix_age_limit(age, expected):
+    state = {"auto_location": {"lat": 40, "lon": -105, "accuracy_m": 25, "provider": "beacondb", "updated_at": loc.time.time() - age}}
+    assert loc._recent_wifi_fix(state) is expected
+
+
+def test_legacy_scan_excludes_connected_ap(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from utilities import wifi_setup
+    monkeypatch.setattr(wifi_setup, "_radio_lock", lambda **_: nullcontext())
+    monkeypatch.setattr(loc, "_radio_busy", lambda: False)
+    scan = 'Cell 01 - Address: 00:11:22:33:44:55\nSignal level=-43 dBm\nESSID:"Own"\nCell 02 - Address: 10:11:22:33:44:66\nSignal level=-50 dBm\nESSID:"Other"'
+    run = mock.Mock(side_effect=[
+        SimpleNamespace(returncode=1, stdout=""),
+        SimpleNamespace(returncode=0, stdout="Connected to 00:11:22:33:44:55 (on wlan0)"),
+        SimpleNamespace(returncode=0, stdout=scan),
+    ])
+    monkeypatch.setattr(loc.subprocess, "run", run)
+    assert [ap["macAddress"] for ap in REAL_SCAN()] == [APS[1]["macAddress"]]
+
+
+def test_legacy_scan_fails_closed_when_connected_ap_unknown(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from utilities import wifi_setup
+    monkeypatch.setattr(wifi_setup, "_radio_lock", lambda **_: nullcontext())
+    monkeypatch.setattr(loc, "_radio_busy", lambda: False)
+    run = mock.Mock(side_effect=[SimpleNamespace(returncode=1, stdout=""), SimpleNamespace(returncode=0, stdout="unexpected")])
+    monkeypatch.setattr(loc.subprocess, "run", run)
+    assert REAL_SCAN() == []
+    assert run.call_count == 2

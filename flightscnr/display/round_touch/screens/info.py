@@ -326,6 +326,7 @@ _system_confirm_buttons: list[tuple[str, pygame.Rect]] = []
 
 # (title key, detail key) per action; translated at draw time.
 _SYSTEM_CONFIRM_COPY = {
+    "location_wifi": ("location.consent.title", "location.consent.detail"),
     "reboot": ("settings.confirm.reboot.title", "settings.confirm.reboot.detail"),
     "shutdown": ("settings.confirm.shutdown.title", "settings.confirm.shutdown.detail"),
     "restart": ("settings.confirm.restart.title", "settings.confirm.restart.detail"),
@@ -1803,7 +1804,18 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     body_font = draw.load_font(theme.s(12))
     btn_font = draw.load_font(theme.s(13), bold=True)
     title = title_font.render(title_text, True, theme.LABEL)
-    detail = body_font.render(detail_text, True, theme.HINT)
+    max_detail_w = int(theme.VISIBLE_RADIUS * 1.6) - theme.s(32)
+    lines, line = [], ""
+    for word in detail_text.split():
+        candidate = (line + " " + word).strip()
+        if line and body_font.size(candidate)[0] > max_detail_w:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    lines.append(line)
+    details = [body_font.render(text, True, theme.HINT) for text in lines]
+    detail_h = len(details) * body_font.get_linesize()
 
     pad_x = theme.s(16)
     pad_y = theme.s(14)
@@ -1812,13 +1824,13 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     btn_gap = theme.s(10)
     btn_w = theme.s(110)
     row_w = btn_w * 2 + btn_gap
-    content_w = max(title.get_width(), detail.get_width(), row_w)
+    content_w = max(title.get_width(), max(item.get_width() for item in details), row_w)
     panel_w = min(content_w + pad_x * 2, int(theme.VISIBLE_RADIUS * 1.6))
     panel_h = (
         pad_y
         + title.get_height()
         + gap
-        + detail.get_height()
+        + detail_h
         + theme.s(16)
         + btn_h
         + pad_y
@@ -1836,7 +1848,9 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     y = panel_rect.top + pad_y
     surface.blit(title, title.get_rect(midtop=(theme.CENTER_X, y)))
     y += title.get_height() + gap
-    surface.blit(detail, detail.get_rect(midtop=(theme.CENTER_X, y)))
+    for detail in details:
+        surface.blit(detail, detail.get_rect(midtop=(theme.CENTER_X, y)))
+        y += body_font.get_linesize()
     y = panel_rect.bottom - pad_y - btn_h
 
     cancel_rect = pygame.Rect(0, 0, btn_w, btn_h)
@@ -1850,7 +1864,7 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     pygame.draw.rect(
         surface, theme.GRID, cancel_rect, max(1, theme.s(1)), border_radius=theme.s(8)
     )
-    cancel_label = btn_font.render("Cancel", True, theme.LABEL)
+    cancel_label = btn_font.render(tr("location.consent.cancel") if action == "location_wifi" else "Cancel", True, theme.LABEL)
     surface.blit(cancel_label, cancel_label.get_rect(center=cancel_rect.center))
 
     confirm_fill = _SYSTEM_BTN_DANGER_FILL if danger else _SYSTEM_BTN_FILL
@@ -1863,7 +1877,7 @@ def draw_system_confirm_popup(surface, action: str) -> None:
         max(1, theme.s(2)),
         border_radius=theme.s(8),
     )
-    confirm_text = "OK" if action.startswith("renderer_") else "Confirm"
+    confirm_text = tr("location.consent.enable") if action == "location_wifi" else ("OK" if action.startswith("renderer_") else "Confirm")
     confirm_label = btn_font.render(confirm_text, True, theme.LABEL)
     surface.blit(confirm_label, confirm_label.get_rect(center=confirm_rect.center))
 
