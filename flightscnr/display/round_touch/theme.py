@@ -19,14 +19,7 @@ except ImportError:
         return 720
 
 
-try:
-    from config import RADAR_TAG_FONT_SCALE as _CONFIG_TAG_FONT_SCALE
-except ImportError:
-    _CONFIG_TAG_FONT_SCALE = 1.0
-
-# Multiplier for radar target tags only. Range-ring distance labels use plain
-# s() so they stay a fixed reference when tags are resized.
-TAG_FONT_SCALE = float(_CONFIG_TAG_FONT_SCALE)
+_TAG_FONT_SIZES = (12, 11)
 
 
 _S_CACHE: dict[float, int] = {}
@@ -42,11 +35,6 @@ def s(value: float) -> int:
     result = max(1, int(round(value * SCALE)))
     _S_CACHE[value] = result
     return result
-
-
-def tag_s(value: float) -> int:
-    """s() for radar tag metrics, scaled by RADAR_TAG_FONT_SCALE."""
-    return max(1, int(round(value * SCALE * TAG_FONT_SCALE)))
 
 
 def _apply_framebuffer_side(side: int) -> None:
@@ -94,16 +82,16 @@ def _apply_framebuffer_side(side: int) -> None:
     FONT_CARDINAL = s(15)
     FONT_CARDINAL_DIAG = s(15)
     # Radar callsign / type / alt tags (aircraft + vessels) — keep compact.
-    FONT_TAG = tag_s(12)
-    FONT_TAG_SUB = tag_s(11)
+    FONT_TAG = s(_TAG_FONT_SIZES[0])
+    FONT_TAG_SUB = s(_TAG_FONT_SIZES[1])
     # Range-ring distance labels ("1mi", "20mi") — fixed, so resizing tags
     # leaves the scale reference alone.
     FONT_SCALE_LABEL = s(12)
     # Row spacing for the tag block. These scale with the fonts, otherwise the
     # floors pin the block height and shrinking the text buys no space back.
-    TAG_ROW_TUCK = tag_s(4)
-    TAG_ROW_STEP_MAIN_MIN = tag_s(9)
-    TAG_ROW_STEP_SUB_MIN = tag_s(8)
+    TAG_ROW_TUCK = s(4 * min(_TAG_FONT_SIZES[0] / 12, _TAG_FONT_SIZES[1] / 11))
+    TAG_ROW_STEP_MAIN_MIN = s(9 * _TAG_FONT_SIZES[0] / 12)
+    TAG_ROW_STEP_SUB_MIN = s(8 * _TAG_FONT_SIZES[1] / 11)
 
 
 def set_framebuffer_side(side: int) -> None:
@@ -122,15 +110,13 @@ def set_framebuffer_side(side: int) -> None:
         pass
 
 
-def set_tag_font_scale(value: float) -> None:
-    """Resize radar target tags at runtime.
-
-    config validates RADAR_TAG_FONT_SCALE at startup; this is the entry point
-    for experimenting and for tests, so it only guards against a useless value.
-    """
-    global TAG_FONT_SCALE
-    TAG_FONT_SCALE = max(0.1, float(value))
-    _apply_framebuffer_side(SIZE)
+def set_tag_font_sizes(callsign: int, detail: int) -> None:
+    """Set direct layout sizes; only physical screen resolution scales them."""
+    global _TAG_FONT_SIZES
+    sizes = (max(1, int(callsign)), max(1, int(detail)))
+    if sizes != _TAG_FONT_SIZES:
+        _TAG_FONT_SIZES = sizes
+        _apply_framebuffer_side(SIZE)
 
 
 _apply_framebuffer_side(square_framebuffer_side())

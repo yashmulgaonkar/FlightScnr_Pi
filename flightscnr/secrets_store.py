@@ -53,6 +53,7 @@ MANAGED_KEYS = (
 # Non-secret keys from config.h that should become env vars when unset.
 CONFIG_H_SETTINGS = MANAGED_KEYS + (
     "SHOW_AIRLINE_LOGOS",
+    # Legacy: read once to migrate to the label font-size settings.
     "RADAR_TAG_FONT_SCALE",
     "RADAR_RIM_STYLE",
     "VESSEL_SHORT_TAGS",

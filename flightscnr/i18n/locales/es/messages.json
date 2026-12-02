@@ -1,4 +1,8 @@
 {
+  "settings.fonts.title": "Fuentes de etiquetas",
+  "settings.fonts.callsign": "Tamaño del número de vuelo",
+  "settings.fonts.detail": "Tamaño de tipo/altitud",
+  "settings.fonts.done": "Listo",
   "common.radar": "Radar",
   "common.clock": "Reloj",
   "common.forecast": "Pronóstico",

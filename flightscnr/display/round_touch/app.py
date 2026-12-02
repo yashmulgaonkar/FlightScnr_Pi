@@ -6378,6 +6378,11 @@ class RoundTouchDisplay:
     def _apply_reloaded_settings(self):
         """Apply settings written by another process (e.g. web portal)."""
         changed = settings.reload_changed_keys()
+        if changed and changed <= {"radar_callsign_font_size", "radar_detail_font_size"}:
+            # Font controls are presentation-only; avoid map/weather requests.
+            radar.invalidate_frame_layer()
+            self._safe_draw()
+            return
         if changed and changed <= {"display_language", "date_format"}:
             # Locale-only changes are presentation state. Never invalidate map,
             # forecast, or provider caches and never spend Tomorrow.io quota.

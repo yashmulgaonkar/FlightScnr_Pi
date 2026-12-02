@@ -11,6 +11,7 @@
 
 import json
 import logging
+import math
 import os
 import re
 
@@ -548,6 +549,8 @@ _defaults = {
     "tgt_heli_color": "",
     "tgt_drone_color": "",
     "tgt_vessel_color": "",
+    "radar_callsign_font_size": 12,
+    "radar_detail_font_size": 11,
     "tgt_plane_size": 100,
     "tgt_heli_size": 100,
     "tgt_drone_size": 100,
@@ -802,8 +805,45 @@ def _ensure_height_band(state: dict | None = None) -> bool:
     return changed
 
 
+_LEGACY_TAG_SCALE_ENV = "RADAR_TAG_FONT_SCALE"
+
+
+def _legacy_tag_font_sizes() -> tuple[int, int] | None:
+    """Label sizes derived from the removed RADAR_TAG_FONT_SCALE multiplier.
+
+    Read once when settings have no label font sizes yet, so devices that set the
+    old multiplier keep their tag size after upgrading. None when unset or invalid.
+    Defined above _load(), which runs at import time.
+    """
+    raw = (os.environ.get(_LEGACY_TAG_SCALE_ENV) or "").strip()
+    if not raw:
+        return None
+    try:
+        scale = float(raw)
+    except ValueError:
+        return None
+    if not (math.isfinite(scale) and 0.5 <= scale <= 2.0):
+        return None
+
+    def clamp(value: float) -> int:
+        return max(5, min(24, int(round(value))))
+
+    return clamp(12 * scale), clamp(11 * scale)
+
+
+def _apply_legacy_tag_font_sizes(state: dict) -> bool:
+    """Seed label font sizes from RADAR_TAG_FONT_SCALE. True when applied."""
+    legacy = _legacy_tag_font_sizes()
+    if legacy is None:
+        return False
+    state["radar_callsign_font_size"], state["radar_detail_font_size"] = legacy
+    logger.info("Migrated RADAR_TAG_FONT_SCALE to label font sizes %d/%d", *legacy)
+    return True
+
+
 def _seed_from_env(state: dict) -> None:
     """First-run defaults from /etc/flightscnr.env (not applied after settings are saved)."""
+    _apply_legacy_tag_font_sizes(state)
     try:
         from config import DISTANCE_UNITS, MIN_HEIGHT, MAX_HEIGHT, SEARCH_RADIUS_NM
         from display.round_touch import map_bg, scale
@@ -990,6 +1030,14 @@ def _load():
         state["max_height_ft"] = _snap_max_height(state["max_height_ft"])
     if _ensure_height_band(state):
         migrated = True
+    if "radar_callsign_font_size" not in data and "radar_detail_font_size" not in data:
+        if _apply_legacy_tag_font_sizes(state):
+            migrated = True
+    elif (os.environ.get(_LEGACY_TAG_SCALE_ENV) or "").strip():
+        logger.warning(
+            "RADAR_TAG_FONT_SCALE is no longer used; set label fonts in "
+            "Setup > Targets > Label fonts or the portal Targets section"
+        )
     if "distance_miles" in data and "distance_units" not in data:
         state["distance_units"] = "mi" if data.get("distance_miles") else "km"
         migrated = True
@@ -1442,6 +1490,8 @@ except OSError:
 def _settings_snapshot(state: dict) -> tuple:
     """Comparable tuple of portal-synced settings."""
     return (
+        state.get("radar_callsign_font_size", 12),
+        state.get("radar_detail_font_size", 11),
         state.get("scale_index"),
         state.get("distance_units"),
         state.get("unit_preset"),
@@ -2034,6 +2084,44 @@ def set_target_color(cat: str, rgb, *, persist: bool = True) -> None:
     if cat not in TARGET_CATEGORIES:
         return
     _rmw_save({f"tgt_{cat}_color": _rgb_str(rgb)})
+
+
+RADAR_FONT_SIZE_MIN = 5
+RADAR_FONT_SIZE_MAX = 24
+_RADAR_FONT_DEFAULTS = {"callsign": 12, "detail": 11}
+
+
+def normalise_radar_font_size(kind: str, value) -> int:
+    if kind not in _RADAR_FONT_DEFAULTS or isinstance(value, bool):
+        raise ValueError("Invalid radar font size")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Radar font size must be finite")
+    return max(RADAR_FONT_SIZE_MIN, min(RADAR_FONT_SIZE_MAX, int(round(number))))
+
+
+def radar_font_size(kind: str) -> int:
+    default = _RADAR_FONT_DEFAULTS[kind]
+    try:
+        return normalise_radar_font_size(kind, _state.get(f"radar_{kind}_font_size", default))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def apply_radar_font_sizes() -> None:
+    theme.set_tag_font_sizes(radar_font_size("callsign"), radar_font_size("detail"))
+
+
+def set_radar_font_size(kind: str, value, *, persist: bool = True) -> None:
+    global _disk_synced
+    value = normalise_radar_font_size(kind, value)
+    key = f"radar_{kind}_font_size"
+    if persist:
+        _rmw_save({key: value})
+    else:
+        _state[key] = value
+        _disk_synced = False
+    apply_radar_font_sizes()
 
 
 def target_size_pct(cat: str) -> int:
@@ -3684,6 +3772,7 @@ def set_clock_timeout_s(value: int):
 
 
 def apply_theme_colors():
+    apply_radar_font_sizes()
     palette = color_presets.palette_from_rgb(*custom_theme_rgb())
     theme.GRID = palette["grid"]
     theme.CROSSHAIR = palette.get("crosshair", palette["grid"])

@@ -1,4 +1,8 @@
 {
+  "settings.fonts.title": "Labellettertypen",
+  "settings.fonts.callsign": "Grootte vluchtnummer",
+  "settings.fonts.detail": "Grootte type/hoogte",
+  "settings.fonts.done": "Gereed",
   "common.radar": "Radar",
   "common.clock": "Klok",
   "common.forecast": "Verwachting",
