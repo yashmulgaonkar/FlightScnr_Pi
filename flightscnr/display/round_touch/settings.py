@@ -805,8 +805,45 @@ def _ensure_height_band(state: dict | None = None) -> bool:
     return changed
 
 
+_LEGACY_TAG_SCALE_ENV = "RADAR_TAG_FONT_SCALE"
+
+
+def _legacy_tag_font_sizes() -> tuple[int, int] | None:
+    """Label sizes derived from the removed RADAR_TAG_FONT_SCALE multiplier.
+
+    Read once when settings have no label font sizes yet, so devices that set the
+    old multiplier keep their tag size after upgrading. None when unset or invalid.
+    Defined above _load(), which runs at import time.
+    """
+    raw = (os.environ.get(_LEGACY_TAG_SCALE_ENV) or "").strip()
+    if not raw:
+        return None
+    try:
+        scale = float(raw)
+    except ValueError:
+        return None
+    if not (math.isfinite(scale) and 0.5 <= scale <= 2.0):
+        return None
+
+    def clamp(value: float) -> int:
+        return max(5, min(24, int(round(value))))
+
+    return clamp(12 * scale), clamp(11 * scale)
+
+
+def _apply_legacy_tag_font_sizes(state: dict) -> bool:
+    """Seed label font sizes from RADAR_TAG_FONT_SCALE. True when applied."""
+    legacy = _legacy_tag_font_sizes()
+    if legacy is None:
+        return False
+    state["radar_callsign_font_size"], state["radar_detail_font_size"] = legacy
+    logger.info("Migrated RADAR_TAG_FONT_SCALE to label font sizes %d/%d", *legacy)
+    return True
+
+
 def _seed_from_env(state: dict) -> None:
     """First-run defaults from /etc/flightscnr.env (not applied after settings are saved)."""
+    _apply_legacy_tag_font_sizes(state)
     try:
         from config import DISTANCE_UNITS, MIN_HEIGHT, MAX_HEIGHT, SEARCH_RADIUS_NM
         from display.round_touch import map_bg, scale
@@ -993,6 +1030,14 @@ def _load():
         state["max_height_ft"] = _snap_max_height(state["max_height_ft"])
     if _ensure_height_band(state):
         migrated = True
+    if "radar_callsign_font_size" not in data and "radar_detail_font_size" not in data:
+        if _apply_legacy_tag_font_sizes(state):
+            migrated = True
+    elif (os.environ.get(_LEGACY_TAG_SCALE_ENV) or "").strip():
+        logger.warning(
+            "RADAR_TAG_FONT_SCALE is no longer used; set label fonts in "
+            "Setup > Targets > Label fonts or the portal Targets section"
+        )
     if "distance_miles" in data and "distance_units" not in data:
         state["distance_units"] = "mi" if data.get("distance_miles") else "km"
         migrated = True

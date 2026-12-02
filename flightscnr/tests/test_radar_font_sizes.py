@@ -145,3 +145,52 @@ def test_font_only_reload_does_not_refresh_providers(monkeypatch):
     invalidated.assert_called_once()
     display._safe_draw.assert_called_once()
     provider.assert_not_called()
+
+
+def _write_settings(data):
+    with open(settings.SETTINGS_PATH, "w") as f:
+        json.dump(data, f)
+
+
+def test_legacy_scale_migrates_once_and_is_saved(monkeypatch):
+    monkeypatch.setenv("RADAR_TAG_FONT_SCALE", "1.4")
+    _write_settings({"atc_mount": "keep-this"})
+    state = settings._load()
+    assert state["radar_callsign_font_size"] == 17
+    assert state["radar_detail_font_size"] == 15
+    saved = json.loads(open(settings.SETTINGS_PATH).read())
+    assert saved["radar_callsign_font_size"] == 17
+    assert saved["radar_detail_font_size"] == 15
+    assert saved["atc_mount"] == "keep-this"
+
+
+def test_legacy_scale_seeds_a_fresh_install(monkeypatch):
+    monkeypatch.setenv("RADAR_TAG_FONT_SCALE", "0.6")
+    state = settings._load()
+    assert state["radar_callsign_font_size"] == 7
+    assert state["radar_detail_font_size"] == 7
+
+
+def test_saved_sizes_win_over_legacy_scale(monkeypatch, caplog):
+    monkeypatch.setenv("RADAR_TAG_FONT_SCALE", "1.4")
+    _write_settings({"radar_callsign_font_size": 9, "radar_detail_font_size": 8})
+    with caplog.at_level("WARNING", logger="flightscnr.display"):
+        state = settings._load()
+    assert state["radar_callsign_font_size"] == 9
+    assert state["radar_detail_font_size"] == 8
+    assert "RADAR_TAG_FONT_SCALE is no longer used" in caplog.text
+
+
+@pytest.mark.parametrize("raw", ["abc", "3.0", "0.1", "nan", "inf", ""])
+def test_invalid_legacy_scale_keeps_defaults(monkeypatch, raw):
+    monkeypatch.setenv("RADAR_TAG_FONT_SCALE", raw)
+    _write_settings({"atc_mount": "keep-this"})
+    state = settings._load()
+    assert state["radar_callsign_font_size"] == 12
+    assert state["radar_detail_font_size"] == 11
+
+
+def test_legacy_scale_still_flows_from_config_h():
+    import secrets_store
+
+    assert "RADAR_TAG_FONT_SCALE" in secrets_store.CONFIG_H_SETTINGS
