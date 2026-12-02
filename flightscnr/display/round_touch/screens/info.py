@@ -128,6 +128,7 @@ OPTIONS_ACTIONS = (
     "airline_filter",
     "map_style",
     "vfr_opacity",
+    "location_source",
 )
 # Overlay toggles + traffic mode + alert filters (may need a light swipe).
 LAYERS_ACTIONS = (
@@ -236,6 +237,7 @@ LIST_PICKER_KINDS = frozenset(
         "channel",
         "output",
         "favourite",
+        "location_source",
         "range",
         "units",
         "rotate",
@@ -277,6 +279,7 @@ _LIST_PICKER_TITLES = {
     "channel": "settings.picker.channel",
     "output": "settings.picker.output",
     "favourite": "settings.picker.favourite",
+    "location_source": "location.mode.title",
     "range": "settings.picker.range",
     "units": "settings.picker.units",
     "rotate": "settings.picker.rotate",
@@ -540,6 +543,10 @@ def _build_settings_picker_items(kind: str) -> list[dict]:
             settings.date_format(),
             lambda order: tr(f"settings.date_order.{order}"),
         )
+    if kind == "location_source":
+        from utilities import wifi_location
+        return _enum_picker_items(("manual", "wifi"), wifi_location.mode(),
+                                  lambda value: tr("location.mode." + value))
     if kind == "favourite":
         from utilities import favourite_locations
 
@@ -3232,6 +3239,7 @@ def _options_row_labels() -> list[str]:
     from utilities import favourite_locations
 
     fav = favourite_locations.active_label()
+    from utilities import wifi_location
     return [
         tr("settings.row.traffic_labels", value=settings.traffic_labels_label()),
         tr("settings.row.aircraft_id", value=settings.aircraft_tag_id_label()),
@@ -3243,6 +3251,7 @@ def _options_row_labels() -> list[str]:
         tr("settings.row.airline_filter", value=settings.airline_filter_label()),
         tr("settings.row.basemap", value=settings.map_style_label()),
         "",  # VFR opacity slider
+        tr("location.mode.row", value=wifi_location.mode_label()),
     ]
 
 

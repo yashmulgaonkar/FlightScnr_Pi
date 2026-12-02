@@ -461,6 +461,35 @@ def tracked_lookup():
     return jsonify(result)
 
 
+@app.get("/location/source/json")
+def location_source_json():
+    from utilities import wifi_location
+    data = wifi_location.status()
+    return jsonify({**data, "message": wifi_location.status_label(data)})
+
+
+@app.post("/location/source")
+def location_source_save():
+    from config import manual_location_home
+    from utilities import wifi_location
+    from i18n import tr
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get("mode") not in ("manual", "wifi"):
+        return jsonify({"ok": False}), 400
+    wifi_location.set_mode(data["mode"], fallback=manual_location_home())
+    reload_location_override()
+    return jsonify({"ok": True, "mode": data["mode"], "message": tr("location.saved")})
+
+
+@app.post("/location/refresh")
+def location_refresh():
+    from utilities import wifi_location
+    from i18n import tr
+    if not wifi_location.request_refresh():
+        return jsonify({"ok": False}), 409
+    return jsonify({"ok": True, "message": tr("location.refresh.queued")}), 202
+
+
 @app.get("/location/json")
 def location_json():
     reload_location_override()
