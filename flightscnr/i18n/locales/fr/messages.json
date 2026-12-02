@@ -1,4 +1,21 @@
 {
+  "location.mode.title": "Location source",
+  "location.mode.manual": "Manual",
+  "location.mode.wifi": "Wi-Fi automatic",
+  "location.mode.row": "Location: {value}",
+  "location.help": "Automatic mode sends nearby Wi-Fi names, IDs and signals to beaconDB over HTTPS, excluding the connected router/hotspot. beaconDB also sees your public IP. When no Wi-Fi fix is less than 30 minutes old, IP-API can provide an approximate location over unencrypted HTTP. Manual locations remain available.",
+  "location.save": "Save location source",
+  "location.refresh": "Locate now",
+  "location.manual_center": "Manual radar center (lat, lon)",
+  "location.saved": "Location source saved.",
+  "location.refresh.queued": "Location check requested; updates run in the background.",
+  "location.status.manual": "Using manual coordinates.",
+  "location.status.searching": "Looking up location…",
+  "location.status.wifi": "Wi-Fi: {lat}, {lon} (±{accuracy} m)",
+  "location.status.ip": "Approximate IP location: {lat}, {lon}",
+  "location.status.cached": "Using last known location: {lat}, {lon}",
+  "location.status.waiting": "Waiting for a location estimate.",
+  "location.status.failed": "Lookup failed; keeping the previous location.",
   "settings.fonts.title": "Police des étiquettes",
   "settings.fonts.callsign": "Taille du numéro de vol",
   "settings.fonts.detail": "Taille du type/altitude",
@@ -1172,5 +1189,9 @@
   "portal.display.pixel_shift.hint": "Décalage de pixels : déplace toute l'image d'un ou deux pixels selon un cycle lent pour que les éléments fixes ne restent pas des heures sur les mêmes pixels. Identique à Réglages → Affichage sur l'appareil.",
   "settings.row.pixel_shift": "Protection contre le marquage",
   "settings.row.pixel_shift_every": "Décaler toutes les › {value} min",
-  "settings.picker.pixel_shift_every": "Décaler toutes les"
+  "settings.picker.pixel_shift_every": "Décaler toutes les",
+  "location.consent.title": "Enable Wi-Fi location?",
+  "location.consent.detail": "Send nearby Wi-Fi names, IDs and signals to beaconDB (HTTPS)? Your connected hotspot is excluded. Providers see your public IP. Without a recent Wi-Fi fix, IP-API uses unencrypted HTTP. Estimates may be inaccurate.",
+  "location.consent.cancel": "Cancel",
+  "location.consent.enable": "Enable"
 }

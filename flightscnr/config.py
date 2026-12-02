@@ -111,6 +111,8 @@ OPENWATERS_AIS_API_KEY = os.environ.get("OPENWATERS_AIS_API_KEY", "")
 
 # --- Location (zone + home) ---
 LOCATION_HOME, ZONE_HOME, LOCATION_SOURCE = _resolve_location()
+_CONFIGURED_HOME = tuple(LOCATION_HOME)
+_CONFIGURED_SOURCE = LOCATION_SOURCE
 SEARCH_RADIUS_NM = float(os.environ.get("SEARCH_RADIUS_NM", "15"))
 ADSB_ENABLED = _bool(os.environ.get("ADSB_ENABLED", "True"))
 # Local dump1090-fa / readsb / tar1090 JSON feed (empty URL disables even if ENABLED).
@@ -245,16 +247,9 @@ def _apply_home(lat: float, lon: float, source: str | None = None) -> bool:
 
 
 def _save_location_file(lat: float, lon: float):
-    os.makedirs(os.path.dirname(LOCATION_FILE), exist_ok=True)
-    payload = {"lat": lat, "lon": lon}
-    tmp_path = LOCATION_FILE + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, indent=2)
-    os.replace(tmp_path, LOCATION_FILE)
-    try:
-        os.chmod(LOCATION_FILE, 0o666)
-    except OSError:
-        pass
+    # Share the auto-location writer's lock and cancel outstanding estimates.
+    from utilities import wifi_location
+    wifi_location.save_manual(lat, lon, path=LOCATION_FILE)
 
 
 def set_location_home(lat: float, lon: float):
@@ -276,6 +271,20 @@ def apply_location_home(lat: float, lon: float, *, source: str = "favourite") ->
     return _apply_home(lat, lon, source)
 
 
+def manual_location_home() -> tuple[float, float] | None:
+    """A real configured manual fallback, never an unconfigured zero sentinel."""
+    from utilities import wifi_location
+    data = wifi_location.read_state(LOCATION_FILE)
+    point = wifi_location.effective_point({key: data.get(key) for key in ("lat", "lon")})
+    if point is not None:
+        return point[0], point[1]
+    if LOCATION_SOURCE not in ("unset", "wifi", "ip"):
+        return float(LOCATION_HOME[0]), float(LOCATION_HOME[1])
+    if _CONFIGURED_SOURCE != "unset":
+        return _CONFIGURED_HOME
+    return None
+
+
 def master_location_home() -> tuple[float, float]:
     """Persisted reboot-default center from location.json, else current home."""
     if os.path.isfile(LOCATION_FILE):
@@ -295,7 +304,7 @@ def format_master_location() -> str:
 
 def reload_location_override() -> bool:
     """Reload location.json when changed by another process (e.g. web portal)."""
-    global _location_file_mtime
+    global _location_file_mtime, LOCATION_SOURCE
     try:
         mtime = os.path.getmtime(LOCATION_FILE) if os.path.isfile(LOCATION_FILE) else None
     except OSError:
@@ -308,13 +317,19 @@ def reload_location_override() -> bool:
     try:
         with open(LOCATION_FILE, encoding="utf-8") as fh:
             data = json.load(fh)
-        lat = float(data["lat"])
-        lon = float(data["lon"])
+        from utilities import wifi_location
+        point = wifi_location.effective_point(data)
+        if point is None:
+            _location_file_mtime = mtime
+            if isinstance(data, dict) and data.get("mode") == "manual" and LOCATION_SOURCE in ("wifi", "ip"):
+                LOCATION_SOURCE = "unset"
+            return False
+        lat, lon, source = point
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         logger.warning("Could not load saved location from %s: %s", LOCATION_FILE, exc)
         _location_file_mtime = mtime
         return False
-    changed = _apply_home(lat, lon, "portal")
+    changed = _apply_home(lat, lon, source)
     _location_file_mtime = mtime
     return changed
 
@@ -327,7 +342,10 @@ def _bootstrap_location_override():
         _location_file_mtime = os.path.getmtime(LOCATION_FILE)
         with open(LOCATION_FILE, encoding="utf-8") as fh:
             data = json.load(fh)
-        _apply_home(float(data["lat"]), float(data["lon"]), "portal")
+        from utilities import wifi_location
+        point = wifi_location.effective_point(data)
+        if point is not None:
+            _apply_home(*point)
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         logger.warning("Could not apply saved location from %s: %s", LOCATION_FILE, exc)
 
@@ -340,6 +358,9 @@ def location_configured() -> bool:
 
 
 def location_status() -> str:
+    if LOCATION_SOURCE in ("wifi", "ip"):
+        from utilities import wifi_location
+        return wifi_location.status_label()
     if not location_configured():
         return "Location not set — use web portal or /etc/flightscnr.env"
     if LOCATION_SOURCE == "portal":

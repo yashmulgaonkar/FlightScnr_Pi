@@ -199,7 +199,16 @@
     <details class="card">
         <summary><span class="ico">&#9678;</span><span data-i18n="portal.section.radar.title">Radar</span><span class="sum" data-i18n="portal.section.radar.summary">center, range, units</span><span class="chev">&#9656;</span></summary>
         <div class="body">
-            <label for="radar_center">Radar center (lat, lon)</label>
+            <label for="location_source" data-i18n="location.mode.title"></label>
+            <select id="location_source">
+                <option value="manual" data-i18n="location.mode.manual"></option>
+                <option value="wifi" data-i18n="location.mode.wifi"></option>
+            </select>
+            <p class="hint" data-i18n="location.help"></p>
+            <button class="btn btn-sm" id="btn-location-source" type="button" data-i18n="location.save"></button>
+            <button class="btn btn-sm" id="btn-location-refresh" type="button" data-i18n="location.refresh"></button>
+            <p class="hint" id="location-source-status" aria-live="polite"></p>
+            <label for="radar_center" data-i18n="location.manual_center"></label>
             <input id="radar_center" type="text" autocomplete="off" placeholder="37.620000, -122.370000">
             <label for="range_index">Range</label>
             <select id="range_index"></select>
@@ -1847,6 +1856,47 @@ async function applyRepairConfirmed() {
     }
 }
 
+let savedLocationMode = "manual";
+function updateLocationModeControls() {
+    const automatic = $("location_source").value === "wifi";
+    $("radar_center").disabled = automatic;
+    $("btn-location-refresh").disabled = !automatic;
+}
+async function loadLocationSource(syncMode = true) {
+    const data = await jsonFetch("/location/source/json");
+    if (syncMode) {
+        savedLocationMode = data.mode;
+        $("location_source").value = data.mode;
+        updateLocationModeControls();
+    }
+    $("location-source-status").textContent = data.message;
+}
+async function saveLocationSource() {
+    const mode = $("location_source").value;
+    if (mode !== savedLocationMode) {
+        const data = await jsonFetch("/location/source", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({mode}),
+        });
+        savedLocationMode = mode;
+        $("location-source-status").textContent = data.message;
+    }
+    updateLocationModeControls();
+}
+$("location_source").addEventListener("change", updateLocationModeControls);
+$("btn-location-source").addEventListener("click", async () => {
+    try { await saveLocationSource(); await loadLocationSource(); }
+    catch (error) { $("location-source-status").textContent = error.message; }
+});
+$("btn-location-refresh").addEventListener("click", async () => {
+    try {
+        await saveLocationSource();
+        const data = await jsonFetch("/location/refresh", {method: "POST"});
+        $("location-source-status").textContent = data.message;
+    } catch (error) { $("location-source-status").textContent = error.message; }
+});
+setInterval(() => loadLocationSource(false).catch(() => {}), 15000);
+
 async function loadAll() {
     try {
         await loadLanguageRegion();
@@ -1854,6 +1904,7 @@ async function loadAll() {
     try {
         const loc = await jsonFetch("/location/json");
         if (loc.location) $("radar_center").value = loc.location;
+        await loadLocationSource();
     } catch (_) {}
 
     try {
@@ -2391,12 +2442,17 @@ async function saveRadar() {
         return;
     }
     try {
+        if ($("location_source").value === "wifi") {
+            await saveLocationSource();
+        } else {
         const data = await jsonFetch("/location/set", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ location: $("radar_center").value.trim() }),
         });
         $("radar_center").value = data.location || $("radar_center").value;
+        savedLocationMode = "manual";
+        }
         await jsonFetch("/radar", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -2820,7 +2876,7 @@ async function saveAndReloadSettings(statusId) {
             }),
         });
         const loc = ($("radar_center").value || "").trim();
-        if (loc) {
+        if (loc && $("location_source").value === "manual") {
             await jsonFetch("/location/set", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
