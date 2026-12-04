@@ -543,11 +543,17 @@ def _resolve_provider_surface(
 
     Metadata is polled on the minute cadence. Matching frame timestamps reuse
     the cached overlay; failed polls also keep the last good cache.
+
+    Freshly fetched metadata is only published once its frame's surface is
+    cached: ``get_overlay()`` keys off the published frame, so publishing
+    first would blank the radar for the whole tile download (and for good if
+    the build failed).
     """
     provider_id = str(provider["id"])
     if not _provider_available(provider_id):
         return False
 
+    fresh_meta = False
     cached_meta, cached_pid = _cached_metadata()
     if (
         not force_meta
@@ -576,7 +582,7 @@ def _resolve_provider_surface(
                         return True
             _mark_provider_failed(provider_id)
             return False
-        _set_metadata(meta, provider_id)
+        fresh_meta = True
 
     frame = _latest_frame(meta)
     if frame is None:
@@ -589,6 +595,8 @@ def _resolve_provider_surface(
         return False
 
     if _have_cached_overlay(key):
+        if fresh_meta:
+            _set_metadata(meta, provider_id)
         _mark_provider_ok(provider_id)
         _set_active_provider(provider_id)
         return True
@@ -599,8 +607,14 @@ def _resolve_provider_surface(
         return False
 
     _mark_provider_ok(provider_id)
-    _set_active_provider(provider_id)
     _save_disk(surface, key)
+    # Add the new frame, then switch to it, then evict the old one — a draw
+    # in between always finds a surface for whichever frame is published.
+    with _lock:
+        _surfaces[key] = surface
+    if fresh_meta:
+        _set_metadata(meta, provider_id)
+    _set_active_provider(provider_id)
     _store_surface(key, surface)
     _prune_old_cache(frame_time, provider_id)
     return True
