@@ -301,7 +301,7 @@ def _aqi_bits(
     font = _ampm_font()
     # Match wind-speed unit size for the "AQI" caption; number stays HUD body size.
     label_font = draw_mod.load_font(max(7, theme.s(8)), bold=True)
-    label_img = draw_mod.render_text_cached(label_font, "AQI", color)
+    label_img = draw_mod.render_text_cached(label_font, tr("radar_hud.aqi"), color)
     value_img = draw_mod.render_text_cached(font, str(aqi), value_rgb)
     w = max(label_img.get_width(), value_img.get_width())
     return w, label_img, value_img, value_rgb

@@ -244,6 +244,14 @@ def _vessel_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int
     name = (f.get("name") or f.get("callsign") or tr("flight.vessel_default")).strip()
     flag = f.get("flag_country") or tr("flight.flag_unknown")
     category = (f.get("plane") or "").strip()
+    category_key = {
+        "Cargo": "vessel.category.cargo", "Tanker": "vessel.category.tanker",
+        "Passenger": "vessel.category.passenger", "High-speed": "vessel.category.high_speed",
+        "Fishing": "vessel.category.fishing", "Sailing": "vessel.category.sailing",
+        "Service": "vessel.category.service", "Vessel": "flight.vessel_default",
+    }.get(category)
+    if category_key:
+        category = tr(category_key)
     photo = (f.get("photo_path") or "").strip()
     badge = None
     if not photo:
@@ -272,6 +280,12 @@ def _vessel_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int
     )
     dest = (f.get("destination") or "").strip()
     nav_name = (f.get("nav_status_name") or "").strip()
+    nav_status = f.get("nav_status")
+    if nav_status is not None:
+        nav_status = _as_int(nav_status, 15)
+        nav_name = "SART" if nav_status == 14 else tr(
+            f"vessel.nav.{nav_status}" if nav_status in range(9) else "vessel.nav.15"
+        )
     if dest:
         y = style.draw_headline(surface, y, band, tr("detail.cap.destination"), dest)
     elif nav_name:
