@@ -1222,7 +1222,7 @@
   "settings.opt.map.voyager": "Utca: Voyager",
   "tracked.starts_live": "Az élő követés kezdetekor indul",
   "radar.facing.drag": "Húzza el a forgatáshoz",
-  "disclaimer.countdown": "Folytatás {seconds} múlva…",
+  "disclaimer.countdown": "Folytatás {seconds} mp múlva…",
   "portal.wifi.page_title": "FlightScnr — Wi-Fi beállítása",
   "portal.wifi.title": "Csatlakoztassa a FlightScnr-t Wi-Fi hálózathoz",
   "portal.wifi.lead": "Válassza ki az otthoni hálózatát. Sikeres csatlakozás után a beállítási hotspot kikapcsol.",

@@ -91,43 +91,49 @@ class I18nDeviceTests(unittest.TestCase):
                     self.text_rects.append((rendered[id(source)][1], rect))
                 return rect
 
-        with mock.patch.object(draw, "load_font", side_effect=lambda *a, **kw: FontRecorder(load_font(*a, **kw))) as fonts:
-            for language in ("en", "nl", "de", "fr", "es", "hu"):
-                activate(language)
-                for countdown in (None, 8):
-                    with self.subTest(language=language, countdown=countdown):
-                        rendered.clear()
-                        fonts.reset_mock()
-                        surface = SurfaceRecorder((720, 720))
-                        surface.text_rects = []
-                        surface.assert_unclipped = lambda source, rect: self.assertEqual(source.get_size(), rect.size)
-                        disclaimer.draw_disclaimer(surface, countdown_s=countdown)
-                        self.assertEqual(fonts.call_args_list, [
-                            mock.call(theme.s(15), bold=True), mock.call(theme.s(13)),
-                            mock.call(theme.s(13), bold=True), mock.call(theme.s(12)),
-                            mock.call(theme.s(12)), mock.call(theme.s(11)),
-                        ])
-                        rects = dict(surface.text_rects)
-                        texts = [text for text, _ in surface.text_rects]
-                        self.assertIn(tr(disclaimer.REMEMBER_LABEL), texts)
-                        for key in (disclaimer.TITLE, *disclaimer.PARAGRAPHS):
-                            # Wrapping may split a sentence, but must retain all
-                            # its words, accents and punctuation in order.
-                            self.assertIn(tr(key), " ".join(texts))
-                        for text, rect in surface.text_rects:
-                            self.assertTrue(disclaimer.rects_inside_visible_circle(rect), text)
-                        credit = rects[disclaimer.CREDIT]
-                        self.assertLessEqual(credit.bottom, disclaimer.remember_hit_rect().top)
-                        self.assertTrue(disclaimer.rects_inside_visible_circle(
-                            disclaimer.accept_button_rect(), disclaimer.remember_hit_rect(),
-                            disclaimer.countdown_text_rect(),
-                        ))
-                        if countdown is None:
-                            self.assertIsNotNone(disclaimer.accept_button_rect())
-                            self.assertIn(tr(disclaimer.ACCEPT_LABEL), texts)
-                        else:
-                            self.assertIsNone(disclaimer.accept_button_rect())
-                            self.assertIn(tr("disclaimer.countdown", seconds=8), rects)
+        previous_side = theme.SIZE
+        try:
+            for side in (360, 390, 720, 1080):
+                theme.set_framebuffer_side(side)
+                with mock.patch.object(draw, "load_font", side_effect=lambda *a, **kw: FontRecorder(load_font(*a, **kw))) as fonts:
+                    for language in ("en", "nl", "de", "fr", "es", "hu"):
+                        activate(language)
+                        for countdown in (None, 8, 1, 0):
+                            with self.subTest(side=side, language=language, countdown=countdown):
+                                rendered.clear()
+                                fonts.reset_mock()
+                                surface = SurfaceRecorder((side, side))
+                                surface.text_rects = []
+                                surface.assert_unclipped = lambda source, rect: self.assertEqual(source.get_size(), rect.size)
+                                disclaimer.draw_disclaimer(surface, countdown_s=countdown)
+                                self.assertEqual(fonts.call_args_list, [
+                                    mock.call(theme.s(15), bold=True), mock.call(theme.s(13)),
+                                    mock.call(theme.s(13), bold=True), mock.call(theme.s(12)),
+                                    mock.call(theme.s(12)), mock.call(theme.s(11)),
+                                ])
+                                rects = dict(surface.text_rects)
+                                texts = [text for text, _ in surface.text_rects]
+                                self.assertIn(tr(disclaimer.REMEMBER_LABEL), texts)
+                                for key in (disclaimer.TITLE, *disclaimer.PARAGRAPHS):
+                                    # Wrapping may split a sentence, but must retain all
+                                    # its words, accents and punctuation in order.
+                                    self.assertIn(tr(key), " ".join(texts))
+                                for text, rect in surface.text_rects:
+                                    self.assertTrue(disclaimer.rects_inside_visible_circle(rect), text)
+                                credit = rects[disclaimer.CREDIT]
+                                self.assertLessEqual(credit.bottom, disclaimer.remember_hit_rect().top)
+                                self.assertTrue(disclaimer.rects_inside_visible_circle(
+                                    disclaimer.accept_button_rect(), disclaimer.remember_hit_rect(),
+                                    disclaimer.countdown_text_rect(),
+                                ))
+                                if countdown is None:
+                                    self.assertIsNotNone(disclaimer.accept_button_rect())
+                                    self.assertIn(tr(disclaimer.ACCEPT_LABEL), texts)
+                                else:
+                                    self.assertIsNone(disclaimer.accept_button_rect())
+                                    self.assertIn(tr("disclaimer.countdown", seconds=countdown), rects)
+        finally:
+            theme.set_framebuffer_side(previous_side)
 
     def test_atc_and_basemap_labels_follow_language_switch(self):
         from display.round_touch import settings
