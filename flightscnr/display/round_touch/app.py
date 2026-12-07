@@ -2105,6 +2105,8 @@ class RoundTouchDisplay:
             self._begin_facing_calibrate()
         elif action == "recenter":
             self._begin_map_pan()
+        elif action == "location_source":
+            self._open_atc_picker("location_source")
         elif action == "favourite":
             self._open_atc_picker("favourite")
         elif action == "aircraft_tag":
@@ -2488,6 +2490,16 @@ class RoundTouchDisplay:
         choice = str(value or "").strip()
         if not kind or not choice:
             return
+        if kind == "location_source":
+            if choice in ("manual", "wifi"):
+                from config import manual_location_home
+                from utilities import wifi_location
+                if choice == "wifi":
+                    self._system_confirm = "location_wifi"
+                else:
+                    wifi_location.set_mode(choice, fallback=manual_location_home())
+                info.invalidate_atc_labels()
+            return
         if kind == "favourite":
             label = self._select_favourite_location(choice)
             if label:
@@ -2644,17 +2656,19 @@ class RoundTouchDisplay:
         """Apply a favourite picker choice. Returns the toast label, or None."""
         from utilities import favourite_locations
 
+        from utilities import wifi_location
+        automatic = wifi_location.mode() == "wifi"
         choice = str(value or "").strip()
         if not choice or choice == "custom":
             return None
         if choice == "home":
-            if favourite_locations.active_index() != favourite_locations.HOME_INDEX:
+            if automatic or favourite_locations.active_index() != favourite_locations.HOME_INDEX:
                 favourite_locations.clear_active()
                 lat, lon = favourite_locations.home_coords()
                 self._apply_favourite_center(lat, lon)
             return "Home"
         current = favourite_locations.active_favorite()
-        if current and str(current.get("id") or "") == choice:
+        if not automatic and current and str(current.get("id") or "") == choice:
             return str(current.get("name") or "Favorite")
         entry = favourite_locations.select_location(choice)
         if not entry:
@@ -4876,6 +4890,12 @@ class RoundTouchDisplay:
 
     def _execute_system_action(self, action: str):
         """Run reboot / shutdown / app restart / Wi-Fi setup after confirmation."""
+        if action == "location_wifi":
+            from config import manual_location_home
+            from utilities import wifi_location
+            wifi_location.set_mode("wifi", fallback=manual_location_home())
+            info.invalidate_atc_labels()
+            return
         if action == "wifi_setup":
             if wifi_setup_util.skip_requested():
                 logger.info("Start Wi-Fi setup ignored — FLIGHTSCNR_SKIP_WIFI_SETUP set")
@@ -6447,7 +6467,11 @@ class RoundTouchDisplay:
         self._safe_draw()
 
     def _maybe_reload_location(self):
+        if self.screen == SCREEN_WIFI_SETUP or self._radar_modal_active():
+            return
         try:
+            from utilities import wifi_location
+            wifi_location.tick()  # Schedules work; never scans on the UI thread.
             from config import LOCATION_HOME, reload_location_override
             from display.round_touch import map_bg, weather_data
 

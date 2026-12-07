@@ -56,6 +56,12 @@ def _read_json_file(path: Path) -> Any | None:
         return None
 
 
+def _location_preferences(data: dict) -> dict:
+    # Automatic positions and timestamps are transient, sensitive observations.
+    # Restoring a backup must also require fresh consent to enable lookups.
+    return {**{key: data[key] for key in ("lat", "lon") if key in data}, "mode": "manual"}
+
+
 def collect_user_settings(*, data_dir: str | None = None) -> dict[str, Any]:
     """Assemble a versioned dict of all user preference JSON files."""
     root = Path(data_dir or DATA_DIR)
@@ -69,7 +75,7 @@ def collect_user_settings(*, data_dir: str | None = None) -> dict[str, Any]:
             sections[key] = None
         else:
             included.append(filename)
-            sections[key] = data
+            sections[key] = _location_preferences(data) if key == "location" else data
     return {
         "format": FORMAT_ID,
         "version": FORMAT_VERSION,
@@ -197,6 +203,8 @@ def apply_user_settings(
             value = dict(value)
             value["safety_disclaimer_version"] = 0
             value.pop("safety_disclaimer_accepted", None)
+        if key == "location":
+            value = _location_preferences(value)
         mode = 0o600 if key == "secrets" else 0o666
         _atomic_write_json(root / filename, value, mode=mode)
         written.append(filename)
