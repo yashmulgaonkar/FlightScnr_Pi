@@ -444,7 +444,7 @@ def test_lookup_can_suppress_ip_fallback(monkeypatch):
     assert request.call_count == 1
 
 
-def test_worker_retains_recent_wifi_fix_on_provider_error(monkeypatch):
+def test_worker_retains_wifi_fix_on_provider_error(monkeypatch):
     loc.set_mode("wifi")
     loc._update(loc.read_state()["generation"], {"auto_location": {"lat": 40, "lon": -105, "accuracy_m": 25, "provider": "beacondb", "updated_at": loc.time.time()}})
     request = mock.Mock(side_effect=ValueError("unavailable"))
@@ -479,10 +479,10 @@ def test_device_wifi_choice_requires_confirmation(monkeypatch):
     assert loc.mode() == "wifi"
 
 
-@pytest.mark.parametrize("age, expected", [(1799, True), (1800, False), (3600, False), (-1, False)])
-def test_recent_wifi_fix_age_limit(age, expected):
+@pytest.mark.parametrize("age, expected", [(1800, True), (21599, True), (21600, False), (86400, False), (-1, False)])
+def test_wifi_fix_blocks_ip_until_six_hours_old(age, expected):
     state = {"auto_location": {"lat": 40, "lon": -105, "accuracy_m": 25, "provider": "beacondb", "updated_at": loc.time.time() - age}}
-    assert loc._recent_wifi_fix(state) is expected
+    assert loc._wifi_fix_blocks_ip(state) is expected
 
 
 def test_legacy_scan_excludes_connected_ap(monkeypatch):
@@ -491,10 +491,12 @@ def test_legacy_scan_excludes_connected_ap(monkeypatch):
     from utilities import wifi_setup
     monkeypatch.setattr(wifi_setup, "_radio_lock", lambda **_: nullcontext())
     monkeypatch.setattr(loc, "_radio_busy", lambda: False)
-    scan = 'Cell 01 - Address: 00:11:22:33:44:55\nSignal level=-43 dBm\nESSID:"Own"\nCell 02 - Address: 10:11:22:33:44:66\nSignal level=-50 dBm\nESSID:"Other"'
+    scan = ('Cell 01 - Address: 00:11:22:33:44:55\nSignal level=-43 dBm\nESSID:"Own"\n'
+            'Cell 02 - Address: 00:11:22:33:44:56\nSignal level=-45 dBm\nESSID:"Own"\n'
+            'Cell 03 - Address: 10:11:22:33:44:66\nSignal level=-50 dBm\nESSID:"Other"')
     run = mock.Mock(side_effect=[
         SimpleNamespace(returncode=1, stdout=""),
-        SimpleNamespace(returncode=0, stdout="Connected to 00:11:22:33:44:55 (on wlan0)"),
+        SimpleNamespace(returncode=0, stdout="Connected to 00:11:22:33:44:55 (on wlan0)\n\tSSID: Own\n"),
         SimpleNamespace(returncode=0, stdout=scan),
     ])
     monkeypatch.setattr(loc.subprocess, "run", run)
@@ -511,3 +513,94 @@ def test_legacy_scan_fails_closed_when_connected_ap_unknown(monkeypatch):
     monkeypatch.setattr(loc.subprocess, "run", run)
     assert REAL_SCAN() == []
     assert run.call_count == 2
+
+
+def test_other_access_points_of_the_connected_network_are_excluded():
+    text = "\n".join([
+        r"00\:11\:22\:33\:44\:55:90:Home:*",   # connected radio
+        r"00\:11\:22\:33\:44\:56:80:Home:",    # same router, other band
+        r"00\:11\:22\:33\:44\:58:75:Home:",    # mesh node, same name
+        r"10\:11\:22\:33\:44\:66:70:Other:",
+    ])
+    assert [ap["ssid"] for ap in loc.parse_nmcli(text)] == ["Other"]
+
+
+def test_networks_are_kept_when_nothing_is_connected():
+    text = r"00\:11\:22\:33\:44\:55:90:Home:" + "\n" + r"10\:11\:22\:33\:44\:66:70:Other:"
+    assert len(loc.parse_nmcli(text)) == 2
+
+
+def test_iwlist_excludes_every_access_point_of_the_connected_network():
+    scan = ('Cell 01 - Address: 00:11:22:33:44:55\nSignal level=-43 dBm\nESSID:"Home"\n'
+            'Cell 02 - Address: 00:11:22:33:44:56\nSignal level=-45 dBm\nESSID:"Home"\n'
+            'Cell 03 - Address: 10:11:22:33:44:66\nSignal level=-50 dBm\nESSID:"Other"')
+    aps = loc.parse_iwlist(scan, connected="00:11:22:33:44:55", connected_ssid="Home")
+    assert [ap["ssid"] for ap in aps] == ["Other"]
+
+
+def test_legacy_scan_fails_closed_when_connected_network_name_unknown(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from utilities import wifi_setup
+    monkeypatch.setattr(wifi_setup, "_radio_lock", lambda **_: nullcontext())
+    monkeypatch.setattr(loc, "_radio_busy", lambda: False)
+    run = mock.Mock(side_effect=[
+        SimpleNamespace(returncode=1, stdout=""),
+        SimpleNamespace(returncode=0, stdout="Connected to 00:11:22:33:44:55 (on wlan0)\n"),
+    ])
+    monkeypatch.setattr(loc.subprocess, "run", run)
+    assert REAL_SCAN() == []
+    assert run.call_count == 2  # never reached iwlist scan
+
+
+def test_beacondb_fix_with_huge_uncertainty_is_rejected():
+    raw = {"lat": 40, "lon": -105, "provider": "beacondb"}
+    assert loc._validated_fix({**raw, "accuracy_m": 50_000}) is not None
+    assert loc._validated_fix({**raw, "accuracy_m": 50_001}) is None
+    assert loc._validated_fix({**raw, "accuracy_m": 40_075_000}) is None
+
+
+def test_uncertain_beacondb_answer_falls_back_to_ip(monkeypatch):
+    monkeypatch.setattr(loc, "_request_json", mock.Mock(side_effect=[
+        {"location": {"lat": 40, "lng": -105}, "accuracy": 900_000},
+        {"status": "success", "lat": 41, "lon": -104},
+    ]))
+    assert loc.lookup()["provider"] == "ip-api"
+
+
+def _worker_with_old_fix(monkeypatch, old, new):
+    loc.set_mode("wifi")
+    loc._update(loc.read_state()["generation"], {"auto_location": dict(old, provider="beacondb", updated_at=loc.time.time())})
+    monkeypatch.setattr(loc, "lookup", lambda **_: dict(new, provider="beacondb"))
+    assert loc.worker_once()
+    return loc.read_state()["auto_location"]
+
+
+def test_small_move_within_reported_uncertainty_is_ignored(monkeypatch):
+    # ~400 m north with 500 m uncertainty: noise, so the stored position is kept.
+    fix = _worker_with_old_fix(monkeypatch, {"lat": 40.0, "lon": -105.0, "accuracy_m": 500},
+                               {"lat": 40.0036, "lon": -105.0, "accuracy_m": 500})
+    assert (fix["lat"], fix["lon"]) == (40.0, -105.0)
+
+
+def test_same_move_with_a_precise_fix_is_accepted(monkeypatch):
+    # The same ~400 m move is real when both fixes claim 25 m accuracy.
+    fix = _worker_with_old_fix(monkeypatch, {"lat": 40.0, "lon": -105.0, "accuracy_m": 25},
+                               {"lat": 40.0036, "lon": -105.0, "accuracy_m": 25})
+    assert (fix["lat"], fix["lon"]) == (40.0036, -105.0)
+
+
+def test_move_beyond_one_kilometre_is_always_accepted(monkeypatch):
+    fix = _worker_with_old_fix(monkeypatch, {"lat": 40.0, "lon": -105.0, "accuracy_m": 5000},
+                               {"lat": 40.02, "lon": -105.0, "accuracy_m": 5000})
+    assert fix["lat"] == 40.02
+
+
+@pytest.mark.parametrize("old, new, expected", [
+    ({"accuracy_m": 25}, {"provider": "beacondb", "accuracy_m": 30}, 100),
+    ({"accuracy_m": 300}, {"provider": "beacondb", "accuracy_m": 30}, 300),
+    ({"accuracy_m": 5000}, {"provider": "beacondb", "accuracy_m": 30}, 1000),
+    ({"accuracy_m": None}, {"provider": "ip-api", "accuracy_m": None}, 1000),
+])
+def test_jitter_threshold(old, new, expected):
+    assert loc._jitter_threshold_m(old, new) == expected
