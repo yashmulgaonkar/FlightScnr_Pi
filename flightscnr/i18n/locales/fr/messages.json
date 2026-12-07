@@ -3,7 +3,7 @@
   "location.mode.manual": "Manual",
   "location.mode.wifi": "Wi-Fi automatic",
   "location.mode.row": "Location: {value}",
-  "location.help": "Automatic mode sends nearby Wi-Fi names, IDs and signals to beaconDB over HTTPS, excluding the connected router/hotspot. beaconDB also sees your public IP. When no Wi-Fi fix is less than 30 minutes old, IP-API can provide an approximate location over unencrypted HTTP. Manual locations remain available.",
+  "location.help": "Automatic mode sends nearby Wi-Fi names, IDs and signals to beaconDB over HTTPS, excluding your connected network. beaconDB also sees your public IP. When no Wi-Fi fix is less than 6 hours old, IP-API can provide an approximate location over unencrypted HTTP. Manual locations remain available.",
   "location.save": "Save location source",
   "location.refresh": "Locate now",
   "location.manual_center": "Manual radar center (lat, lon)",

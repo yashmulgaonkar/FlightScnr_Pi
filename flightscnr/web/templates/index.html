@@ -199,16 +199,16 @@
     <details class="card">
         <summary><span class="ico">&#9678;</span><span data-i18n="portal.section.radar.title">Radar</span><span class="sum" data-i18n="portal.section.radar.summary">center, range, units</span><span class="chev">&#9656;</span></summary>
         <div class="body">
-            <label for="location_source" data-i18n="location.mode.title"></label>
+            <label for="location_source" data-i18n="location.mode.title">Location source</label>
             <select id="location_source">
-                <option value="manual" data-i18n="location.mode.manual"></option>
-                <option value="wifi" data-i18n="location.mode.wifi"></option>
+                <option value="manual" data-i18n="location.mode.manual">Manual</option>
+                <option value="wifi" data-i18n="location.mode.wifi">Wi-Fi automatic</option>
             </select>
-            <p class="hint" data-i18n="location.help"></p>
-            <button class="btn btn-sm" id="btn-location-source" type="button" data-i18n="location.save"></button>
-            <button class="btn btn-sm" id="btn-location-refresh" type="button" data-i18n="location.refresh"></button>
+            <p class="hint" data-i18n="location.help">Automatic mode sends nearby Wi-Fi names, IDs and signals to beaconDB over HTTPS, excluding your connected network. beaconDB also sees your public IP. When no Wi-Fi fix is less than 6 hours old, IP-API can provide an approximate location over unencrypted HTTP. Manual locations remain available.</p>
+            <button class="btn btn-sm" id="btn-location-source" type="button" data-i18n="location.save">Save location source</button>
+            <button class="btn btn-sm" id="btn-location-refresh" type="button" data-i18n="location.refresh">Locate now</button>
             <p class="hint" id="location-source-status" aria-live="polite"></p>
-            <label for="radar_center" data-i18n="location.manual_center"></label>
+            <label for="radar_center" data-i18n="location.manual_center">Manual radar center (lat, lon)</label>
             <input id="radar_center" type="text" autocomplete="off" placeholder="37.620000, -122.370000">
             <label for="range_index">Range</label>
             <select id="range_index"></select>
