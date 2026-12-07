@@ -301,6 +301,69 @@ class TestPrecipProviders(unittest.TestCase):
         self.assertTrue(rv._provider_available("librewxr"))
 
 
+class TestFollowLeavesRadarFrameAlone(unittest.TestCase):
+    """Follow must not publish a precip frame the radar has no surface for."""
+
+    OLD = {
+        "host": "https://api.librewxr.net",
+        "radar": {"past": [{"time": 4000, "path": "/v2/radar/4000"}]},
+    }
+    NEW = {
+        "host": "https://api.librewxr.net",
+        "radar": {"past": [{"time": 4600, "path": "/v2/radar/4600"}]},
+    }
+
+    def setUp(self):
+        from display.round_touch import rainviewer_overlay as rv
+
+        rv.invalidate()
+
+    def tearDown(self):
+        from display.round_touch import rainviewer_overlay as rv
+
+        rv.invalidate()
+
+    @staticmethod
+    def _key_for(scale_idx, frame_time, provider_id):
+        return (47.6, -122.3, int(scale_idx), int(frame_time), str(provider_id))
+
+    def test_follow_worker_keeps_radar_overlay_on_new_frame(self):
+        from display.round_touch import rainviewer_overlay as rv
+
+        old_surface = object()
+        rv._set_metadata(self.OLD, "librewxr")
+        rv._surfaces[self._key_for(0, 4000, "librewxr")] = old_surface
+        with rv._meta_lock:
+            rv._meta_ts = 0.0  # stale: a new frame is out upstream
+
+        scale_mod = mock.MagicMock()
+        scale_mod.active_index.return_value = 0
+        built = {"raster": object(), "bounds": (0, 1, 0, 1), "raster_w": 8, "raster_h": 8}
+        with mock.patch.object(rv, "_fetch_metadata_for", return_value=self.NEW), mock.patch.object(
+            rv, "_cache_key_for_scale", side_effect=self._key_for
+        ), mock.patch.object(rv, "scale", scale_mod), mock.patch.object(
+            rv, "_enabled", return_value=True
+        ), mock.patch.object(
+            rv, "_build_follow_overlay", return_value=built
+        ), mock.patch.object(rv, "_ensure_current_frame_async"):
+            rv._follow_worker(47.6, -122.3, 20.0)
+            self.assertIs(rv.get_overlay(), old_surface)
+
+    def test_follow_blit_without_metadata_asks_main_pipeline(self):
+        from display.round_touch import rainviewer_overlay as rv
+
+        with mock.patch.object(rv, "_enabled", return_value=True), mock.patch(
+            "display.round_touch.settings.show_precipitation", return_value=True
+        ), mock.patch.object(rv, "request_overlay") as request, mock.patch.object(
+            rv, "_start_follow_worker"
+        ) as start:
+            rv.blit_follow_overlay(
+                None, lat=47.6, lon=-122.3, radius_km=20.0, width=100, height=100
+            )
+        request.assert_called()
+        start.assert_not_called()
+
+
 class TestFollowRainPan(unittest.TestCase):
     """Sticky overscanned Follow rain must crop under the aircraft each frame."""
 
@@ -429,6 +492,8 @@ class TestFollowRainPan(unittest.TestCase):
         with mock.patch.object(rv, "_enabled", return_value=True), mock.patch(
             "display.round_touch.settings.show_precipitation", return_value=True
         ), mock.patch.object(rv, "_cached_metadata", return_value=(None, None)), mock.patch.object(
+            rv, "request_overlay"
+        ), mock.patch.object(
             rv, "_start_follow_worker"
         ) as start:
             rv.blit_follow_overlay(

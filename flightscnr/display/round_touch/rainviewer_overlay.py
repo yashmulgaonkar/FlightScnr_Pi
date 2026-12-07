@@ -977,21 +977,11 @@ def _start_follow_worker(lat: float, lon: float, radius_km: float) -> None:
 def _follow_worker(lat: float, lon: float, radius_km: float) -> None:
     global _follow_viewport, _follow_loading, _follow_loading_started
     try:
+        # Build from the published frame only. Metadata polling belongs to
+        # the radar pipeline (request_overlay), which publishes a new frame
+        # once the radar's own surface for it is ready — publishing here
+        # would leave the radar overlay blank until that build caught up.
         meta, provider_id = _cached_metadata()
-        if meta is None or not provider_id or _metadata_stale():
-            for provider in PROVIDERS:
-                if not _provider_available(str(provider["id"])):
-                    continue
-                fetched = _fetch_metadata_for(provider)
-                if fetched is None:
-                    _mark_provider_failed(str(provider["id"]))
-                    continue
-                _set_metadata(fetched, str(provider["id"]))
-                _mark_provider_ok(str(provider["id"]))
-                meta, provider_id = fetched, str(provider["id"])
-                break
-            else:
-                meta, provider_id = _cached_metadata()
         if meta is None or not provider_id:
             return
         frame = _latest_frame(meta)
@@ -1046,6 +1036,8 @@ def blit_follow_overlay(
         return
 
     side = min(width, height)
+    # Keep frame metadata polled on its minute cadence (cheap no-op when fresh).
+    request_overlay()
     meta, provider_id = _cached_metadata()
     frame = _latest_frame(meta)
     frame_time = frame[2] if frame is not None else None
@@ -1053,7 +1045,9 @@ def blit_follow_overlay(
     with _follow_lock:
         vp = _follow_viewport
 
-    if _follow_needs_refetch(vp, lat, lon, radius_km, frame_time, provider_id):
+    if frame is not None and _follow_needs_refetch(
+        vp, lat, lon, radius_km, frame_time, provider_id
+    ):
         _start_follow_worker(lat, lon, radius_km)
 
     with _follow_lock:
