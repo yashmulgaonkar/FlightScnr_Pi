@@ -150,15 +150,22 @@ class TestPresentRadarSweepRim:
         assert display.get_at(on_ring)[:3] == RED
 
         self._frame(display, base, self.SPEC)  # pulse on
-        assert display.get_at(on_ring)[:3] == AQUA
+        lit = display.get_at(on_ring)[:3]
+        assert lit != RED and lit[2] > lit[0]  # glow tinted toward AQUA
+        # Bright at the rim edge, fading inward to the untouched base.
+        inner = (self.SIZE // 2 + self.SPEC[1] - self.SPEC[2] + 1, self.SIZE // 2)
+        assert display.get_at(inner)[:3][2] < lit[2]
         kind, pushed = calls[-1]
         assert kind == "update"
         assert all(r in pushed for r in rim_rects)
 
-        self._frame(display, base, self.SPEC)  # still on: drawn, not pushed
-        assert display.get_at(on_ring)[:3] == AQUA
+        # Still on: the translucent glow is restored and redrawn (and pushed)
+        # each frame, so it must not build up.
+        self._frame(display, base, self.SPEC)
+        assert display.get_at(on_ring)[:3] == lit
         kind, pushed = calls[-1]
-        assert not (kind == "update" and any(r in pushed for r in rim_rects))
+        assert kind == "update"
+        assert all(r in pushed for r in rim_rects)
 
         self._frame(display, base, None)  # pulse off: restored and pushed
         assert display.get_at(on_ring)[:3] == RED
