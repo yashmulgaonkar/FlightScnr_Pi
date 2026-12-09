@@ -2900,10 +2900,13 @@ def _draw_status(surface, flights):
 
 
 def _alert_rim_geometry() -> tuple[int, int]:
-    """(radius, width) of the alert rim stroke."""
-    width = max(6, theme.s(7))
-    # Match timeout-ring placement so the bezel does not clip the stroke.
-    return theme.VISIBLE_RADIUS - width // 2 - theme.s(1), width
+    """(radius, width) of the alert rim glow.
+
+    ``radius`` is the outer edge, ``width`` how far the glow fades inward.
+    """
+    width = max(18, theme.s(46))
+    # Keep the bright edge just inside the bezel so it is not clipped.
+    return theme.VISIBLE_RADIUS - theme.s(3), width
 
 
 def live_rim_spec() -> tuple | None:
@@ -2934,13 +2937,11 @@ def _draw_alert_rim_flash(surface):
     if color is None:
         return
     r, width = _alert_rim_geometry()
-    pygame.draw.circle(
-        surface,
-        color,
-        (theme.CENTER_X, theme.CENTER_Y),
-        r,
-        width,
-    )
+    from display.round_touch import aa_shapes
+
+    glow = aa_shapes.rim_glow(color, r, width)
+    side = glow.get_width()
+    surface.blit(glow, (theme.CENTER_X - side // 2, theme.CENTER_Y - side // 2))
 
 
 def _draw_map_pan_overlay(

@@ -142,6 +142,35 @@ def glow(radius: int, color, alpha: int, gamma: float = 2.0) -> pygame.Surface:
     return surf
 
 
+_RIM_GLOW_MAX = 4
+
+
+def rim_glow(color, radius: int, depth: int, gamma: float = 2.0) -> pygame.Surface:
+    """Soft inward glow hugging a circular rim.
+
+    Square surface ``radius * 2 + 4`` wide, ring centre at its middle. Opacity
+    peaks at ``radius`` and fades to nothing ``depth`` pixels inside it.
+    """
+    radius, depth = int(radius), max(2, int(depth))
+    key = ("rim_glow", tuple(color[:3]), radius, depth, gamma)
+    surf = _cache.get(key)
+    if surf is None:
+        side = radius * 2 + 4
+        surf = pygame.Surface((side, side), pygame.SRCALPHA)
+        surf.fill((0, 0, 0, 0))
+        mid = side // 2
+        for r in range(radius - depth, radius + 1):
+            t = (radius - r) / float(depth)
+            a = int(255 * (1.0 - t) ** gamma)
+            if a > 0:
+                pygame.draw.circle(surf, (*color[:3], a), (mid, mid), r, 2)
+        glows = [k for k in _cache if isinstance(k, tuple) and k and k[0] == "rim_glow"]
+        for old in glows[: max(0, len(glows) - _RIM_GLOW_MAX + 1)]:
+            del _cache[old]
+        _cache[key] = surf
+    return surf
+
+
 def vgrad(w: int, h: int, a0: int, a1: int, color=(0, 0, 0)) -> pygame.Surface:
     key = ("vgrad", int(w), int(h), int(a0), int(a1), tuple(color))
     surf = _cache.get(key)

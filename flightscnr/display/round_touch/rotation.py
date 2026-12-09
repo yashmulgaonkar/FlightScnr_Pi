@@ -531,7 +531,12 @@ def present_radar_sweep(
     # no rim in it. Before the icons so this cannot wipe one drawn this frame.
     # A swap-in or full refresh already repainted the whole base.
     rim_changed = live_rim != _rim_prev_spec
-    if rim_changed and _rim_prev_spec is not None and not (swap_in or full_refresh):
+    # The glow is translucent, so redrawing it over itself would build up:
+    # restore the boxes every frame it stays on, not only when it changes.
+    rim_redraw = live_rim is not None and _rim_prev_spec is not None
+    if (rim_changed or rim_redraw) and _rim_prev_spec is not None and not (
+        swap_in or full_refresh
+    ):
         for r in _rim_prev_rects:
             src = pygame.Rect(r.x - origin_off[0], r.y - origin_off[1], r.w, r.h)
             display.blit(erase_src, r.topleft, src)
@@ -539,20 +544,6 @@ def present_radar_sweep(
     icon_rects = _blit_live_icons(display, origin_off, rotation, live_icons)
     new_icons = conn_rects + icon_rects
     _prev_icon_rects = new_icons
-    # Redraw the ring every frame it is on: the erases above restore rects
-    # from the rim-less base. Those rects are pushed anyway, so the whole ring
-    # only needs pushing when it turns on or off, or the base was swapped.
-    rim_rects: list = []
-    if live_rim is not None:
-        rim_rects = _blit_live_rim(display, origin_off, live_rim)
-    rim_dirty: list = []
-    if rim_changed or swap_in:
-        if _rim_prev_spec is not None:
-            rim_dirty.extend(_rim_prev_rects)
-        if rim_rects and rim_rects is not _rim_prev_rects:
-            rim_dirty.extend(rim_rects)
-    _rim_prev_spec = live_rim
-    _rim_prev_rects = rim_rects
     if frame_debug.ENABLED:
         frame_debug.stage("4p_live", time.perf_counter() - _t)
         _t = time.perf_counter()
@@ -579,6 +570,20 @@ def present_radar_sweep(
     # Curved frosted pill on top of the sweep (SRCALPHA — no rectangular hole).
     hud_dirty = _blit_hud_overlay(display, origin_off, rotation)
     _prev_hud_rect = hud_dirty
+    # Alert rim glow over the HUD (and the sweep). The erases above restore
+    # these boxes from the rim-less base every frame it is on, and the HUD was
+    # just re-stamped, so the translucent glow cannot build up.
+    rim_rects: list = []
+    if live_rim is not None:
+        rim_rects = _blit_live_rim(display, origin_off, live_rim)
+    rim_dirty: list = []
+    if rim_changed or swap_in or live_rim is not None:
+        if _rim_prev_spec is not None:
+            rim_dirty.extend(_rim_prev_rects)
+        if rim_rects and rim_rects is not _rim_prev_rects:
+            rim_dirty.extend(rim_rects)
+    _rim_prev_spec = live_rim
+    _rim_prev_rects = rim_rects
     bubble_dirty = _blit_update_bubble(display, origin_off, rotation)
     _prev_bubble_rect = bubble_dirty
     airport_dirty = _blit_airport_callout(display, origin_off, rotation)
@@ -1012,8 +1017,16 @@ def _blit_live_rim(display, origin_off, spec) -> list:
     w, h = (base.get_size() if base is not None else display.get_size())
     cx = origin_off[0] + w // 2
     cy = origin_off[1] + h // 2
-    pygame.draw.circle(display, color, (cx, cy), radius, width)
-    return _rim_segment_rects(cx, cy, radius, width, display.get_rect())
+    from display.round_touch import aa_shapes
+
+    glow = aa_shapes.rim_glow(color, radius, width)
+    side = glow.get_width()
+    gx, gy = cx - side // 2, cy - side // 2
+    rects = _rim_segment_rects(cx, cy, radius, width, display.get_rect())
+    # Blit only the ring's boxes: the glow surface is mostly transparent.
+    for r in rects:
+        display.blit(glow, r.topleft, pygame.Rect(r.x - gx, r.y - gy, r.w, r.h))
+    return rects
 
 
 def _blit_live_icons(display, origin_off, rotation: int, icons) -> list:

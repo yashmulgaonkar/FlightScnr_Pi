@@ -220,10 +220,9 @@ def _draw_rim(ren, spec, centre) -> None:
     color, radius, width = spec
     key = (tuple(color[:3]), int(radius), int(width))
     if _rim_tex is None or _rim_key != key:
-        side = int(radius) * 2 + 4
-        ring = pygame.Surface((side, side), pygame.SRCALPHA)
-        ring.fill((0, 0, 0, 0))
-        pygame.draw.circle(ring, (*key[0], 255), (side // 2, side // 2), int(radius), int(width))
+        from display.round_touch import aa_shapes
+
+        ring = aa_shapes.rim_glow(key[0], int(radius), int(width))
         _rim_tex = _video().Texture.from_surface(ren, ring)
         _rim_tex.blend_mode = _BLEND
         _rim_key = key
@@ -405,8 +404,6 @@ def present_radar_sweep(
         _draw_line(ren, item, rotation, origin_off)
     for item in live_icons or ():
         _draw_sprite(ren, item, rotation, origin_off)
-    if live_rim is not None:
-        _draw_rim(ren, live_rim, (origin_off[0] + side_w // 2, origin_off[1] + side_h // 2))
     if draw_sweep:
         _draw_sweep(ren, (sweep_angle_logical - rotation) % 360.0, sweep_color, centre)
     if debug:
@@ -415,6 +412,8 @@ def present_radar_sweep(
         frame_debug.count("held_items", len(held or ()))
         _t = time.perf_counter()
     _draw_hud(ren, origin_off, rotation)
+    if live_rim is not None:
+        _draw_rim(ren, live_rim, (origin_off[0] + side_w // 2, origin_off[1] + side_h // 2))
     _draw_overlays(ren, display, origin_off, rotation)
     if debug:
         frame_debug.stage("4g_overlay", time.perf_counter() - _t)
