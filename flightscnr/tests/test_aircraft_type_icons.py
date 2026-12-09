@@ -42,6 +42,54 @@ class TestAircraftTypeIcons(unittest.TestCase):
         self.assertFalse(is_ground_vehicle({"kind": "vessel", "plane": "GRND"}))
         self.assertFalse(is_ground_vehicle(None))
 
+    def test_stationary_c0_without_identity_is_ground_vehicle(self):
+        from display.round_touch.aircraft_type_icons import icon_category, is_ground_vehicle
+
+        flight = {
+            "adsb_category": "C0",
+            "on_ground": True,
+            "altitude": 0,
+            "ground_speed": 0,
+            "plane": "",
+            "registration": "",
+        }
+        self.assertTrue(is_ground_vehicle(flight))
+        self.assertEqual(icon_category(flight), "ground_veh")
+
+    def test_towers_are_ground_vehicles(self):
+        from display.round_touch.aircraft_type_icons import icon_category, is_ground_vehicle
+
+        # adsb.fi tower entries (Hamburg TXLU02/TXLU03): C0, type and reg TWR.
+        tower = {
+            "callsign": "TXLU03",
+            "adsb_category": "C0",
+            "on_ground": True,
+            "altitude": 0,
+            "ground_speed": 0,
+            "plane": "TWR",
+            "registration": "TWR",
+        }
+        self.assertTrue(is_ground_vehicle(tower))
+        self.assertEqual(icon_category(tower), "ground_veh")
+        # C3 is the surface-obstacle category.
+        self.assertTrue(is_ground_vehicle({"adsb_category": "C3"}))
+
+    def test_tower_rule_does_not_catch_aircraft(self):
+        from display.round_touch.aircraft_type_icons import is_ground_vehicle
+
+        base = {"on_ground": True, "altitude": 0, "ground_speed": 0}
+        # Real aircraft on the ground, even with an odd type or registration.
+        self.assertFalse(is_ground_vehicle({**base, "adsb_category": "A3", "plane": "A320"}))
+        self.assertFalse(is_ground_vehicle({**base, "adsb_category": "A3", "plane": "TWR"}))
+        # C0 with an unrelated identity stays a normal aircraft.
+        self.assertFalse(
+            is_ground_vehicle({**base, "adsb_category": "C0", "plane": "B738", "registration": "D-ABCD"})
+        )
+        # Airborne C0 is not a tower.
+        self.assertFalse(
+            is_ground_vehicle({"adsb_category": "C0", "on_ground": False, "plane": "TWR"})
+        )
+
     def test_stationary_c0_with_registration_not_flagged(self):
         from display.round_touch.aircraft_type_icons import is_ground_vehicle
 

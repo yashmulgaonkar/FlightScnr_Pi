@@ -924,6 +924,9 @@ class Overhead:
     def __init__(self):
         self._api = FR24Client()
         self._lock = Lock()
+        from utilities.ground_hold import GroundTargetHold
+
+        self._ground_hold = GroundTargetHold()
         self._data = []           # overhead flights (altitude-filtered for radar)
         self._data_all = []       # same cycle, before altitude floor (flip board)
         self._tracked_data = None # tracked flight or None
@@ -1664,6 +1667,17 @@ class Overhead:
                 apply_adsb_alert_fields(overhead_data, adsb_entries + dump_entries)
                 _t_dedupe = time()
                 overhead_data = dedupe_flights(overhead_data)
+                try:
+                    import config as _hold_cfg
+
+                    self._ground_hold.hold_s = float(
+                        getattr(_hold_cfg, "GROUND_TARGET_HOLD_S", 45)
+                    )
+                    overhead_data = self._ground_hold.update(
+                        overhead_data, time(), tuple(LOCATION_DEFAULT)
+                    )
+                except Exception:
+                    logger.debug("ground target hold failed", exc_info=True)
                 for _mil_entry in overhead_data:
                     _apply_military_identity(_mil_entry)
                 try:
