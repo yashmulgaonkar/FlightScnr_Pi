@@ -345,6 +345,14 @@ class TestProjection(unittest.TestCase):
 
 
 class TestDraw(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Footer buttons use convert_alpha(), which needs a display mode. Set
+        # one here rather than relying on an earlier test file to have done it.
+        pygame.init()
+        if pygame.display.get_surface() is None:
+            pygame.display.set_mode((1, 1))
+
     def setUp(self):
         iss_screen._reset_for_tests()
 

@@ -72,6 +72,21 @@ class TestRainViewerRateLimiter(unittest.TestCase):
 
 
 class TestRainViewerCadence(unittest.TestCase):
+    def setUp(self):
+        # Start from a clean overlay module: other test files leave providers
+        # in their failure cooldown (so _resolve_provider_surface returns
+        # False at once) and stale metadata / surfaces in the module globals.
+        from display.round_touch import rainviewer_overlay as rv
+
+        rv._provider_fail_until.clear()
+        with rv._meta_lock:
+            rv._meta = None
+            rv._meta_provider_id = None
+            rv._meta_ts = 0.0
+        with rv._lock:
+            rv._surfaces.clear()
+        rv._active_provider_id = None
+
     def test_safe_budget_under_official_limit(self):
         from display.round_touch import rainviewer_overlay as rv
 

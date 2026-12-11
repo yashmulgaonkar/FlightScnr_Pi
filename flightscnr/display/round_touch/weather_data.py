@@ -748,10 +748,12 @@ def notify_radar_center_changed(lat: float, lon: float) -> None:
         from display.round_touch import settings
 
         if settings.auto_timezone_enabled():
-            from utilities.tz_lookup import invalidate_cache, maybe_apply_auto_timezone
+            # Aliased: a bare "invalidate_cache" import would shadow this
+            # module's own invalidate_cache() for the whole function.
+            from utilities import tz_lookup
 
-            invalidate_cache()
-            maybe_apply_auto_timezone(float(lat), float(lon))
+            tz_lookup.invalidate_cache()
+            tz_lookup.maybe_apply_auto_timezone(float(lat), float(lon))
     except Exception:
         logger.exception("Timezone refresh after radar center change failed")
     try:
@@ -769,10 +771,12 @@ def after_radar_center_changed(lat: float, lon: float) -> dict | None:
         from display.round_touch import settings
 
         if settings.auto_timezone_enabled():
-            from utilities.tz_lookup import invalidate_cache, maybe_apply_auto_timezone
+            # Aliased: a bare "invalidate_cache" import would shadow this
+            # module's own invalidate_cache() for the whole function.
+            from utilities import tz_lookup
 
-            invalidate_cache()
-            maybe_apply_auto_timezone(float(lat), float(lon))
+            tz_lookup.invalidate_cache()
+            tz_lookup.maybe_apply_auto_timezone(float(lat), float(lon))
     except Exception:
         logger.exception("Timezone refresh after radar center change failed")
     try:
