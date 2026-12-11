@@ -48,6 +48,13 @@ class TestAircraftTypeIcons(unittest.TestCase):
         for code in ("UH12", "EN48", "B47G", "B427", "S330", "KMAX", "SH09", "EXEC"):
             self.assertEqual(icon_category({"plane": code}), "helicopter", code)
 
+    def test_light_aircraft_codes(self):
+        from display.round_touch.aircraft_type_icons import icon_category
+
+        for code in ("FOX", "E500", "EUPA", "MCR1", "WT9", "PRIM", "KL07", "KP2", "HR10", "PC9"):
+            self.assertEqual(icon_category({"plane": code}), "small-prop-single", code)
+        self.assertEqual(icon_category({"plane": "SW4"}), "small-prop-twin")
+
     def test_is_ground_vehicle(self):
         from display.round_touch.aircraft_type_icons import is_ground_vehicle
 
