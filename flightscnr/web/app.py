@@ -10,10 +10,13 @@
 
 from flask import Flask, render_template, jsonify, send_from_directory, send_file, request, redirect
 import json
+import logging
 import os
 import sys
 import time
 from io import BytesIO
+
+logger = logging.getLogger(__name__)
 
 # Ensure the parent directory is on sys.path so `config` and `utilities` resolve
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -534,7 +537,7 @@ def location_set():
 
             weather_data.notify_radar_center_changed(lat, lon)
         except Exception:
-            print("Weather/timezone refresh after location save failed")
+            logger.exception("Weather/timezone refresh after location save failed")
         try:
             from display.round_touch import settings as display_settings
 
@@ -693,7 +696,7 @@ def favourites_select():
 
             weather_data.notify_radar_center_changed(lat, lon)
         except Exception:
-            print("Weather/timezone refresh after favourite select failed")
+            logger.exception("Weather/timezone refresh after favourite select failed")
         try:
             from display.round_touch import settings as display_settings
 
