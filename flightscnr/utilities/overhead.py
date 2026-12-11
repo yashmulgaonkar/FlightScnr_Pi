@@ -147,6 +147,7 @@ HELICOPTER_TYPES = {
     "AS50", "AS55", "AS65", "H60", "BK17", "MD52", "MD50",
     "S92", "AW13", "AW16", "AW10", "B212", "B412",
     "EC45", "EC75", "S61", "S70", "H500",
+    "H47", "H53", "H53S", "H46", "H64",
 }
 
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -389,6 +390,13 @@ def _apply_military_identity(entry: dict) -> None:
             entry["owner_icao"] = ""
     if callsign:
         entry["callsign"] = callsign
+        try:
+            from utilities import military_callsigns
+
+            # Warms the cache: unknown families are looked up in the background.
+            military_callsigns.lookup(callsign, registration=entry.get("registration"))
+        except Exception:
+            logger.debug("Military callsign lookup skipped", exc_info=True)
 
 
 def _index_zone_flights_by_callsign(flights: list) -> dict[str, LiveFlight]:

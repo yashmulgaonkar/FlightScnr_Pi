@@ -30,6 +30,31 @@ class TestAircraftTypeIcons(unittest.TestCase):
                 code,
             )
 
+    def test_icao_military_helicopter_codes(self):
+        # ICAO designators (H53S = CH-53E Super Stallion) must not fall through
+        # to the military fixed-wing transport icon.
+        from display.round_touch.aircraft_type_icons import icon_category
+
+        for code in ("H53S", "H53", "H46", "HUCO", "UH1Y", "LYNX", "TIGR"):
+            self.assertEqual(
+                icon_category({"plane": code, "callsign": "TROJN21"}),
+                "military-helicopter",
+                code,
+            )
+
+    def test_icao_civil_helicopter_codes(self):
+        from display.round_touch.aircraft_type_icons import icon_category
+
+        for code in ("UH12", "EN48", "B47G", "B427", "S330", "KMAX", "SH09", "EXEC"):
+            self.assertEqual(icon_category({"plane": code}), "helicopter", code)
+
+    def test_light_aircraft_codes(self):
+        from display.round_touch.aircraft_type_icons import icon_category
+
+        for code in ("FOX", "E500", "EUPA", "MCR1", "WT9", "PRIM", "KL07", "KP2", "HR10", "PC9"):
+            self.assertEqual(icon_category({"plane": code}), "small-prop-single", code)
+        self.assertEqual(icon_category({"plane": "SW4"}), "small-prop-twin")
+
     def test_is_ground_vehicle(self):
         from display.round_touch.aircraft_type_icons import is_ground_vehicle
 
