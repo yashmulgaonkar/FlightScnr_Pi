@@ -390,6 +390,13 @@ def _apply_military_identity(entry: dict) -> None:
             entry["owner_icao"] = ""
     if callsign:
         entry["callsign"] = callsign
+        try:
+            from utilities import military_callsigns
+
+            # Warms the cache: unknown families are looked up in the background.
+            military_callsigns.lookup(callsign, registration=entry.get("registration"))
+        except Exception:
+            logger.debug("Military callsign lookup skipped", exc_info=True)
 
 
 def _index_zone_flights_by_callsign(flights: list) -> dict[str, LiveFlight]:

@@ -8,12 +8,10 @@ Type-code mapping is defined in `icons/aircraft-icons.json` in that repository.
 
 # Military callsigns
 
-`military-callsigns.json` is compiled from five lists:
+`military-callsigns.json` is built from the callsign families in the [War Watch Intel](https://www.warwatchintel.com) [Intel Codex](https://www.warwatchintel.com/codex?domain=mil&group=callsigns) by `scripts/callsigns/` (retrieval date in the file's `source` block). War Watch Intel's own aircraft data comes from adsb.fi and adsb.lol (ODbL 1.0).
 
-- [Military Radio Callsign List](https://henney.com/chm/callsign.htm) (as of 31 December 2024), compiled by Ron, with contributions credited on that page.
-- Military Callsign List (as of 31 December 2025), compiled by Ron, the newest edition of the same list. Only entries missing from the 2024 edition are included (`source: mcl2025`).
-- [Military Callsign List](https://nato.radioscanner.ru/files/article145/mcl_201609.pdf) (as of September 2016), an earlier edition of the same list. Only entries missing from both the 2024 and 2025 editions are included (`source: mcl2016`); some describe units that have since moved or retired aircraft.
-- My Personal UK Military Callsign List (printed 15 November 2016) by the EGXWinfo Group (www.egxwinfogroup.co.uk, @EGXWinfo). UK-based RAF, Army Air Corps and USAF aircraft with base, unit and transponder prefix (`source: egxwinfo2016`). Civil traffic in that list (airlines, air ambulance, police, museum and private aircraft) is left out.
-- A DCS World community forum post listing military callsigns seen on flight trackers in Europe, the Mediterranean and the Middle East in 2022-2023.
+Families that are not in the file are looked up live on the codex by `flightscnr/utilities/military_callsigns.py` and stored on the device in `FLIGHTSCNR_DATA_DIR/military_callsigns_learned.json` (turn this off with `MILITARY_CALLSIGN_LIVE_LOOKUP=False`).
 
-The `kind` and `aircraft` fields for the first three lists were extracted automatically from their descriptions and may contain errors.
+`military-callsign-units.json` is built by `scripts/callsigns/build_units.py` from the [Military Radio Callsign List](https://henney.com/chm/callsign.htm) (as of 31 December 2024), compiled by Ron, with contributions credited on that page. Only entries that name an aircraft type are kept; the app shows a unit only when its aircraft matches the type an ADS-B target reports. The aircraft designators were extracted automatically from the list's descriptions.
+
+War Watch Intel publishes its content for educational and entertainment purposes. Callsign families are reused and change over time, so a match is a hint, not proof.

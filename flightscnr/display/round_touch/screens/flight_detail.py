@@ -9,6 +9,7 @@
 
 """Flight / vessel detail screen — photo header + compact text for the round display."""
 
+import logging
 import re
 
 import pygame
@@ -25,6 +26,8 @@ try:
     from config import SHOW_AIRLINE_LOGOS
 except ImportError:
     SHOW_AIRLINE_LOGOS = False
+
+logger = logging.getLogger(__name__)
 
 FOOTER_BUTTONS = ("prev", "next", "radar")
 FOOTER_EMPTY = ("radar",)
@@ -180,11 +183,49 @@ def _is_military(f: dict) -> bool:
         return False
 
 
+def _military_operator(callsign: str, f: dict | None = None) -> str:
+    """Line above a military callsign, from the War Watch Intel codex.
+
+    1. operator named by the codex ("Royal Air Force");
+    2. unit that flies this callword with this aircraft type (henney.com list,
+       "55th Wing, Offutt AFB, NE");
+    3. aircraft type unknown: the type the family is clearly flown with
+       ("Usually Boeing RC-135W Rivet Joint");
+    4. type seen in the family: its category and main country
+       ("Trainer · United States");
+    else ''.
+    """
+    f = f or {}
+    try:
+        from utilities.military_callsigns import family_label, lookup, unit_for
+
+        plane = str(f.get("plane") or "").strip()
+        plane = "" if plane == "—" else plane
+        registration = f.get("registration")
+        entry = lookup(callsign, registration=registration)
+        label = family_label(entry, plane)
+        if label and label[0] == "operator":
+            return label[1]
+        unit = unit_for(callsign, plane, registration=registration)
+        if unit:
+            return unit
+        if not label:
+            return ""
+        if label[0] == "usual":
+            return tr("flight.military_usually", type=format_aircraft_type(label[1]) or label[1])
+        _, category, country = label
+        parts = [tr(f"military.category.{category}") if category else "", country or ""]
+        return " · ".join(p for p in parts if p)
+    except Exception:
+        logger.debug("Military callsign label failed", exc_info=True)
+    return ""
+
+
 def _draw_flight_hero(surface, f: dict, y: int, band, *, military: bool, image_frac: float = 0.42) -> int:
     """Aircraft photo card with the callsign and airline over it."""
     if military:
         callsign = (f.get("callsign") or display_flight_id_for_flight(f) or "—").strip()
-        airline = ""
+        airline = _military_operator(callsign, f)
     else:
         callsign = display_flight_id_for_flight(f)
         airline = f.get("airline") or tr("flight.airline_unknown")

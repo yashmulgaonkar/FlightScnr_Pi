@@ -503,6 +503,10 @@ try:
     GROUND_TARGET_HOLD_S = max(0, int(os.environ.get("GROUND_TARGET_HOLD_S", "45")))
 except ValueError:
     GROUND_TARGET_HOLD_S = 45
+# Look up military callsign families missing from the bundled database on the
+# War Watch Intel codex (one request every few seconds at most; results are
+# cached in FLIGHTSCNR_DATA_DIR/military_callsigns_learned.json).
+MILITARY_CALLSIGN_LIVE_LOOKUP = _bool(os.environ.get("MILITARY_CALLSIGN_LIVE_LOOKUP", "True"))
 STATS_LOG_DAYS = int(os.environ.get("STATS_LOG_DAYS", "0"))
 _raw_filler = os.environ.get("JOURNEY_BLANK_FILLER", "").strip()
 JOURNEY_BLANK_FILLER = f" {_raw_filler} " if _raw_filler else " ? "
