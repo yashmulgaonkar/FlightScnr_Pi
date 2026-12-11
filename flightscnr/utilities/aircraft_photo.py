@@ -47,6 +47,8 @@ COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 SEARCH_TIMEOUT_S = 8
 DOWNLOAD_TIMEOUT_S = 12
 META_TTL_S = 14 * 24 * 3600  # hits/misses remembered two weeks
+# A miss caused by a network error (DNS, timeout, 5xx) is retried this soon instead.
+ERROR_MISS_TTL_S = 10 * 60
 THUMB_WIDTH = 480
 # Bump when lookup order / type fallback rules change so stale misses retry.
 PHOTO_LOGIC_VERSION = 5
@@ -257,6 +259,19 @@ def normalize_registration(value) -> str:
     return reg
 
 
+# Per-lookup flag: did any request fail for a network reason (not "no photo")?
+_net = threading.local()
+
+
+def _note_request_error(exc: BaseException) -> None:
+    """Remember a transient failure; a 4xx answer (except 429) is a real "no"."""
+    resp = getattr(exc, "response", None)
+    status = getattr(resp, "status_code", None)
+    if isinstance(exc, requests.HTTPError) and status and 400 <= status < 500 and status != 429:
+        return
+    _net.failed = True
+
+
 def _headers() -> dict[str, str]:
     return {"User-Agent": PLANESPOTTERS_UA, "Accept": "application/json"}
 
@@ -331,6 +346,11 @@ def _cache_entry_usable(entry: dict, *, type_code: str = "", hex_id: str = "") -
             title = (entry.get("title") or "").replace("File:", "").strip()
             if title != pinned.strip():
                 return False
+    # Drop cached Commons photos taken inside the aircraft (cockpit, cabin).
+    if (entry.get("source") or "") == "wikimedia_commons" and _is_interior_view(
+        f"{entry.get('title') or ''} {entry.get('page_url') or ''}"
+    ):
+        return False
     # Drop stale planespotters hits that clearly don't match the live type
     # (e.g. Gulfstream photo cached against a CH-47 hex).
     if (entry.get("source") or "") == "planespotters" and type_code:
@@ -550,6 +570,8 @@ def _result_from_commons_hit(
                     fh.write(title + "\n")
     except (requests.RequestException, OSError) as exc:
         logger.warning("[photo] commons download failed: %s", exc)
+        if isinstance(exc, requests.RequestException):
+            _note_request_error(exc)
         ok = False
     if not ok:
         return None
@@ -625,6 +647,8 @@ def _lookup_airline_type_commons(
             hit = _search_commons_type(query, type_code=code)
         except (requests.RequestException, ValueError, TypeError) as exc:
             logger.warning("[photo] commons airline search failed: %s", exc)
+            if isinstance(exc, requests.RequestException):
+                _note_request_error(exc)
             continue
         if not hit:
             continue
@@ -671,6 +695,8 @@ def _lookup_type_commons(type_code: str, hex_id: str, now: float) -> dict | None
             hit = _fetch_commons_file(pinned)
         except (requests.RequestException, ValueError, TypeError) as exc:
             logger.warning("[photo] commons pin fetch failed: %s", exc)
+            if isinstance(exc, requests.RequestException):
+                _note_request_error(exc)
             hit = None
         if hit:
             return _result_from_commons_hit(
@@ -693,6 +719,8 @@ def _lookup_type_commons(type_code: str, hex_id: str, now: float) -> dict | None
             hit = _search_commons_type(query, type_code=code)
         except (requests.RequestException, ValueError, TypeError) as exc:
             logger.warning("[photo] commons type search failed: %s", exc)
+            if isinstance(exc, requests.RequestException):
+                _note_request_error(exc)
             continue
         if hit:
             chosen = hit
@@ -710,15 +738,19 @@ def _lookup_type_commons(type_code: str, hex_id: str, now: float) -> dict | None
     )
 
 
-def _store_miss(hex_id: str, now: float) -> None:
+def _store_miss(hex_id: str, now: float, *, error: bool = False) -> None:
+    """Remember "no photo"; ``error`` = a request failed, so retry soon."""
     meta = _load_meta()
     with _lock:
-        meta[hex_id] = {
+        entry = {
             "miss": True,
             "ts": now,
             "hex": hex_id,
             "logic_version": PHOTO_LOGIC_VERSION,
         }
+        if error:
+            entry["error"] = True
+        meta[hex_id] = entry
         _save_meta()
 
 
@@ -730,6 +762,8 @@ def _planespotters_lookup(url: str) -> dict | None:
         data = resp.json()
     except (requests.RequestException, ValueError, TypeError) as exc:
         logger.warning("[photo] planespotters request failed: %s", exc)
+        if isinstance(exc, requests.RequestException):
+            _note_request_error(exc)
         return None
     photos = data.get("photos") if isinstance(data, dict) else None
     if not photos:
@@ -754,6 +788,7 @@ def _download_planespotters_image(img_url: str, dest: str) -> bool:
                 return True
         except requests.RequestException as exc:
             logger.debug("[photo] download via %s failed: %s", candidate[:48], exc)
+            _note_request_error(exc)
     return False
 
 
@@ -823,12 +858,25 @@ _AVIATION_TOKENS = (
     "767", "777", "787", "dauphin", "lakota", "as365", "as-365", "sa365",
 )
 
+# Views from inside the aircraft: a detail card needs the outside of the airframe.
+_INTERIOR_TOKENS = (
+    "cockpit", "flight deck", "flightdeck", "instrument panel", "glass panel",
+    "avionics", "dashboard", "control panel", "interior", "cabin", "inside the",
+)
+
 _SKIP_TOKENS = (
     "logo", "flag of", "coat of", "map of", "icon", "diagram", "schematic",
     "drawing", "painting", "sculpture", "stamp", "coin", "medal", "poster",
     "cartoon", "clipart", "svg", "operators.png", "fleet list", "infobox",
-    "route map", "airport diagram", "cockpit panel only",
-)
+    "route map", "airport diagram",
+) + _INTERIOR_TOKENS
+
+
+def _is_interior_view(text: str) -> bool:
+    low = (text or "").lower().replace("_", " ")
+    # "Ministry of the Interior" helicopters are photographed from outside.
+    low = re.sub(r"(ministry|minister|department|secretary) of (the )?interior", "", low)
+    return any(tok in low for tok in _INTERIOR_TOKENS)
 
 
 def _haystack_for_page(page: dict, info: dict) -> str:
@@ -843,7 +891,9 @@ def _haystack_for_page(page: dict, info: dict) -> str:
 
 
 def _looks_like_aircraft(haystack: str, type_code: str = "") -> bool:
-    if any(tok in haystack for tok in _SKIP_TOKENS):
+    if any(tok in haystack for tok in _SKIP_TOKENS if tok not in _INTERIOR_TOKENS):
+        return False
+    if _is_interior_view(haystack):
         return False
     code = (type_code or "").lower()
     if code and code in haystack.replace("-", "").replace(" ", ""):
@@ -962,7 +1012,8 @@ def lookup_aircraft_photo(
     with _lock:
         entry = meta.get(hex_id)
         if entry and not force:
-            if now - float(entry.get("ts") or 0) < META_TTL_S and _cache_entry_usable(
+            ttl = ERROR_MISS_TTL_S if entry.get("miss") and entry.get("error") else META_TTL_S
+            if now - float(entry.get("ts") or 0) < ttl and _cache_entry_usable(
                 entry, type_code=type_code, hex_id=hex_id
             ):
                 if entry.get("miss"):
@@ -984,6 +1035,7 @@ def lookup_aircraft_photo(
                         out["cached"] = True
                         return out
 
+    _net.failed = False
     # 0) Explicit airframe pin (before empty API / wrong type fallback)
     if pin:
         pinned = _apply_airframe_pin(hex_id, pin, now)
@@ -1061,8 +1113,12 @@ def lookup_aircraft_photo(
         if commons:
             return commons
 
-    _store_miss(hex_id, now)
-    logger.info("[photo] %s: no photo available", hex_id)
+    failed = bool(getattr(_net, "failed", False))
+    _store_miss(hex_id, now, error=failed)
+    if failed:
+        logger.info("[photo] %s: no photo (network error, retry in %d min)", hex_id, ERROR_MISS_TTL_S // 60)
+    else:
+        logger.info("[photo] %s: no photo available", hex_id)
     return None
 
 

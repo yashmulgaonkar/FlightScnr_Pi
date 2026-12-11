@@ -278,5 +278,131 @@ class TestAircraftPhoto(unittest.TestCase):
                     commons.assert_called_once()
 
 
+
+class TestInteriorViews(unittest.TestCase):
+    """Cockpit / cabin shots are not used as the aircraft photo."""
+
+    @staticmethod
+    def _page(title, desc="", w=1600, h=1067):
+        return {
+            "title": f"File:{title}",
+            "imageinfo": [{
+                "mime": "image/jpeg", "width": w, "height": h,
+                "extmetadata": {"ImageDescription": {"value": desc}},
+            }],
+        }
+
+    def test_cockpit_rejected_exterior_kept(self):
+        pages = {
+            "1": self._page("AgustaWestland AW 139 helicopter cockpit.jpg", w=2400, h=1800),
+            "2": self._page("AgustaWestland AW139 VH-TJU.jpg", "AW139 helicopter at Essendon"),
+        }
+        hit = aircraft_photo._pick_commons_page(pages, type_code="A139")
+        self.assertEqual(hit["page"]["title"], "File:AgustaWestland AW139 VH-TJU.jpg")
+
+    def test_only_interior_views_gives_none(self):
+        pages = {
+            "1": self._page("C-130 flight deck.jpg", "Lockheed C-130 aircraft"),
+            "2": self._page("A320 cabin.jpg", "Airbus A320 interior"),
+        }
+        self.assertIsNone(aircraft_photo._pick_commons_page(pages, type_code="C130"))
+
+    def test_interior_words(self):
+        for text in ("AW139 cockpit", "Instrument panel of a Cessna", "Boeing 737 flightdeck",
+                     "A330_cabin.jpg", "Interior of a CH-47"):
+            self.assertTrue(aircraft_photo._is_interior_view(text), text)
+        for text in ("Ministry of the Interior AW139 helicopter", "Department of Interior Kodiak",
+                     "AW139 landing at Essendon"):
+            self.assertFalse(aircraft_photo._is_interior_view(text), text)
+
+    def test_cached_cockpit_photo_dropped(self):
+        entry = {
+            "source": "wikimedia_commons", "match": "type", "type_code": "A139",
+            "title": "AgustaWestland AW 139 helicopter cockpit.jpg",
+            "page_url": "https://commons.wikimedia.org/wiki/File:AgustaWestland_AW_139_helicopter_cockpit.jpg",
+            "logic_version": aircraft_photo.PHOTO_LOGIC_VERSION,
+        }
+        self.assertFalse(aircraft_photo._cache_entry_usable(entry, type_code="A139"))
+        entry["title"] = "AgustaWestland AW139 VH-TJU.jpg"
+        entry["page_url"] = "https://commons.wikimedia.org/wiki/File:AgustaWestland_AW139_VH-TJU.jpg"
+        self.assertTrue(aircraft_photo._cache_entry_usable(entry, type_code="A139"))
+
+
+class TestNetworkErrorMiss(unittest.TestCase):
+    """A lookup that failed on the network is retried soon, not after two weeks."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.patches = [
+            mock.patch.object(aircraft_photo, "_CACHE_DIR", self.tmp.name),
+            mock.patch.object(aircraft_photo, "_META_PATH", str(Path(self.tmp.name) / "index.json")),
+            mock.patch.object(aircraft_photo, "_meta", {}),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        self.tmp.cleanup()
+
+    def _lookup(self, get, now):
+        with mock.patch.object(aircraft_photo.requests, "get", side_effect=get), \
+                mock.patch.object(aircraft_photo.time, "time", return_value=now):
+            # B752: no Commons type fallback in these tests.
+            return aircraft_photo.lookup_aircraft_photo(
+                "ADFEB9", aircraft_type="B752", registration="99-0003", allow_type_fallback=False
+            )
+
+    @staticmethod
+    def _resp(status, payload=None):
+        r = mock.Mock()
+        r.status_code = status
+        r.json.return_value = payload or {}
+        if status >= 400:
+            r.raise_for_status.side_effect = aircraft_photo.requests.HTTPError(response=r)
+        else:
+            r.raise_for_status.return_value = None
+        return r
+
+    def test_dns_failure_is_retried_after_ten_minutes(self):
+        def down(*a, **k):
+            raise aircraft_photo.requests.ConnectionError("Temporary failure in name resolution")
+
+        self.assertIsNone(self._lookup(down, 1000.0))
+        entry = aircraft_photo._load_meta()["adfeb9"]
+        self.assertTrue(entry["miss"])
+        self.assertTrue(entry["error"])
+
+        calls = []
+
+        def up(url, *a, **k):
+            calls.append(url)
+            return self._resp(200, {"photos": []})
+
+        # Within the retry window: cached miss, no request.
+        self._lookup(up, 1000.0 + 5 * 60)
+        self.assertEqual(calls, [])
+        # After it: tried again.
+        self._lookup(up, 1000.0 + 11 * 60)
+        self.assertTrue(calls)
+
+    def test_genuine_miss_kept_two_weeks(self):
+        self._lookup(lambda *a, **k: self._resp(200, {"photos": []}), 1000.0)
+        entry = aircraft_photo._load_meta()["adfeb9"]
+        self.assertTrue(entry["miss"])
+        self.assertNotIn("error", entry)
+        calls = []
+        self._lookup(lambda url, *a, **k: calls.append(url) or self._resp(200, {}), 1000.0 + 3600)
+        self.assertEqual(calls, [])
+
+    def test_404_is_not_a_network_error(self):
+        self._lookup(lambda *a, **k: self._resp(404), 1000.0)
+        self.assertNotIn("error", aircraft_photo._load_meta()["adfeb9"])
+
+    def test_server_error_is_retried_soon(self):
+        self._lookup(lambda *a, **k: self._resp(503), 1000.0)
+        self.assertTrue(aircraft_photo._load_meta()["adfeb9"].get("error"))
+
 if __name__ == "__main__":
     unittest.main()
