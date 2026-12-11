@@ -147,6 +147,7 @@ HELICOPTER_TYPES = {
     "AS50", "AS55", "AS65", "H60", "BK17", "MD52", "MD50",
     "S92", "AW13", "AW16", "AW10", "B212", "B412",
     "EC45", "EC75", "S61", "S70", "H500",
+    "H47", "H53", "H53S", "H46", "H64",
 }
 
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))

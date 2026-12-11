@@ -123,7 +123,8 @@ _AIRFRAME_PINNED: dict[str, dict[str, str]] = {
 # ICAO types that must not show a fixed-wing photo (heli / tandem-rotor / attack).
 _HELI_TYPE_CODES = frozenset({
     "H47", "CH47", "H60", "UH1", "UH60", "MH60", "AH1", "AH64", "H64",
-    "CH46", "CH53", "MH47", "MH53", "OH58", "TH67", "AS32", "S65", "S70",
+    "CH46", "CH53", "H46", "H53", "H53S", "HUCO", "UH1Y", "LYNX", "PUMA", "AS3B", "TIGR",
+    "MH47", "MH53", "OH58", "TH67", "AS32", "S65", "S70",
     "AW101", "NH90", "MI8", "MI17", "MI24", "MI26", "MI28",
     "KA27", "KA32", "KA50", "KA52", "UH72",
     "H125", "H130", "H135", "H145", "H155", "H160", "H175", "H215", "H225",
