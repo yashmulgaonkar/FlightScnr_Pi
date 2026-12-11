@@ -218,6 +218,19 @@ class RoundTouchDisplay:
             if self._display.get_size() != (fit_side, fit_side):
                 pygame.display.quit()
                 self._display = video.init_display(fit_side, fit_side, self._fullscreen)
+        try:
+            from display.round_touch import display_profile
+
+            if display_profile.current() == display_profile.PROFILE_7IN and theme.SIZE < 1000:
+                logger.warning(
+                    "7in panel detected but rendering at %d×%d — output will be stretched "
+                    "and look pixelated. Set DISPLAY_WIDTH=1080 and DISPLAY_HEIGHT=1080 "
+                    "in /etc/flightscnr.env.",
+                    theme.SIZE,
+                    theme.SIZE,
+                )
+        except Exception:  # noqa: BLE001 — diagnostic only
+            pass
         self.surface = pygame.Surface((theme.SIZE, theme.SIZE))
         x11_kiosk.hide_kiosk_cursor(reason="app_init")
         pygame.event.set_allowed(

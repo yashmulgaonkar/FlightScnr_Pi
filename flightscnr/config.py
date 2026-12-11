@@ -395,8 +395,46 @@ def web_portal_url(hostname: str = "") -> str:
 
 
 # --- Display & units ---
-DISPLAY_WIDTH = int(os.environ.get("DISPLAY_WIDTH", "720"))
-DISPLAY_HEIGHT = int(os.environ.get("DISPLAY_HEIGHT", "720"))
+def _default_panel_side() -> int:
+    """Native square side when DISPLAY_WIDTH/HEIGHT are unset.
+
+    A 1080×1080 HDMI panel (7″ profile) must render at 1080 — a 720 buffer is
+    stretched 1.5× by SDL and looks pixelated. Anything else keeps 720.
+    ``display_profile`` is loaded by path: importing the ``display`` package
+    would pull in pygame and import this module again.
+    """
+    try:
+        import importlib.util
+
+        path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "display",
+            "round_touch",
+            "display_profile.py",
+        )
+        spec = importlib.util.spec_from_file_location("_fs_display_profile", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        override = mod._env_override()
+        profile = override or mod.detect_from_drm()
+        return 1080 if profile == mod.PROFILE_7IN else 720
+    except Exception:  # noqa: BLE001 — detection is best-effort
+        return 720
+
+
+_DEFAULT_PANEL_SIDE = _default_panel_side()
+
+
+def _panel_dimension(name: str) -> int:
+    """Env value in px; unset, empty or ``auto`` picks the detected native size."""
+    raw = os.environ.get(name, "").split("#", 1)[0].strip().lower()
+    if not raw or raw == "auto":
+        return _DEFAULT_PANEL_SIDE
+    return int(raw)
+
+
+DISPLAY_WIDTH = _panel_dimension("DISPLAY_WIDTH")
+DISPLAY_HEIGHT = _panel_dimension("DISPLAY_HEIGHT")
 DISPLAY_ROTATION = int(os.environ.get("DISPLAY_ROTATION", "90")) % 360
 if DISPLAY_ROTATION not in (0, 90, 180, 270):
     DISPLAY_ROTATION = round(DISPLAY_ROTATION / 90) * 90 % 360
