@@ -258,6 +258,7 @@ def _draw_flight_hero(surface, f: dict, y: int, band, *, military: bool, image_f
         focus_y=0.45,
         image_frac=image_frac,
         credit=(f.get("photo_credit") or "").strip(),
+        max_upscale=style.PHOTO_MAX_UPSCALE,
     )
 
 
@@ -293,10 +294,6 @@ def _vessel_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int
             from display.round_touch import flags
 
             badge = flags.load_flag_surface(iso2, theme.s(60))
-    try:
-        heading = float(f.get("heading") or 0)
-    except (TypeError, ValueError):
-        heading = 0.0
     y = style.draw_hero(
         surface,
         y,
@@ -306,7 +303,10 @@ def _vessel_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int
         kicker=flag,
         chips=[(category, None)] if category else [],
         badge=badge,
-        watermark=aa.ship(style.px(0.5), heading, (255, 255, 255)),
+        watermark=aa.vessel_profile(
+            style.px(0.5), aa.vessel_profile_kind(f.get("ship_type")), (255, 255, 255)
+        ),
+        watermark_alpha=70,
         focus_y=0.5,
         image_frac=hero_frac,
         credit=(f.get("photo_credit") or "").strip(),

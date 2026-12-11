@@ -240,6 +240,116 @@ def ship(size: int, heading_deg: float, color) -> pygame.Surface:
     return aa(("ship", round(heading_deg), tuple(color)), size, size, paint)
 
 
+def vessel_profile_kind(ship_type) -> str:
+    """AIS ship-type code -> silhouette kind used by ``vessel_profile``."""
+    try:
+        t = int(ship_type or 0)
+    except (TypeError, ValueError):
+        t = 0
+    if t in (31, 32, 52):
+        return "tug"
+    if t == 30:
+        return "fishing"
+    if t in (36, 37):
+        return "sailing"
+    if 40 <= t <= 49:
+        return "highspeed"
+    if 50 <= t <= 59 or 33 <= t <= 35:
+        return "service"  # pilot, SAR, port tender, law enforcement, dredger, military
+    if 60 <= t <= 69:
+        return "passenger"
+    if 70 <= t <= 79:
+        return "cargo"
+    if 80 <= t <= 89:
+        return "tanker"
+    return "generic"
+
+
+def vessel_profile(height: int, kind: str, color=(255, 255, 255)) -> pygame.Surface:
+    """Side-on ship silhouette (bow right) used when no photo is available."""
+    kind = kind if kind in (
+        "tug", "fishing", "sailing", "highspeed", "service",
+        "passenger", "cargo", "tanker", "generic",
+    ) else "generic"
+    w = int(height * 1.6)
+
+    def paint(big, ss):
+        W, H = big.get_width(), big.get_height()
+
+        def P(x, y):
+            return (x * W, y * H)
+
+        def poly(pts):
+            pygame.draw.polygon(big, color, [P(x, y) for x, y in pts])
+
+        def box(x0, y0, x1, y1):
+            poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+        def hole(x0, y0, x1, y1):  # windows etc., punched out of the silhouette
+            pygame.draw.polygon(
+                big, (0, 0, 0, 0), [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)]
+            )
+
+        if kind == "sailing":
+            poly([(.08, .66), (.92, .66), (.80, .80), (.16, .80)])
+            box(.455, .08, .475, .66)
+            poly([(.49, .12), (.49, .62), (.86, .62)])
+            poly([(.44, .16), (.44, .62), (.14, .62)])
+        elif kind == "highspeed":
+            poly([(.04, .62), (.78, .62), (.98, .50), (.90, .80), (.08, .80)])
+            poly([(.30, .62), (.38, .40), (.62, .40), (.72, .62)])
+            hole(.40, .46, .60, .55)
+        elif kind == "fishing":
+            poly([(.06, .60), (.78, .60), (.96, .46), (.88, .80), (.12, .80)])
+            box(.56, .30, .76, .60)
+            hole(.60, .36, .72, .46)
+            box(.30, .10, .32, .60)
+            pygame.draw.line(big, color, P(.31, .12), P(.12, .60), max(2, int(H * .02)))
+            pygame.draw.line(big, color, P(.31, .12), P(.52, .38), max(2, int(H * .02)))
+        elif kind == "tug":
+            poly([(.12, .58), (.80, .58), (.94, .50), (.88, .80), (.16, .80)])
+            box(.30, .34, .64, .58)
+            hole(.36, .40, .58, .48)
+            box(.40, .18, .50, .34)
+            box(.90, .54, .96, .72)  # bow fender
+        elif kind == "service":
+            poly([(.14, .60), (.80, .60), (.94, .52), (.88, .80), (.18, .80)])
+            box(.34, .38, .66, .60)
+            hole(.40, .44, .60, .52)
+            box(.49, .14, .51, .38)
+            box(.44, .20, .56, .22)
+        elif kind == "passenger":
+            poly([(.04, .60), (.90, .60), (.99, .50), (.92, .80), (.08, .80)])
+            box(.12, .40, .84, .60)
+            box(.20, .28, .76, .40)
+            box(.30, .17, .66, .28)
+            box(.46, .06, .54, .17)
+            for i in range(9):
+                hole(.15 + i * .075, .46, .19 + i * .075, .50)
+        elif kind == "cargo":
+            poly([(.03, .60), (.90, .60), (.99, .50), (.93, .80), (.07, .80)])
+            box(.08, .30, .24, .60)
+            hole(.10, .36, .22, .42)
+            for row in range(2):
+                for col in range(6):
+                    x0 = .30 + col * .095
+                    box(x0, .48 - row * .09, x0 + .085, .57 - row * .09)
+        elif kind == "tanker":
+            poly([(.03, .58), (.92, .58), (.99, .50), (.94, .80), (.07, .80)])
+            box(.08, .32, .22, .58)
+            hole(.10, .38, .20, .44)
+            box(.28, .52, .84, .58)
+            pygame.draw.line(big, color, P(.28, .50), P(.84, .50), max(2, int(H * .02)))
+        else:  # generic
+            poly([(.06, .60), (.84, .60), (.97, .48), (.90, .80), (.12, .80)])
+            box(.30, .36, .62, .60)
+            hole(.36, .42, .56, .50)
+        # waterline
+        pygame.draw.line(big, color, P(.02, .88), P(.98, .88), max(2, int(H * .018)))
+
+    return aa(("vessel_profile", kind, tuple(color)), w, int(height), paint)
+
+
 def icon(name: str, size: int, color) -> pygame.Surface:
     def paint(big, ss):
         s = big.get_width()
@@ -326,9 +436,56 @@ def dial_mask(radius_frac: float = 0.94) -> pygame.Surface:
 _cover_cache: dict = {}
 
 
-def load_cover(path: str, w: int, h: int, radius: int, focus_y: float = 0.5):
-    """Load an image file, crop it to fill w x h, round the corners smoothly."""
-    key = (path, int(w), int(h), int(radius), round(focus_y, 2))
+def _ramp(n: int, feather: int) -> list[int]:
+    """Alpha values 0..255 that fade in over ``feather`` px at both ends of ``n``."""
+    if feather <= 0:
+        return [255] * n
+    return [int(255 * min(1.0, (i + 1) / feather, (n - i) / feather)) for i in range(n)]
+
+
+def _sharp_over_backdrop(src, cover, w: int, h: int, focus_y: float, cap: float, resample):
+    """Keep a low-resolution photo near native size on a blurred, darkened copy of itself.
+
+    The photo is drawn on a blurred, darkened wash of itself at no more than ``cap`` x its
+    own pixels, edges feathered. ``cover`` is only used to size things consistently.
+    """
+    from PIL import Image, ImageChops, ImageEnhance
+
+    sw, sh = src.size
+    # The whole photo squeezed to the card and blurred hard: a colour wash with no
+    # recognisable shapes, so the sides don't ghost a zoomed-in copy of the plane.
+    small = src.resize((max(1, w // 40), max(1, h // 40)), Image.BILINEAR)
+    back = ImageEnhance.Brightness(small.resize((w, h), Image.BICUBIC)).enhance(0.7)
+    sharp = src.resize((max(1, int(round(sw * cap))), max(1, int(round(sh * cap)))), resample)
+    cw, ch = min(w, sharp.width), min(h, sharp.height)
+    x0 = (sharp.width - cw) // 2
+    y0 = int(max(0, min(sharp.height - ch, (sharp.height - ch) * focus_y)))
+    sharp = sharp.crop((x0, y0, x0 + cw, y0 + ch))
+    fade_x = max(2, int(cw * 0.08)) if cw < w else 0
+    fade_y = max(2, int(ch * 0.08)) if ch < h else 0
+    mask_x = Image.new("L", (cw, 1))
+    mask_x.putdata(_ramp(cw, fade_x))
+    mask_y = Image.new("L", (1, ch))
+    mask_y.putdata(_ramp(ch, fade_y))
+    mask = ImageChops.multiply(mask_x.resize((cw, ch)), mask_y.resize((cw, ch)))
+    back.paste(sharp, ((w - cw) // 2, int(max(0, min(h - ch, (h - ch) * focus_y)))), mask)
+    return back
+
+
+def load_cover(
+    path: str,
+    w: int,
+    h: int,
+    radius: int,
+    focus_y: float = 0.5,
+    max_upscale: float | None = None,
+):
+    """Load an image file, crop it to fill w x h, round the corners smoothly.
+
+    ``max_upscale`` limits how far a small photo is stretched: past it the photo stays
+    sharp at that size over a blurred copy of itself instead of looking pixelated.
+    """
+    key = (path, int(w), int(h), int(radius), round(focus_y, 2), max_upscale)
     if key in _cover_cache:
         return _cover_cache[key]
     surface = None
@@ -344,10 +501,14 @@ def load_cover(path: str, w: int, h: int, radius: int, focus_y: float = 0.5):
                 resample = Image.Resampling.LANCZOS
             except AttributeError:
                 resample = Image.LANCZOS
+            src = image
             image = image.resize((nw, nh), resample)
             left = (nw - w) // 2
             top = int(max(0, min(nh - h, (nh - h) * focus_y)))
-            image = image.crop((left, top, left + w, top + h)).convert("RGBA")
+            image = image.crop((left, top, left + w, top + h))
+            if max_upscale and scale > max_upscale:
+                image = _sharp_over_backdrop(src, image, w, h, focus_y, float(max_upscale), resample)
+            image = image.convert("RGBA")
             big = Image.new("L", (w * 4, h * 4), 0)
             ImageDraw.Draw(big).rounded_rectangle(
                 (0, 0, w * 4 - 1, h * 4 - 1), radius=radius * 4, fill=255

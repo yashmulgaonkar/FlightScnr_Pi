@@ -69,6 +69,7 @@ TEXT_EDGE = 0.70     # left / right edge of text laid over a photo card
 ROUTE_EDGE = 0.72    # airport codes sit this far either side of centre
 STATS_SPAN = 1.74    # how far the stat columns spread (their text size is unaffected)
 TOP_FADE = 0.20     # height of the photo's top-edge fade, in dial radii
+PHOTO_MAX_UPSCALE = 1.3  # stretch a small photo no further than this x its pixels (aircraft)
 DIAL_CLIP = 0.94     # photo cards are trimmed to this radius, inside the timeout ring
 TOP_FRAC = 0.75      # content starts this far above centre (with the compact breadcrumb)
 CRUMB_SCALE = 0.68   # breadcrumb font scale on the detail screens
@@ -171,16 +172,20 @@ def draw_hero(
     badge: pygame.Surface | None = None,
     badge_backing: bool = False,
     watermark: pygame.Surface | None = None,
+    watermark_alpha: int = 46,
     focus_y: float = 0.5,
     image_frac: float = 0.50,
     credit: str = "",
+    max_upscale: float | None = None,
 ) -> int:
     """Photo / map card with the title over a dark fade. Returns the next y."""
     w = min(px(PHOTO_WIDTH), theme.SIZE)
     radius = px(0.06)
     img = None
     if image_path:
-        img = aa.load_cover(image_path, w, hero_height(True, image_frac), radius, focus_y)
+        img = aa.load_cover(
+            image_path, w, hero_height(True, image_frac), radius, focus_y, max_upscale=max_upscale
+        )
     h = hero_height(img is not None, image_frac)
     rect = pygame.Rect(0, 0, w, h)
     rect.midtop = (theme.CENTER_X, int(y))
@@ -204,7 +209,7 @@ def draw_hero(
                 mark = pygame.transform.smoothscale(
                     watermark, (max(1, int(watermark.get_width() * scale)), mh)
                 )
-                mark.set_alpha(46)
+                mark.set_alpha(watermark_alpha)
                 card.blit(mark, mark.get_rect(midright=(w // 2 + px(TEXT_EDGE), h // 2)))
         # Trim to the dial so the card can use the room beside the rows below it.
         card.blit(aa.dial_mask(DIAL_CLIP), (-rect.left, -rect.top), special_flags=pygame.BLEND_RGBA_MIN)
