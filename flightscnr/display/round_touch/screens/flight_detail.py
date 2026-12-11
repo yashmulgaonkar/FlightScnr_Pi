@@ -280,6 +280,18 @@ def _flight_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int
     return _draw_follow_row(surface, f, y, band)
 
 
+def _vessel_art(ship_type):
+    """Icon from assets/vessels for the ship type, else the drawn silhouette."""
+    from display.round_touch import vessel_icons
+
+    kind = aa.vessel_profile_kind(ship_type)
+    size = style.px(0.5)
+    white = (255, 255, 255)
+    if ship_type in (55,):
+        kind = "law"
+    return vessel_icons.load_icon(kind, size, white) or aa.vessel_profile(size, kind if kind != "law" else "service", white)
+
+
 def _vessel_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int:
     global _follow_btn_rect
     _follow_btn_rect = None
@@ -303,9 +315,7 @@ def _vessel_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int
         kicker=flag,
         chips=[(category, None)] if category else [],
         badge=badge,
-        watermark=aa.vessel_profile(
-            style.px(0.5), aa.vessel_profile_kind(f.get("ship_type")), (255, 255, 255)
-        ),
+        watermark=_vessel_art(f.get("ship_type")),
         watermark_alpha=70,
         focus_y=0.5,
         image_frac=hero_frac,

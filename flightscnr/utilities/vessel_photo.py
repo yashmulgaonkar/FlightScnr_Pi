@@ -125,13 +125,13 @@ _VESSEL_PINNED: dict[str, str] = {
 }
 
 # Bump when match rules change so stale wrong hits (e.g. animal/people photos) are dropped.
-FILTER_VERSION = 6
+FILTER_VERSION = 8
 
 _MARITIME_TOKENS = (
     "ship", "vessel", "boat", "ferry", "tanker", "cargo", "container",
     "cruise", "yacht", "tug", "barge", "freighter", "bulk", "ro-ro",
     "roro", "lng", "lpg", "trawler", "cutter", "warship", "frigate",
-    "destroyer", "carrier", "submarine", "dredger", "pilot", "harbour",
+    "destroyer", "carrier", "submarine", "dredger", "harbour",
     "harbor", "port of", "imo ", "imo-", "mmsi", "bulk carrier",
     "general cargo", "ro ro", "motor vessel", "sailing vessel",
     "schooner", "brigantine", "sloop", "sailboat", "tall ship",
@@ -220,7 +220,10 @@ def _text_has_maritime_stem(text: str) -> bool:
 
 def _name_tokens(name: str) -> list[str]:
     """Significant tokens from a vessel name (drop tiny filler words)."""
-    stop = {"THE", "OF", "AND", "A", "AN", "MV", "MS", "MT", "SS", "HMS", "RMS"}
+    stop = {
+        "THE", "OF", "AND", "A", "AN", "MV", "MS", "MT", "SS", "HMS", "RMS",
+        "PV", "FV", "SV", "MY", "RV", "USS", "USNS", "USCGC", "CGC",
+    }
     tokens = []
     for tok in re.findall(r"[A-Z0-9]+", _normalize_name(name)):
         if tok in stop:
@@ -314,6 +317,8 @@ def _search_queries(name: str, imo: str = "") -> list[str]:
     queries: list[str] = []
     has_imo = bool(imo and str(imo).isdigit() and len(str(imo)) >= 7)
     if has_imo:
+        # Exact Commons category (Category:IMO 1234567) — no fuzzy matching.
+        queries.append(f'incategory:"IMO {imo}"')
         queries.append(f"filetype:bitmap IMO {imo}")
         queries.append(f"filetype:bitmap IMO{imo}")
     if _name_is_searchable(clean, imo=str(imo or "")):
@@ -353,14 +358,12 @@ def _name_matches_haystack(name: str, haystack: str) -> bool:
     alpha = [t for t in tokens if not t.isdigit()]
     digits = [t for t in tokens if t.isdigit()]
     check = alpha or tokens
-    hits = sum(1 for tok in check if tok.lower() in haystack)
-    if len(check) == 1:
-        if hits != 1:
-            return False
-    else:
-        # Allow one miss for long multi-word names, but require majority
-        if not (hits >= max(2, (len(check) + 1) // 2) and hits >= len(check) - 1):
-            return False
+    # The name words must appear together, in order ("pacific patriot"), not
+    # scattered through a caption about another ship ("USS Patriot ... Pacific").
+    flat = " " + re.sub(r"[^a-z0-9]+", " ", haystack.lower()).strip() + " "
+    phrase = " ".join(t.lower() for t in check)
+    if f" {phrase} " not in flat:
+        return False
     # Multi-word named ships keep hull numbers ("QUEEN MARY 2").
     # Single stem + number ("FIREBOAT 3") may omit the digit on Commons.
     if digits and len(alpha) >= 2:

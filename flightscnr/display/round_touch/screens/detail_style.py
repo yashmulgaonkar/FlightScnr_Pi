@@ -206,9 +206,11 @@ def draw_hero(
             if watermark is not None:
                 mh = int(h * 0.82)
                 scale = mh / float(max(1, watermark.get_height()))
-                mark = pygame.transform.smoothscale(
-                    watermark, (max(1, int(watermark.get_width() * scale)), mh)
-                )
+                mw = max(1, int(watermark.get_width() * scale))
+                if mw > int(w * 0.8):  # very wide art must stay on the card
+                    mw = int(w * 0.8)
+                    mh = max(1, int(watermark.get_height() * mw / float(max(1, watermark.get_width()))))
+                mark = pygame.transform.smoothscale(watermark, (mw, mh))
                 mark.set_alpha(watermark_alpha)
                 card.blit(mark, mark.get_rect(midright=(w // 2 + px(TEXT_EDGE), h // 2)))
         # Trim to the dial so the card can use the room beside the rows below it.
