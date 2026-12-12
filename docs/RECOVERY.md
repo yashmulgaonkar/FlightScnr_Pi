@@ -14,7 +14,7 @@ The Pi is powered and boots (an HDMI monitor shows a text console), but the roun
 
 ## Cause
 
-Power was lost during or shortly after an update, before the rewritten `/boot/firmware/config.txt` reached the SD card, leaving it empty. Without `dtoverlay=vc4-kms-v3d` and the panel overlay there is no graphics driver, so X and the app never start, and the web portal (which runs inside the app) is down too, so **Update Now** cannot fix it. Fixed in **2026.12.11.3** and later: the installer only rewrites boot files when they change, writes them crash-safely with a backup, and repairs a blank one automatically.
+Power was lost during or shortly after an update, before the rewritten `/boot/firmware/config.txt` reached the SD card, leaving it empty. Without `dtoverlay=vc4-kms-v3d` and the panel overlay there is no graphics driver, so X and the app never start, and the web portal (which runs inside the app) is down too, so **Update Now** cannot fix it. Fixed in **2026.12.11.3** and later: the installer only rewrites boot files when they change, writes them crash-safely with a backup, and repairs a blank one automatically. From **2026.12.11.5** the portal runs as its own service (`flightscnr-portal`) and stays reachable even when the screen is black, and a blank `config.txt` that has a backup is restored automatically at boot (the Pi reboots once by itself; see `/var/lib/flightscnr/bootcheck.log`).
 
 ## Confirm it
 

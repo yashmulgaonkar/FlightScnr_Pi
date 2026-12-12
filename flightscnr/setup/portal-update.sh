@@ -73,7 +73,7 @@ schedule_service_restart() {
             --collect \
             --unit="$unit" \
             --on-active="${RESTART_DELAY_S}s" \
-            /bin/systemctl restart flightscnr.service
+            /bin/bash -c 'systemctl restart flightscnr.service; systemctl try-restart flightscnr-portal.service'
         then
             echo "Scheduled flightscnr restart in ${RESTART_DELAY_S}s ($unit)"
             return 0
@@ -82,7 +82,9 @@ schedule_service_restart() {
     fi
     # Fallback still works for portal status (already written) even if this
     # sleeper is later swept by KillMode=mixed during the restart.
-    nohup bash -c "sleep ${RESTART_DELAY_S}; systemctl restart flightscnr.service" \
+    # Portal first, --no-block: if this sleeper is in flightscnr.service's
+    # cgroup (older installs), the display restart below kills it.
+    nohup bash -c "sleep ${RESTART_DELAY_S}; systemctl try-restart --no-block flightscnr-portal.service; systemctl restart flightscnr.service" \
         >>"$LOG_FILE" 2>&1 </dev/null &
     echo "Scheduled flightscnr restart in ${RESTART_DELAY_S}s (sleep fallback, pid $!)"
 }

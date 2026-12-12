@@ -581,5 +581,144 @@ class TestRepairBootScript(BootSafetyBase):
         self.assertIn("not writable", r.stderr)
 
 
+BOOTCHECK = os.path.join(REPO, "flightscnr", "setup", "boot-check.sh")
+
+
+class TestRestoreOnly(BootSafetyBase):
+    def run_ro(self, *extra):
+        return subprocess.run(["bash", REPAIR, "--boot", self.fw, "--restore-only", *extra],
+                              capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, FLIGHTSCNR_ENV_FILE=self.env_file,
+                                       FLIGHTSCNR_PROC_CMDLINE=self.proc))
+
+    def test_healthy_exit0_and_refresh_creates_backup(self):
+        self.write(self.cfg, REAL_CONFIG)
+        self.write(self.cmd, REAL_CMDLINE)
+        r = self.run_ro("--refresh-backup")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.read(self.cfg + ".flightscnr.bak"), REAL_CONFIG.encode())
+        self.assertEqual(self.read(self.cmd + ".flightscnr.bak"), REAL_CMDLINE.encode())
+        self.age(self.cfg + ".flightscnr.bak")
+        m = self.mtime(self.cfg + ".flightscnr.bak")
+        self.assertEqual(self.run_ro("--refresh-backup").returncode, 0)
+        self.assertEqual(self.mtime(self.cfg + ".flightscnr.bak"), m)  # unchanged -> no write
+
+    def test_blank_with_backup_restores_exit10(self):
+        self.write(self.cfg + ".flightscnr.bak", REAL_CONFIG)
+        self.write(self.cfg, "")
+        self.write(self.cmd, REAL_CMDLINE)
+        r = self.run_ro("--refresh-backup")
+        self.assertEqual(r.returncode, 10, r.stdout + r.stderr)
+        self.assertEqual(self.read(self.cfg), REAL_CONFIG.encode())
+
+    def test_blank_without_backup_never_guesses_exit3(self):
+        self.write(self.cfg, "")
+        self.write(self.cmd, REAL_CMDLINE)
+        r = self.run_ro()
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(self.read(self.cfg), b"")
+        self.assertIn("not guessing", r.stderr)
+
+    def test_garbage_backup_not_used_exit3(self):
+        self.write(self.cfg + ".flightscnr.bak", b"\0\1junk" * 40, "wb")
+        self.write(self.cfg, "")
+        self.write(self.cmd, REAL_CMDLINE)
+        self.assertEqual(self.run_ro().returncode, 3)
+        self.assertEqual(self.read(self.cfg), b"")
+
+    def test_blank_cmdline_no_backup_not_rebuilt(self):
+        self.write(self.cfg, REAL_CONFIG)
+        self.write(self.cmd, "")
+        self.assertEqual(self.run_ro().returncode, 3)
+        self.assertEqual(self.read(self.cmd), b"")
+
+    def test_force_rejected(self):
+        self.assertEqual(self.run_ro("--force").returncode, 2)
+
+    def test_default_mode_exit_codes_unchanged(self):
+        """The wiki's `repair-boot.sh && sudo reboot` relies on exit 0 after a repair."""
+        self.write(self.cfg, "")
+        self.write(self.cmd, REAL_CMDLINE)
+        r = subprocess.run(["bash", REPAIR, "--boot", self.fw, "--panel", "4in"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class TestBootCheck(BootSafetyBase):
+    def setUp(self):
+        super().setUp()
+        self.data = os.path.join(self.tmp, "data")
+        os.makedirs(self.data)
+        self.reboot_log = os.path.join(self.tmp, "reboots")
+
+    def run_check(self, **env):
+        e = dict(os.environ, FLIGHTSCNR_BOOT_FW_DIR=self.fw, FLIGHTSCNR_DATA_DIR=self.data,
+                 FLIGHTSCNR_BOOTCHECK_REBOOT_CMD="touch " + self.reboot_log,
+                 FLIGHTSCNR_ENV_FILE=self.env_file, FLIGHTSCNR_PROC_CMDLINE=self.proc)
+        e.pop("FLIGHTSCNR_NO_AUTO_REBOOT", None)
+        e.update(env)
+        return subprocess.run(["bash", BOOTCHECK], capture_output=True, text=True,
+                              timeout=60, env=e)
+
+    def test_healthy_boot_no_reboot_refreshes_backup_clears_stamp(self):
+        self.write(self.cfg, REAL_CONFIG)
+        self.write(self.cmd, REAL_CMDLINE)
+        self.write(os.path.join(self.data, "bootcheck-reboot.stamp"), "old")
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(self.reboot_log))
+        self.assertTrue(os.path.exists(self.cfg + ".flightscnr.bak"))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "bootcheck-reboot.stamp")))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "bootcheck.log")))  # healthy: not logged
+
+    def test_blank_with_backup_restores_and_reboots_once(self):
+        self.write(self.cfg + ".flightscnr.bak", REAL_CONFIG)
+        self.write(self.cfg, "")
+        self.write(self.cmd, REAL_CMDLINE)
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.read(self.cfg), REAL_CONFIG.encode())
+        self.assertTrue(os.path.exists(self.reboot_log))
+        self.assertIn("RESTORED", r.stdout)
+        with open(os.path.join(self.data, "bootcheck.log"), encoding="utf-8") as fh:
+            self.assertIn("RESTORED from backup", fh.read())
+        # Same thing again within the guard window: restore, but no 2nd reboot.
+        os.remove(self.reboot_log)
+        self.write(self.cfg, "")
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(os.path.exists(self.reboot_log))
+        self.assertIn("loop guard", r.stdout)
+        self.assertEqual(self.read(self.cfg), REAL_CONFIG.encode())
+
+    def test_guard_expires(self):
+        self.write(self.cfg + ".flightscnr.bak", REAL_CONFIG)
+        self.write(self.cmd, REAL_CMDLINE)
+        stamp = os.path.join(self.data, "bootcheck-reboot.stamp")
+        self.write(stamp, "x")
+        self.age(stamp)  # 2001 -> far outside the window
+        self.write(self.cfg, "")
+        self.run_check()
+        self.assertTrue(os.path.exists(self.reboot_log))
+
+    def test_no_auto_reboot_respected(self):
+        self.write(self.cfg + ".flightscnr.bak", REAL_CONFIG)
+        self.write(self.cfg, "")
+        self.write(self.cmd, REAL_CMDLINE)
+        r = self.run_check(FLIGHTSCNR_NO_AUTO_REBOOT="1")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(self.read(self.cfg), REAL_CONFIG.encode())
+        self.assertFalse(os.path.exists(self.reboot_log))
+
+    def test_blank_without_backup_does_nothing(self):
+        self.write(self.cfg, "")
+        self.write(self.cmd, REAL_CMDLINE)
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.read(self.cfg), b"")
+        self.assertFalse(os.path.exists(self.reboot_log))
+        self.assertIn("NO valid backup", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

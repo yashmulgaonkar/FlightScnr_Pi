@@ -2547,4 +2547,12 @@ if __name__ == "__main__":
         configure_app_logging()
     except Exception:
         pass
+    # As its own systemd unit the portal no longer inherits TZDIR from
+    # flightscnr.py; apply the same bundled-tzdata choice (idempotent).
+    try:
+        from utilities.tz_data import apply_newest_tzdata
+
+        apply_newest_tzdata()
+    except Exception:
+        pass
     app.run(host="0.0.0.0", port=WEB_PORT, debug=False)

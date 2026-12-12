@@ -1727,10 +1727,58 @@ install_systemd_service() {
         -e "s|__PULSE_COOKIE__|$pulse_cookie|g" \
         "$service_src" > "$SERVICE_DEST"
     chmod 0644 "$SERVICE_DEST"
+
+    # Web portal as its own unit: stays reachable (Update Now works) when the
+    # display / X11 is broken. flightscnr.py stops spawning its child portal
+    # once this unit is enabled.
+    local portal_src="$SETUP_DIR/flightscnr-portal.service"
+    local portal_dest="/etc/systemd/system/flightscnr-portal.service"
+    local have_portal=0
+    if [ -f "$portal_src" ]; then
+        sed \
+            -e "s|__REPO_DIR__|$REPO_ROOT|g" \
+            -e "s|__XAUTHORITY__|$xauthority|g" \
+            -e "s|__XDG_RUNTIME_DIR__|$runtime_dir|g" \
+            -e "s|__PULSE_COOKIE__|$pulse_cookie|g" \
+            "$portal_src" > "$portal_dest" && chmod 0644 "$portal_dest" && have_portal=1
+    fi
+
+    # Early-boot self-heal of a blank config.txt from its validated backup.
+    local bootcheck_src="$SETUP_DIR/flightscnr-bootcheck.service"
+    local bootcheck_dest="/etc/systemd/system/flightscnr-bootcheck.service"
+    local boot_dir="/boot/firmware"
+    local have_bootcheck=0
+    if [ -n "${BOOT_CONFIG:-}" ]; then
+        boot_dir="$(dirname "$BOOT_CONFIG")"
+    fi
+    if [ -f "$bootcheck_src" ] && [ -f "$SETUP_DIR/boot-check.sh" ]; then
+        sed \
+            -e "s|__REPO_DIR__|$REPO_ROOT|g" \
+            -e "s|__BOOT_DIR__|$boot_dir|g" \
+            "$bootcheck_src" > "$bootcheck_dest" && chmod 0644 "$bootcheck_dest" && have_bootcheck=1
+    fi
+
     systemctl daemon-reload
     systemctl enable "$SERVICE_NAME"
     log_ok "Copied to $SERVICE_DEST"
     log_ok "Enabled for boot (graphical.target)"
+    if [ "$have_portal" -eq 1 ]; then
+        if systemctl enable flightscnr-portal.service >/dev/null 2>&1; then
+            # --no-block: right after an OTA the old display process may still
+            # hold the port; the unit retries until the display restarts.
+            systemctl start --no-block flightscnr-portal.service 2>/dev/null || true
+            log_ok "Web portal runs as flightscnr-portal.service (independent of the display)"
+        else
+            log_warn "Could not enable flightscnr-portal.service — portal stays inside the display app"
+        fi
+    fi
+    if [ "$have_bootcheck" -eq 1 ]; then
+        if systemctl enable flightscnr-bootcheck.service >/dev/null 2>&1; then
+            log_ok "Boot config self-check enabled (flightscnr-bootcheck.service, $boot_dir)"
+        else
+            log_warn "Could not enable flightscnr-bootcheck.service (continuing)"
+        fi
+    fi
 }
 
 fix_repo_permissions() {
@@ -1847,6 +1895,8 @@ start_service() {
     fi
     log_step "Starting $SERVICE_NAME"
     systemctl restart "$SERVICE_NAME"
+    # Separate portal unit: restart it too so it runs the code just installed.
+    systemctl try-restart flightscnr-portal.service 2>/dev/null || true
     sleep 2
     if systemctl is-active --quiet "$SERVICE_NAME"; then
         log_ok "Service is running"

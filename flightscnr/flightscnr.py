@@ -140,9 +140,17 @@ if __name__ == "__main__":
     # Build path to web/app.py
     app_path = os.path.join(base_dir, "web", "app.py")
 
-    # Start Flask server in background (use same interpreter as this process)
-    logger.info("Starting web portal")
-    web_server = subprocess.Popen([sys.executable, app_path])
+    # Web portal: its own systemd unit on current installs (stays up when the
+    # display/X11 is broken, so the device can still be updated). Older
+    # installs / local dev: start it as a child, as before.
+    from utilities.system_control import portal_runs_as_service
+
+    web_server = None
+    if portal_runs_as_service():
+        logger.info("Web portal runs as flightscnr-portal.service — not spawning a child")
+    else:
+        logger.info("Starting web portal")
+        web_server = subprocess.Popen([sys.executable, app_path])
 
     # Start round touch display loop
     from display import Display
@@ -151,5 +159,6 @@ if __name__ == "__main__":
         logger.info("Starting display loop")
         display.run()
     finally:
-        logger.info("Display loop ended — shutting down web portal")
-        stop_web_server(web_server)
+        if web_server is not None:
+            logger.info("Display loop ended — shutting down web portal")
+            stop_web_server(web_server)

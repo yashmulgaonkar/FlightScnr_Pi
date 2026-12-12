@@ -675,7 +675,15 @@ def request_service_restart() -> bool:
             timeout=15,
             capture_output=True,
         )
-        return True
     except (OSError, subprocess.SubprocessError) as exc:
         logger.warning("Could not restart flightscnr service: %s", exc)
         return False
+    # A separate portal unit is not restarted by the line above, and it read
+    # config (incl. these keys) at import. Restart it once this response is out.
+    try:
+        from utilities.system_control import schedule_portal_restart
+
+        schedule_portal_restart()
+    except Exception:
+        logger.debug("Portal restart scheduling skipped", exc_info=True)
+    return True

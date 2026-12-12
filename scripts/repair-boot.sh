@@ -33,6 +33,12 @@
 #                   none    no panel lines (other displays)
 #   --dry-run     show what would change, write nothing
 #   --force       rebuild config.txt even if it has content (it is backed up)
+#   --restore-only  only restore blank/corrupt files from a VALID backup; never
+#                 rebuild or guess (used at boot by flightscnr-bootcheck).
+#                 Exit: 0 nothing to do, 10 restored, 3 broken with no valid
+#                 backup, 1 failure.
+#   --refresh-backup  after checking, copy each valid file to *.flightscnr.bak
+#                 if the backup is missing or different (crash-safe)
 #
 # Only empty/comment-only/garbage files are rebuilt unless --force. Anything
 # replaced is kept as *.flightscnr.bak (good copy) or *.flightscnr.corrupt.
@@ -42,6 +48,8 @@ BOOT=""
 PANEL="auto"
 DRY=0
 FORCE=0
+RESTORE_ONLY=0
+REFRESH=0
 KMS_RE='^[[:space:]]*dtoverlay=vc4-f?kms-v3d'
 
 usage() { sed -n '/^# repair-boot.sh/,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; }
@@ -52,11 +60,16 @@ while [ $# -gt 0 ]; do
         --panel)   PANEL="${2:?--panel needs a value}"; shift 2 ;;
         --dry-run) DRY=1; shift ;;
         --force)   FORCE=1; shift ;;
+        --restore-only)   RESTORE_ONLY=1; shift ;;
+        --refresh-backup) REFRESH=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
 done
 case "$PANEL" in auto|4in|4in-v2|7in|none) ;; *) echo "--panel must be auto|4in|4in-v2|7in|none" >&2; exit 2 ;; esac
+if [ "$RESTORE_ONLY" -eq 1 ] && [ "$FORCE" -eq 1 ]; then
+    echo "--restore-only and --force cannot be combined" >&2; exit 2
+fi
 
 ON_DEVICE=0
 if [ -z "$BOOT" ]; then
@@ -187,6 +200,7 @@ rebuild_cmdline() {
 # --- main ---------------------------------------------------------------------
 changed=0
 failed=0
+broken=0
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 echo "Boot dir: $BOOT"
@@ -199,9 +213,14 @@ if [ "$FORCE" -eq 0 ] && has_content "$CONFIG"; then
         echo "  ⚠ it contains binary bytes — if the screen is black, re-run with --force."
     fi
 else
+    cfg_src=1
     if [ "$FORCE" -eq 0 ] && config_valid "$CONFIG.flightscnr.bak"; then
         echo "config.txt is empty/corrupt — restoring the backup $CONFIG.flightscnr.bak"
         cp -f "$CONFIG.flightscnr.bak" "$tmp"
+    elif [ "$RESTORE_ONLY" -eq 1 ]; then
+        echo "config.txt is empty/corrupt and there is no valid backup — not guessing (--restore-only)." >&2
+        cfg_src=0
+        broken=1
     else
         panel="$PANEL"
         [ "$panel" = auto ] && panel="$(detect_panel)"
@@ -213,8 +232,10 @@ else
         fi
         write_stock_config "$tmp" "$panel"
     fi
-    keep_copy "$CONFIG" config_valid
-    if install_file "$tmp" "$CONFIG"; then changed=1; else failed=1; echo "✗ Could not write $CONFIG" >&2; fi
+    if [ "$cfg_src" -eq 1 ]; then
+        keep_copy "$CONFIG" config_valid
+        if install_file "$tmp" "$CONFIG"; then changed=1; else failed=1; echo "✗ Could not write $CONFIG" >&2; fi
+    fi
 fi
 
 if cmdline_valid "$CMDLINE"; then
@@ -225,6 +246,10 @@ else
     if cmdline_valid "$CMDLINE.flightscnr.bak"; then
         echo "  restoring the backup $CMDLINE.flightscnr.bak"
         cp -f "$CMDLINE.flightscnr.bak" "$tmp"
+    elif [ "$RESTORE_ONLY" -eq 1 ]; then
+        have_cmdline=0
+        broken=1
+        echo "  no valid backup — not guessing (--restore-only)." >&2
     elif rebuild_cmdline "$tmp" && cmdline_valid "$tmp"; then
         echo "  rebuilding from the running kernel: $(cat "$tmp")"
     else
@@ -238,6 +263,26 @@ else
         keep_copy "$CMDLINE" cmdline_valid
         if install_file "$tmp" "$CMDLINE"; then changed=1; else failed=1; echo "✗ Could not write $CMDLINE" >&2; fi
     fi
+fi
+
+if [ "$REFRESH" -eq 1 ] && [ "$DRY" -eq 0 ] && [ "$failed" -eq 0 ]; then
+    for pair in "$CONFIG:config_valid" "$CMDLINE:cmdline_valid"; do
+        f="${pair%%:*}"; v="${pair##*:}"
+        if "$v" "$f" && ! cmp -s "$f" "$f.flightscnr.bak" 2>/dev/null; then
+            if install_file "$f" "$f.flightscnr.bak"; then
+                echo "Backup refreshed: $f.flightscnr.bak"
+            else
+                echo "⚠ Could not refresh $f.flightscnr.bak" >&2
+            fi
+        fi
+    done
+fi
+
+if [ "$RESTORE_ONLY" -eq 1 ]; then
+    if [ "$failed" -eq 1 ]; then exit 1; fi
+    if [ "$broken" -eq 1 ]; then exit 3; fi
+    if [ "$changed" -eq 1 ] && [ "$DRY" -eq 0 ]; then exit 10; fi
+    exit 0
 fi
 
 echo ""
