@@ -1,0 +1,326 @@
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../guide.css"><style>img{max-width:100%;height:auto}table{display:block;overflow:auto}td,th{padding:8px;border:1px solid #456252}pre{overflow:auto}</style><body class="guide-page"><main><p><a href="/guide">← User Guide</a></p><h1 id="troubleshooting">Troubleshooting</h1>
+<p>Expand a topic below that matches what you are seeing.</p>
+<details>
+<summary><strong>1. Touch works in <code>evtest</code> / <code>i2cdetect</code> but taps do nothing in the app</strong></summary>
+
+On Raspberry Pi OS Bookworm with labwc/Wayland, Xwayland usually delivers **mouse** events for the panel, not SDL `FINGER*` events. If `/etc/flightscnr.env` has `TOUCH_USE_FINGER_EVENTS=True`, taps can be dropped on older builds:
+
+
+<pre><code class="language-bash">sudo sed -i 's/^TOUCH_USE_FINGER_EVENTS=.*/TOUCH_USE_FINGER_EVENTS=False/' /etc/flightscnr.env
+sudo systemctl restart flightscnr
+</code></pre>
+
+
+Current builds also fall back to the mouse path automatically when no `FINGER*` events arrive (see [issue #14](https://github.com/yashmulgaonkar/FlightScnr_Pi/issues/14)).
+
+Current `install-pi.sh` switches LightDM to the **Pi X11** session (needed for pinch-zoom) and may reboot. After that switch, taps use SDL mouse emulation; Motif/cursor retries run on the SDL thread so touch-as-mouse is not wedged after restart.
+
+</details>
+<details>
+<summary><strong>2. Pinch-to-zoom does nothing</strong></summary>
+
+Tracked in [issue #21](https://github.com/yashmulgaonkar/FlightScnr_Pi/issues/21).
+
+Pinch only works when SDL delivers multi-touch as `FINGERDOWN` / `FINGERMOTION` / `FINGERUP`. Under **Wayland / Xwayland**, touch is often pointer-emulated as a **single** mouse cursor - mouse events cannot represent two fingers, so pinch is impossible on that path.
+
+**Current installs force X11** via `install-pi.sh` (LightDM Pi X11 session) and reboot when that switch is pending. After Update / Finish install / a fresh install, confirm you are on X11, then:
+
+
+<pre><code class="language-bash">sudo journalctl -u flightscnr -b | grep -E 'Touch:|pinch:|FINGER'
+</code></pre>
+
+
+- If you never see `FINGER events detected` / `pinch: session ARMED`, the display stack is not sending multi-touch to SDL.
+- Keep `TOUCH_USE_FINGER_EVENTS=False` for reliable taps under pointer emulation; flipping it to `True` does **not** invent `FINGER*` events.
+- Change range without pinch: on-device **Settings → Display → Radar Range** (or the portal radar range control).
+- To pan/recenter the map without multi-touch: **long-press then drag** on the radar (~0.5 s still hold, then move; release after moving to save), or use **Settings → Display → Click to Set Radar Center** (pan, then tap center to save / tap rim to cancel).
+- Optional debug: set `TOUCH_DEBUG=1` in `/etc/flightscnr.env`, restart, pinch on radar, and inspect `journalctl -u flightscnr -f | grep touch`.
+
+If you are still on labwc/Wayland, run **Update Now** or `sudo bash install-pi.sh` so the installer can switch to X11 (automatic reboot).
+
+</details>
+<details>
+<summary><strong>3. Web portal stuck on “Update in progress…”</strong></summary>
+
+Tracked in [issue #25](https://github.com/yashmulgaonkar/FlightScnr_Pi/issues/25).
+
+After an interrupted portal update, `/var/lib/flightscnr/update-status.json` can stay at `"state": "running"`. The Updates section then shows **Update in progress…** forever (including across reboots), and **Update Now** is blocked.
+
+Current firmware clears stale “running” state when no update worker is alive. If you are still stuck on an older build:
+
+
+<pre><code class="language-bash">sudo rm -f /var/lib/flightscnr/update.lock /var/lib/flightscnr/update-status.json
+cd ~/FlightScnr_Pi &amp;&amp; bash install-pi.sh update
+</code></pre>
+
+
+Or use the portal **Repair &amp; Update** button when shown. Adjust the path if your clone is not `~/FlightScnr_Pi`. Refresh the portal Updates section afterward.
+
+</details>
+<details>
+<summary><strong>4. Update fails / stuck on 2026.8.5.x / detached HEAD</strong></summary>
+
+Try **Update Now** once more from the portal. Older installs could leave `scripts/release.sh` mode-dirty, which used to block `git pull`; that file is frozen upstream so a second Update often succeeds.
+
+If the portal shows **Repair &amp; Update**, use it. If that button is missing:
+
+
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-ota.sh | bash
+</code></pre>
+
+
+Use `| bash -s -- --hard` only if other local edits also block the pull.
+
+Detached HEAD (e.g. after checking out a release tag) is fixed by Update / Repair by fetching and checking out `main` from `origin/main`. If **Finish install** appears after an OTA, tap it (or reboot and let auto-resync finish). See <a href="Updates.html">Updates</a>.
+
+</details>
+<details>
+<summary><strong>5. Blank Waveshare panel after boot</strong></summary>
+
+- Confirm the overlay matches the **panel**, not just the Pi. The original **4inch DSI LCD (C)** uses `vc4-kms-dsi-waveshare-panel,4_0_inchC`. The newer **4-DSI-TOUCH-C** stays black on that line — it needs `vc4-kms-dsi-waveshare-panel-v2,4_0_inch_c`, and its **power cable** must be connected (DSI power alone is not enough). See <a href="Software-Setup.html">Software Setup</a> and [#207](https://github.com/yashmulgaonkar/FlightScnr_Pi/issues/207).
+- On **Pi 5 / Compute Module**, try the **DSI0** form of the same overlay instead of DSI1.
+- Power off fully before reseating the DSI ribbon.
+- Screen went black right after an **interrupted update** and an HDMI monitor shows a normal console? See topic **16** below.
+- Fresh installs force 720×720 panel mode via kanshi / display setup; re-run install if the desktop is letterboxed.
+- **7″ 1080×1080 (HDMI):** no DSI overlay applies. Check the HDMI timings block in `config.txt` (<a href="Software-Setup.html#7-inch-1080x1080-hdmi-panel">Software Setup#7-inch-1080x1080-HDMI-panel</a>) and that `DISPLAY_WIDTH=1080` / `DISPLAY_HEIGHT=1080` are set in `/etc/flightscnr.env`. If the radar is drawn at 720 in a corner, or the HUD icons sit in the wrong place, the resolution or profile is wrong; set `DISPLAY_PROFILE=7in` to override detection.
+- Carto / Voyager tiles that say **API key required** need a free `CARTO_BASEMAPS_API_KEY` in the portal (API Keys). OSM, Esri, Flat, VFR, and Seamap do not.
+
+</details>
+<details>
+<summary><strong>6. Web portal not reachable</strong></summary>
+
+- Confirm the Pi is on the same LAN and try `http://&lt;hostname&gt;.local` (default hostname from Imager).
+- Check the services: `sudo systemctl status flightscnr-portal flightscnr` and `sudo journalctl -u flightscnr-portal -f`. From 2026.12.11.5 the portal is its own service (`flightscnr-portal`), so it stays up even if the display app is stopped or broken; on older builds it runs inside `flightscnr`.
+- Port defaults to **80**; override with `WEB_PORT` in `/etc/flightscnr.env`.
+- Kiosk installs disable Wi‑Fi power save to reduce hotspot stalls and flaky links; if Wi‑Fi still drops, check `nmcli` / router, or use Ethernet for setup.
+
+</details>
+<details>
+<summary><strong>7. ATC / chime has no sound</strong></summary>
+
+- Confirm `mpv` is installed: `sudo apt install mpv`.
+- Prefer a **USB** speaker, or pair a **Bluetooth** speaker in the portal → **Bluetooth Speaker**, then **Use Bluetooth**. Fresh installs enable Bluetooth (rfkill unblock + `bluetooth.service`).
+- By default the app requires a USB ALSA playback device (or the selected BT sink) so it does not open HDMI / 3.5 mm with nothing useful attached. Temporarily allow built-in sinks with `FLIGHTSCNR_AUDIO_ALLOW_BUILTIN=1`, or disable the gate with `FLIGHTSCNR_REQUIRE_SPEAKER=0`, in `/etc/flightscnr.env` (see `.env.example`).
+- If PipeWire leaves the USB gadget sink missing after reconnect, unplug/replug the speaker or relaunch the app from **System**.
+- Quiet hours (ATC) and off-hours schedule can block auto-start / chime / earthquake voice; use Play / Preview to test.
+- Firmware **2026.8.5.2** routes the root-run service through the desktop user’s `pipewire-pulse` session. Update and rerun `sudo bash install-pi.sh` if audio works on the desktop but not in FlightScnr.
+
+</details>
+<details>
+<summary><strong>8. ATC keeps playing after disable or airport change</strong></summary>
+
+Fixed in firmware **2026.8.3.4**. Update from the portal (or `git pull` + restart). On older builds, toggle Play/Stop on the ATC page or relaunch the app from **System**.
+
+</details>
+<details>
+<summary><strong>9. Radar aircraft positions freeze / hang</strong></summary>
+
+Fixed in firmware **2026.8.3.3** (AIS / overhead refresh could stall the radar redraw). Update to **2026.8.3.3** or newer. If you still see freezes on a current build, capture `sudo journalctl -u flightscnr -f` around the hang.
+
+</details>
+<details>
+<summary><strong>10. Bluetooth “Connection successful” steals the fullscreen UI</strong></summary>
+
+Firmware **2026.8.5.4** hardens popup suppression for Wayland `wf-panel-pi`: it writes an explicit Bluetooth-free `widgets_right` list and sets `notify_enable=false`. Re-run install/update and reboot or log in again. Older lxpanel desktops have their Bluetooth plugin removed. If a legacy panel config is unwritable, installation continues with a warning. On X11 kiosk installs, Openbox title / menu chrome is also suppressed for an edge-to-edge round UI.
+
+</details>
+<details>
+<summary><strong>11. Safety disclaimer does not auto-continue</strong></summary>
+
+- **Don't show again** must be checked on the physical display before tapping Accept.
+- A remembered boot shows **Continuing in 8…1** and no Accept button.
+- Unchecking the box during that countdown clears the choice for the next boot.
+- Changing the disclaimer version invalidates old acceptance.
+- The portal can only clear acceptance. Uploading a settings backup also clears it and cannot restore consent.
+
+</details>
+<details>
+<summary><strong>12. Wipe &amp; reinstall fails with sudo error</strong></summary>
+
+Portal **Master Caution → Wipe &amp; reinstall** needs an updated sudoers entry. Tap **Update Now** or **Finish install** once, then try Wipe again. Download settings from **System** first if you want to keep prefs and API keys. Wipe does not touch Wi‑Fi or dump1090.
+
+</details>
+<details>
+<summary><strong>13. Marine (AIS) traffic not visible on radar</strong></summary>
+
+Marine positions come from [aisstream.io](https://aisstream.io/) when a key is set, with an automatic fallback to anonymous [Open Waters AIS](https://openwaters.io/api/ais/) if the key is missing, the socket fails, or the feed stays silent (about 45 seconds, then a cooldown of about 3 minutes). aisstream.io is **known to be unreliable** — outages and silent sockets are common and are not a FlightScnr Pi bug. Open Waters covers that gap; if both are down, the radar still looks empty.
+
+**On the Pi first**
+
+- Portal → **Radar** → **Radar traffic** set to **Marine (AIS) only** or **Aircraft and marine**.
+- Portal → **API Keys** → valid **aisstream.io** key saved and **Use aisstream.io API key** enabled, if you want that feed. Open Waters works without a key. An optional Open Waters token only raises the area cap.
+- Relaunch the app from **System** after changing keys or traffic mode.
+
+**Check upstream status**
+
+- Live (unofficial) monitor: [AIS Stream Uptime](https://aisuptime.buttermilkgreen.fyi/) — checks `stream.aisstream.io` about every 30 seconds.
+- Official issue tracker: [aisstream/issues on GitHub](https://github.com/aisstream/issues/issues) — many open reports of outages and zero-data WebSocket connections.
+- If the dashboard shows **Down**, **Silent Failure**, or **Connectivity Issue** (often an expired/invalid key), wait for aisstream.io to recover or fix the key; vessel icons may stay empty until the stream sends positions again.
+
+
+<pre><code class="language-bash">sudo journalctl -u flightscnr -f | grep -iE 'ais|marine|websocket'
+</code></pre>
+
+
+Aircraft-only mode or a missing/disabled key will look like “no marine traffic” even when aisstream.io is fine.
+
+</details>
+<details>
+<summary><strong>14. Text stays in English after choosing a language</strong></summary>
+
+- Confirm the language appears under portal **Language and Region** or **Settings → Display → Language**. English is the fallback for a missing message, a bad placeholder, an empty value, an incompatible revision, or an unsafe character.
+- A structurally invalid pack is skipped as a whole. A failed refresh keeps the last good catalog. Check the log for `Skipping language pack` or `Catalog refresh rejected`.
+- Language changes that are already installed apply live. Newly added catalog files need a normal `flightscnr` restart. The portal does not accept catalog uploads — packs ship with the firmware.
+- **System** is opt-in. It is not selected on its own, and `LC_TIME` does not choose the UI language.
+
+</details>
+<details>
+<summary><strong>15. Useful log commands</strong></summary>
+<pre><code class="language-bash">sudo journalctl -u flightscnr -f
+sudo journalctl -u flightscnr -b | grep -E 'Touch:|pinch:|FINGER'
+sudo journalctl -u flightscnr-portal -f        # web portal (2026.12.11.5+)
+cat /var/lib/flightscnr/bootcheck.log           # boot config self-repairs (2026.12.11.5+)
+</code></pre>
+</details>
+<details>
+<summary><strong>16. Black screen after an interrupted update (config.txt blank)</strong></summary>
+
+**Symptom:** the Pi is powered and boots (an HDMI monitor shows a text console), but the round panel stays black. `flightscnr.service` loops on "activating (start-pre)" waiting for X, and `/dev/dri/` does not exist.
+
+**Cause:** power was lost during or shortly after an update, before the rewritten `/boot/firmware/config.txt` reached the SD card, leaving it empty. Without `dtoverlay=vc4-kms-v3d` and the panel overlay there is no graphics driver, so X and the app never start. On builds before **2026.12.11.5** the web portal runs inside the app, so it is down too and **Update Now** cannot fix it. Fixed in **2026.12.11.3** and later: the installer only rewrites boot files when they change, writes them crash-safely with a backup, and repairs a blank one on the next install or update. From **2026.12.11.5** the portal runs as its own service (`flightscnr-portal`) and stays reachable even when the screen is black, and a blank `config.txt` that has a backup is restored automatically at boot (the Pi reboots once by itself; see `/var/lib/flightscnr/bootcheck.log`). If there is no backup (for example, the device broke before updating to 2026.12.11.3), use the fixes below.
+
+**Confirm:**
+
+
+<pre><code class="language-bash">grep -v '^#' /boot/firmware/config.txt   # prints nothing if blank
+ls /dev/dri/                             # "No such file" = no graphics driver
+</code></pre>
+
+
+**Fix A: you have a terminal (SSH, or keyboard + HDMI monitor):** copy the whole block for **your** screen and paste it into the terminal. Nothing needs editing. Enter your password if asked; the Pi reboots by itself when it is done. If it prints **Repair INCOMPLETE**, it stops without rebooting. Copy the messages into an issue.
+
+Round 4" display (the standard FlightScnr build):
+
+
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-boot.sh -o repair-boot.sh &amp;&amp;
+sudo bash repair-boot.sh --panel 4in &amp;&amp;
+sudo reboot
+</code></pre>
+
+
+7" HDMI panel:
+
+
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-boot.sh -o repair-boot.sh &amp;&amp;
+sudo bash repair-boot.sh --panel 7in &amp;&amp;
+sudo reboot
+</code></pre>
+
+
+Newer round 4" display (Waveshare **4-DSI-TOUCH-C**; its separate power cable must also be connected):
+
+
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-boot.sh -o repair-boot.sh &amp;&amp;
+sudo bash repair-boot.sh --panel 4in-v2 &amp;&amp;
+sudo reboot
+</code></pre>
+
+
+Optional: to only *see* what would change (writes nothing, no reboot):
+
+
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-boot.sh -o repair-boot.sh &amp;&amp;
+sudo bash repair-boot.sh --dry-run
+</code></pre>
+
+
+After the Pi has rebooted and the screen is back, run **Update Now** in the portal (or `curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-ota.sh | bash`).
+
+**Fix B: SD card only:** put the card in a PC/Mac and open `config.txt` on the **bootfs** drive (Notepad / TextEdit is fine). Select everything in it, delete it, paste in the whole block for **your** screen, save, then put the card back in the Pi.
+
+Round 4" display (the standard FlightScnr build):
+
+
+<pre><code class="language-ini">dtparam=audio=on
+camera_auto_detect=1
+display_auto_detect=1
+auto_initramfs=1
+dtoverlay=vc4-kms-v3d
+max_framebuffers=2
+disable_fw_kms_setup=1
+arm_64bit=1
+disable_overscan=1
+arm_boost=1
+disable_splash=1
+[cm4]
+otg_mode=1
+[cm5]
+dtoverlay=dwc2,dr_mode=host
+[all]
+dtoverlay=vc4-kms-dsi-waveshare-panel,4_0_inchC
+dtoverlay=gpio-fan,gpiopin=14,temp=60000
+</code></pre>
+
+
+7" HDMI panel:
+
+
+<pre><code class="language-ini">dtparam=audio=on
+camera_auto_detect=1
+display_auto_detect=1
+auto_initramfs=1
+dtoverlay=vc4-kms-v3d
+max_framebuffers=2
+disable_fw_kms_setup=1
+arm_64bit=1
+disable_overscan=1
+arm_boost=1
+disable_splash=1
+[cm4]
+otg_mode=1
+[cm5]
+dtoverlay=dwc2,dr_mode=host
+[all]
+dtoverlay=gpio-fan,gpiopin=14,temp=60000
+hdmi_force_hotplug=1
+hdmi_group=2
+hdmi_mode=87
+hdmi_pixel_freq_limit=200000000
+hdmi_timings=1080 0 80 20 80 1080 0 10 10 14 0 0 0 60 0 84210000 0
+</code></pre>
+
+
+Newer round 4" display (Waveshare **4-DSI-TOUCH-C**; its separate power cable must also be connected):
+
+
+<pre><code class="language-ini">dtparam=audio=on
+camera_auto_detect=1
+display_auto_detect=1
+auto_initramfs=1
+dtoverlay=vc4-kms-v3d
+max_framebuffers=2
+disable_fw_kms_setup=1
+arm_64bit=1
+disable_overscan=1
+arm_boost=1
+disable_splash=1
+[cm4]
+otg_mode=1
+[cm5]
+dtoverlay=dwc2,dr_mode=host
+[all]
+dtoverlay=vc4-kms-dsi-waveshare-panel-v2,4_0_inch_c
+dtoverlay=gpio-fan,gpiopin=14,temp=60000
+</code></pre>
+
+
+`cmdline.txt` must be a single line containing `root=PARTUUID=…`; if it is empty, open an issue rather than guessing.
+
+**Still black after the fix?**
+
+- `/dev/dri/` exists but the panel is dark: power off fully and reseat the DSI ribbon (and check the overlay matches your panel, topic 5).
+- `/dev/dri/` exists but `flightscnr.service` still waits for X: run `cd ~/FlightScnr_Pi &amp;&amp; sudo bash install-pi.sh` (switches the desktop to X11 and reboots).
+
+More detail: [`docs/RECOVERY.md`](https://github.com/yashmulgaonkar/FlightScnr_Pi/blob/main/docs/RECOVERY.md).
+
+</details><hr><p>FlightScnr Pi by Yash Mulgaonkar · <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/wiki/Troubleshooting">Original wiki</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>; third-party assets retain their respective terms. Adapted for offline display.</p></main></body></html>

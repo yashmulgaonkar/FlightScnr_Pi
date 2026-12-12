@@ -1,0 +1,206 @@
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../guide.css"><style>img{max-width:100%;height:auto}table{display:block;overflow:auto}td,th{padding:8px;border:1px solid #456252}pre{overflow:auto}</style><body class="guide-page"><main><p><a href="/guide">← User Guide</a></p><h1 id="software-setup">Software Setup</h1>
+<p>Software and firmware setup after you have the <a href="Hardware.html">parts</a>. For physical build steps, see <a href="Hardware-Assembly.html">Hardware Assembly</a>.</p>
+<h2 id="video-walkthrough">Video walkthrough</h2>
+<p><a href="https://youtu.be/Vo4P6Pkn6P8">[Image unavailable offline]</a></p>
+<p><strong><a href="https://youtu.be/Vo4P6Pkn6P8">Watch on YouTube — Flashing Raspberry Pi OS &amp; Setup Guide</a></strong></p>
+<h2 id="1-flash-raspberry-pi-os">1. Flash Raspberry Pi OS</h2>
+<ol>
+<li>Download <strong>Raspberry Pi OS (64-bit)</strong> with desktop from <a href="https://www.raspberrypi.com/software/">raspberrypi.com/software</a>.</li>
+<li>Flash to the microSD card with <a href="https://www.raspberrypi.com/software/">Raspberry Pi Imager</a>.</li>
+<li>In Imager <strong>OS customisation</strong> (recommended for first install): set hostname, enable SSH, set locale/time zone, and optionally configure Wi‑Fi so the Pi can download packages during install. You can also use Ethernet for the install step.</li>
+<li>Insert the card and boot. Confirm you can reach the Pi (SSH or desktop) before mounting the display.</li>
+</ol>
+<details>
+<summary><strong>Step-by-step: flashing with Raspberry Pi Imager (screenshots)</strong></summary>
+
+![Raspberry Pi Imager step 1](assets/rpi_flashing/rpi_sd_1.png)
+
+![Raspberry Pi Imager step 2](assets/rpi_flashing/rpi_sd_2.png)
+
+![Raspberry Pi Imager step 3](assets/rpi_flashing/rpi_sd_3.png)
+
+![Raspberry Pi Imager step 4](assets/rpi_flashing/rpi_sd_4.png)
+
+![Raspberry Pi Imager step 5](assets/rpi_flashing/rpi_sd_5.png)
+
+![Raspberry Pi Imager step 6](assets/rpi_flashing/rpi_sd_6.png)
+
+![Raspberry Pi Imager step 7](assets/rpi_flashing/rpi_sd_7.png)
+
+![Raspberry Pi Imager step 8](assets/rpi_flashing/rpi_sd_8.png)
+
+![Raspberry Pi Imager step 9](assets/rpi_flashing/rpi_sd_9.png)
+
+![Raspberry Pi Imager step 10](assets/rpi_flashing/rpi_sd_10.png)
+
+![Raspberry Pi Imager step 11](assets/rpi_flashing/rpi_sd_11.png)
+
+</details>
+<h2 id="2-mount-the-display">2. Mount the display</h2>
+<ol>
+<li><strong>Power off</strong> the Pi and disconnect USB-C power.</li>
+<li>Secure the display to the Pi with the <strong>included standoffs and screws</strong>.</li>
+<li>Connect the <strong>DSI ribbon cable</strong> between the round display board and the Pi’s <strong>DSI port</strong> (on Pi 4, the DSI connector above the micro SD card).</li>
+<li>If your board has an <strong>I2C address DIP switch</strong>, leave it in the factory position.</li>
+</ol>
+<p>Full enclosure steps are on <a href="Hardware-Assembly.html">Hardware Assembly</a>. The newer <strong>4-DSI-TOUCH-C</strong> panel uses the same housing but a different overlay and a mandatory power cable — see the next section.</p>
+<p><strong>7″ 1080×1080 panel:</strong> this one connects over <strong>HDMI</strong>, not DSI. Plug it into the Pi's HDMI port (HDMI0 on Pi 4 / Pi 5), then follow <a href="#7-inch-1080x1080-HDMI-panel">7″ 1080×1080 HDMI panel</a> below instead of the DSI overlay steps.</p>
+<h2 id="3-enable-the-panel-in-firmware">3. Enable the panel in firmware</h2>
+<p>On the Pi, edit the boot <code>config.txt</code> (not in the FlightScnr repo):</p>
+<table>
+<thead>
+<tr>
+<th>Raspberry Pi OS</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Older releases</td>
+<td><code>/boot/config.txt</code></td>
+</tr>
+<tr>
+<td>Bookworm+</td>
+<td>typically <code>/boot/firmware/config.txt</code></td>
+</tr>
+</tbody>
+</table>
+<p>Add <code>dtoverlay=vc4-kms-v3d</code>, then <strong>one</strong> panel overlay:</p>
+<table>
+<thead>
+<tr>
+<th>Panel</th>
+<th>Product page</th>
+<th>Overlay (DSI1 / typical Pi 4)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>4inch DSI LCD (C)</strong> (original)</td>
+<td><a href="https://www.waveshare.com/4inch-dsi-lcd-c.htm?&amp;aff_id=108718">waveshare.com/4inch-dsi-lcd-c.htm</a></td>
+<td><code>dtoverlay=vc4-kms-dsi-waveshare-panel,4_0_inchC</code></td>
+</tr>
+<tr>
+<td><strong>4-DSI-TOUCH-C</strong> (newer look; same housing)</td>
+<td><a href="https://www.waveshare.com/4-dsi-touch-c.htm?&amp;aff_id=108718">waveshare.com/4-dsi-touch-c.htm</a></td>
+<td><code>dtoverlay=vc4-kms-dsi-waveshare-panel-v2,4_0_inch_c</code></td>
+</tr>
+</tbody>
+</table>
+<p>Example for the original panel:</p>
+<pre><code class="language-ini">dtoverlay=vc4-kms-v3d
+#DSI1 Use
+dtoverlay=vc4-kms-dsi-waveshare-panel,4_0_inchC
+#DSI0 Use
+#dtoverlay=vc4-kms-dsi-waveshare-panel,4_0_inchC,dsi0
+</code></pre>
+<p>On <strong>Pi 4</strong>, use the <strong>DSI1</strong> line. On <strong>Pi 5 / Compute Module</strong>, if the screen stays blank, use the DSI0 form of the <strong>same</strong> overlay (for the v2 panel, the DSI0 variant of <code>vc4-kms-dsi-waveshare-panel-v2</code>). On <strong>4-DSI-TOUCH-C</strong>, connect the display <strong>power cable</strong> — the panel will not run from the DSI ribbon alone. Thanks to <a href="https://github.com/Matzebhv">@Matzebhv</a> for the newer-panel overlay in <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/issues/207">#207</a>.</p>
+<h3 id="7-inch-1080x1080-hdmi-panel">7-inch 1080x1080 HDMI panel</h3>
+<p>The <a href="https://www.waveshare.com/7inch-1080x1080-lcd.htm?&amp;aff_id=108718">Waveshare 7inch 1080×1080 LCD</a> is HDMI, so it needs <strong>no panel overlay</strong> (keep <code>dtoverlay=vc4-kms-v3d</code>). Instead, add its HDMI timings to <code>config.txt</code> (this block is from a working Pi 5):</p>
+<pre><code class="language-ini">hdmi_force_hotplug=1
+hdmi_group=2
+hdmi_mode=87
+hdmi_pixel_freq_limit=200000000
+hdmi_timings=1080 0 80 20 80 1080 0 10 10 14 0 0 0 60 0 84210000 0
+</code></pre>
+<p>After installing FlightScnr (step 4), tell it the panel resolution. Add these lines to <code>/etc/flightscnr.env</code> (or <code>.env</code> for local dev), then restart with <code>sudo systemctl restart flightscnr</code>:</p>
+<pre><code class="language-ini">DISPLAY_WIDTH=1080
+DISPLAY_HEIGHT=1080
+</code></pre>
+<p><strong>Panel profile.</strong> FlightScnr picks a profile from the connected display: a DSI panel → <code>4in</code>, an HDMI output offering 1080×1080 → <code>7in</code>. Each profile keeps its own radar HUD layout in <code>round_touch_settings.json</code> (the 7″ starts from the 4″ layout scaled ×1.5), so moving an SD card between panels keeps both arrangements. To skip detection, set <code>DISPLAY_PROFILE=4in</code> or <code>DISPLAY_PROFILE=7in</code> in <code>/etc/flightscnr.env</code> (default <code>auto</code>).</p>
+<p>Reboot and confirm the desktop fills the round panel and touch works:</p>
+<pre><code class="language-bash">sudo reboot
+</code></pre>
+<h2 id="4-install-flightscnr-pi">4. Install FlightScnr Pi</h2>
+<pre><code class="language-bash">git clone https://github.com/yashmulgaonkar/FlightScnr_Pi.git ~/FlightScnr_Pi
+cd ~/FlightScnr_Pi
+sudo bash install-pi.sh
+</code></pre>
+<p>This installs system packages, creates <code>flightscnr-venv/</code>, downloads UI assets (fonts, weather icons, aircraft icons), extracts airline logos from <code>logo.zip</code>, creates <code>config.h</code> from <code>config.h.example</code>, creates <code>/var/lib/flightscnr/</code>, writes <code>/etc/flightscnr.env</code>, and registers the <code>flightscnr</code> systemd service.</p>
+<p><strong>What the installer also does (current builds):</strong></p>
+<ul>
+<li>Forces the desktop to <strong>X11</strong> (LightDM Pi X11 session) so pinch-to-zoom can receive multi-touch; <strong>reboots automatically</strong> when that switch is pending</li>
+<li>Hides Openbox title / menu chrome for an edge-to-edge round kiosk UI</li>
+<li>Forces the Waveshare 4″ DSI panel to <strong>720×720</strong> (DSI outputs only; the 7″ HDMI panel uses the <code>config.txt</code> timings above)</li>
+<li>Enables the enclosure cooling fan via the kernel <code>gpio-fan</code> overlay (<strong>GPIO 14</strong>, on at <strong>60°C</strong>)</li>
+<li>Disables Wi‑Fi IEEE 802.11 <strong>power save</strong> on NetworkManager profiles (wall-powered kiosk / hotspot reliability)</li>
+<li>Enables <strong>Bluetooth</strong> (<code>rfkill</code> unblock + <code>bluetooth.service</code>) for speaker pairing</li>
+<li>Leaves <strong>local dump1090</strong> disabled by default (<code>DUMP1090_ENABLED=False</code>) until you turn it on in the portal</li>
+<li>Works for non-<code>pi</code> usernames on install / OTA</li>
+</ul>
+<p>For optional <strong>ATC audio</strong> / Bluetooth speakers it also pulls in packages such as <code>mpv</code>, <code>bluez</code>, <code>libspa-0.2-bluetooth</code>, and <code>pulseaudio-utils</code> when available. The service is configured to use the desktop user’s <code>pipewire-pulse</code> session even though FlightScnr runs as root.</p>
+<p>The installer also suppresses Raspberry Pi OS Bluetooth popups that can steal fullscreen focus. On Wayland it explicitly removes the <code>wf-panel-pi</code> Bluetooth widget and disables panel notifications; on older desktops it removes the lxpanel Bluetooth plugin. An unwritable legacy panel config now produces a warning instead of aborting installation. You can install the audio packages manually with:</p>
+<pre><code class="language-bash">sudo apt install mpv bluez libspa-0.2-bluetooth pulseaudio-utils
+</code></pre>
+<p><strong>Upgrading from older builds:</strong> one portal <strong>Update Now</strong> is usually enough. If an OTA pulled a newer installer but did not finish, use <strong>Finish install</strong> (or let auto-resync run after reboot). If stuck on <code>2026.8.5.x</code>, see <a href="Updates.html">Updates</a> and <a href="Troubleshooting.html">Troubleshooting</a>.</p>
+<h2 id="5-first-time-wifi-setup-qr-captive-portal">5. First-time Wi‑Fi setup (QR + captive portal)</h2>
+<p>FlightScnr can bring up its own setup hotspot when the Pi has <strong>no Ethernet</strong> and <strong>no usable client Wi‑Fi</strong> (no saved profiles, or a saved SSID that never connects - e.g. you moved the Pi to a new network). The round display shows a <strong>FlightScnr Pi</strong> QR screen.</p>
+<ol>
+<li>On the display, scan the QR code with your phone (or join the <code>FlightScnr-Setup-XXXX</code> network and enter the on-screen password).</li>
+<li>Your phone should open the captive portal automatically; if not, go to <code>http://10.42.0.1/wifi</code> (NetworkManager’s default hotspot gateway).</li>
+<li>Pick your home Wi‑Fi, enter the password, and tap <strong>Connect</strong>.</li>
+<li>The setup hotspot turns off and the display leaves the QR screen for the normal radar UI.</li>
+</ol>
+<p><strong>Notes</strong></p>
+<ul>
+<li>Installing FlightScnr the first time still needs network access (apt / pip / git) - use Imager Wi‑Fi or Ethernet for <code>install-pi.sh</code>, then use the QR flow later if you change networks.</li>
+<li>To force the QR screen for testing: add <code>FLIGHTSCNR_FORCE_WIFI_SETUP=1</code> to <code>/etc/flightscnr.env</code> and restart (<code>sudo systemctl restart flightscnr</code>). Remove that line when finished.</li>
+<li>To skip setup entirely: <code>FLIGHTSCNR_SKIP_WIFI_SETUP=1</code>.</li>
+</ul>
+<h2 id="6-verify">6. Verify</h2>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Radar fills the circle</td>
+<td>Display should show the radar UI on boot</td>
+</tr>
+<tr>
+<td>Touch</td>
+<td>Tap an aircraft → flight detail; swipe down → clock</td>
+</tr>
+<tr>
+<td>Pinch zoom</td>
+<td>Two-finger pinch on radar changes range</td>
+</tr>
+<tr>
+<td>Web portal</td>
+<td>Open <code>http://raspberrypi.local</code> from another device on the LAN</td>
+</tr>
+<tr>
+<td>Wi‑Fi setup (optional)</td>
+<td>With no client Wi‑Fi, display shows QR; phone joins and configures home network</td>
+</tr>
+<tr>
+<td>Logs</td>
+<td><code>sudo journalctl -u flightscnr -f</code> (display); <code>sudo journalctl -u flightscnr-portal -f</code> (web portal, 2026.12.11.5+)</td>
+</tr>
+</tbody>
+</table>
+<p>If touch or pinch-zoom misbehaves, see <a href="Troubleshooting.html">Troubleshooting</a>.</p>
+<h2 id="7-configure">7. Configure</h2>
+<p><strong>Easiest:</strong> open the <a href="Web-Portal.html">web portal</a> → <strong>API Keys</strong> → enter <code>FR24_API_KEY</code> and <code>TOMORROW_API_KEY</code> → <strong>Save &amp; restart</strong>.</p>
+<p><strong>Or edit</strong> <code>config.h</code> in the project folder:</p>
+<pre><code class="language-bash">nano ~/FlightScnr_Pi/config.h
+sudo systemctl restart flightscnr
+sudo systemctl try-restart flightscnr-portal   # 2026.12.11.5+: the portal is its own service
+</code></pre>
+<p>Without <code>FR24_API_KEY</code>, the app still runs using <strong>adsb.fi only</strong> (radar positions and basic tags - no routes or rich detail screens). Set <code>ADSB_ENABLED=True</code> and your home location. See <code>config.h.example</code> and <code>.env.example</code> for all options.</p>
+<p>Optional next steps in the <a href="Web-Portal.html">web portal</a>:</p>
+<ul>
+<li><strong>Favorite Locations</strong> - save common radar centers (HUD <strong>Home</strong> icon on the radar, or Settings → Options)</li>
+<li><strong>ATC Audio</strong> / <strong>Bluetooth Speaker</strong> - LiveATC to USB or BT</li>
+<li><strong>Language and Region</strong> - display language and date order</li>
+<li><strong>Display, screens &amp; volume</strong> - clock face, radar clock HUD, chime, board flip sound, and optional earthquake voice</li>
+<li><strong>LoFi Beats</strong> - background music under LiveATC (download the starter playlist first)</li>
+<li><strong>Radar</strong> - map style (including Dark Flat and Seamap), Smart AutoFloor, wildfires, earthquakes, tag leaders</li>
+<li><strong>Route Sources</strong> / <strong>Position Sources</strong> - enrichment and Follow / Live fallbacks</li>
+<li><strong>System → Download settings</strong> - backup preferences (includes API keys). <strong>Download diagnostics</strong> if you need a support bundle</li>
+</ul>
+<p>English is used until you pick another language. <strong>System</strong> is opt-in and is never the automatic default. See <a href="Features.html#language-and-region">Features#Language-and-region</a>.</p>
+<p>API and feed details: <a href="Data-Sources.html">Data Sources</a>.</p><hr><p>FlightScnr Pi by Yash Mulgaonkar · <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/wiki/Software-Setup">Original wiki</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>; third-party assets retain their respective terms. Adapted for offline display.</p></main></body></html>

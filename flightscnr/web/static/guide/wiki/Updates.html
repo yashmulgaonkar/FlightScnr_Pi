@@ -1,0 +1,247 @@
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../guide.css"><style>img{max-width:100%;height:auto}table{display:block;overflow:auto}td,th{padding:8px;border:1px solid #456252}pre{overflow:auto}</style><body class="guide-page"><main><p><a href="/guide">← User Guide</a></p><h1 id="updates">Updates</h1>
+<h2 id="from-the-web-portal-recommended">From the web portal (recommended)</h2>
+<p>If the Pi was installed from a <strong>git clone</strong>, open <strong>Updates</strong> in the <a href="Web-Portal.html">web portal</a>:</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Check Updates</strong></td>
+<td>Compare installed version to GitHub <code>main</code></td>
+</tr>
+<tr>
+<td><strong>Update Now</strong></td>
+<td><code>git pull</code>, refresh Python deps / assets, restart (or reboot if X11 switch is pending)</td>
+</tr>
+<tr>
+<td><strong>Later tonight</strong></td>
+<td>Arm install for the night window after ~5 minutes of panel idle</td>
+</tr>
+<tr>
+<td><strong>Auto-install during off-hours</strong></td>
+<td>When an update is available, install in the Off-Hours window (or 22:00–06:00 if Off-Hours is unset), after 5 minutes idle. The on-screen banner stays hidden and the install is silent. Dismissing the radar update bubble skips that version. LiveATC playback delays the install</td>
+</tr>
+<tr>
+<td><strong>Auto-update time</strong></td>
+<td>Optional clock time (<code>HH:MM</code> or <code>HH:MM:SS</code>). Installs in a window about an hour after that time, instead of the Off-Hours window</td>
+</tr>
+<tr>
+<td><strong>Hide update banner</strong></td>
+<td>Suppresses the on-device update bubble on its own. Updates then happen only when you tap <strong>Update Now</strong> (or Later tonight / auto-install, if those are also on)</td>
+</tr>
+<tr>
+<td><strong>Finish install</strong></td>
+<td>Completes deferred installer steps when an OTA pulled a newer <code>install-pi.sh</code> but did not finish (also auto-runs after reboot when needed)</td>
+</tr>
+<tr>
+<td><strong>Repair &amp; Update</strong></td>
+<td>Unblocks a mode-dirty / detached-HEAD / corrupt git tree, then updates</td>
+</tr>
+</tbody>
+</table>
+<p>On phones, confirm with the in-page <strong>Install &amp; Restart</strong> row (native browser <code>confirm()</code> dialogs are unreliable on mobile).</p>
+<p><img alt="Portal Updates card" src="assets/images/placeholder.webp"/></p>
+<p>Settings and API keys under <code>/var/lib/flightscnr/</code> are preserved on a normal update.</p>
+<h2 id="after-update-now">After Update Now</h2>
+<ul>
+<li>One <strong>Update Now</strong> is usually enough. If an OTA pulled a newer installer but could not run it yet, the device <strong>auto-finishes</strong> install steps after restart — or use <strong>Finish install</strong>.</li>
+<li>If LightDM is switched to <strong>X11</strong> for pinch-zoom, the Pi <strong>reboots automatically</strong>.</li>
+<li>An on-device <strong>update-in-progress</strong> overlay shows while the worker runs. Stale “running” state is cleared if no worker is alive after reboot.</li>
+</ul>
+<h2 id="stuck-on-an-old-build-eg-202685x">Stuck on an old build (e.g. 2026.8.5.x)</h2>
+<p>Older installs could leave <code>scripts/release.sh</code> mode-dirty, which used to block <code>git pull</code>. That path is now <strong>frozen upstream</strong>, so <strong>Update Now</strong> once more often works with no terminal.</p>
+<p>If the portal shows <strong>Repair &amp; Update</strong>, use it. If that button is missing and the pull still fails, on the Pi:</p>
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-ota.sh | bash
+</code></pre>
+<p>Use <code>| bash -s -- --hard</code> only if other local edits also block the pull. See <a href="Troubleshooting.html">Troubleshooting</a>.</p>
+<h2 id="notes">Notes</h2>
+<ul>
+<li>A normal git checkout under <code>~/FlightScnr_Pi</code> (or wherever you cloned) is required for portal updates to work.</li>
+<li>Portal preferences live under <code>/var/lib/flightscnr/</code> and are not wiped by updates.</li>
+<li>Facing direction, ATC prefs, favorites, HUD dark mode, and other on-device settings in <code>round_touch_settings.json</code> also survive updates.</li>
+<li>Before a major change you can <strong>System → Download settings</strong> for a backup (includes API keys - keep private).</li>
+<li>Detached HEAD (for example after checking out a release tag) is reattached to <code>main</code> from <code>origin/main</code> by Update / Repair so <code>--ff-only</code> can succeed.</li>
+</ul>
+<h2 id="recent-firmware-for-wiki-sync">Recent firmware (for wiki sync)</h2>
+<table>
+<thead>
+<tr>
+<th>Version</th>
+<th>Highlights</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>2026.11.8.1</strong></td>
+<td>Waveshare <strong>7″ 1080×1080</strong> HDMI round display: auto-detected panel profile (<code>DISPLAY_PROFILE</code>), separate radar HUD layout per panel</td>
+</tr>
+<tr>
+<td><strong>2026.10.15.2</strong></td>
+<td>ISS icon, Quindar tone, and white rim flash when the station enters the radar; ISS sound switch and volume; Open-Meteo weather fallback; earthquake detail counts Did You Feel It reports</td>
+</tr>
+<tr>
+<td><strong>2026.10.15.1</strong></td>
+<td>ISS tracker to the left of the arrivals board: world map, orbit, next pass, and crew list</td>
+</tr>
+<tr>
+<td><strong>2026.10.1.1</strong></td>
+<td>Arrivals board morphs cleanly when switching between arrivals and departures</td>
+</tr>
+<tr>
+<td><strong>2026.9.30.1</strong></td>
+<td>Smart AutoFloor; Hungarian; on-device power menu (screen off / reboot / shutdown / restart); balloon photos skipped; military callsigns</td>
+</tr>
+<tr>
+<td><strong>2026.9.24.1</strong></td>
+<td>Open Waters AIS fallback; Nautical: Seamap chart (not for navigation)</td>
+</tr>
+<tr>
+<td><strong>2026.9.20.1</strong></td>
+<td>Pulsing halos on tracked and alert blips; spinning helicopter rotors</td>
+</tr>
+<tr>
+<td><strong>2026.9.11.2</strong></td>
+<td>Aircraft tags: tail number, or alternate through flight number / callsign / tail</td>
+</tr>
+<tr>
+<td><strong>2026.9.11.1</strong></td>
+<td>Separate light and dark colors for the flight-number line</td>
+</tr>
+<tr>
+<td><strong>2026.9.7.1</strong></td>
+<td>Waveshare <strong>4-DSI-TOUCH-C</strong> overlay and mandatory power cable; off-hours display blanking restored</td>
+</tr>
+<tr>
+<td><strong>2026.9.3.1</strong></td>
+<td>Full round-display UI uses the shared language catalog</td>
+</tr>
+<tr>
+<td><strong>2026.9.2.2</strong></td>
+<td>Portal toggle for the automatic Wi‑Fi setup hotspot, plus <strong>Start Wi‑Fi setup</strong></td>
+</tr>
+<tr>
+<td><strong>2026.9.2.1</strong></td>
+<td>Board flip sound; the arrivals board ignores the altitude floor</td>
+</tr>
+<tr>
+<td><strong>2026.9.1.1</strong></td>
+<td>Split-flap arrivals / departures board</td>
+</tr>
+<tr>
+<td><strong>2026.8.31.1</strong></td>
+<td>Language catalogs on the display and portal; dedicated auto-update time; hide update banner; weather kept across restart</td>
+</tr>
+<tr>
+<td><strong>2026.8.30.1</strong></td>
+<td>Targets editors (device and portal); radial menu when taps hit stacked targets; range rings on round distances</td>
+</tr>
+<tr>
+<td><strong>2026.8.28.2</strong></td>
+<td>Airport METAR tile; <strong>Follow this Flight</strong>; LoFi beats under LiveATC; unit-aware range steps</td>
+</tr>
+<tr>
+<td><strong>2026.8.27.1</strong></td>
+<td>Moon phase screen; curved settings chrome; sectional airport icons; minimum airport size; radar zoom −/+; CARTO basemap key; diagnostics download</td>
+</tr>
+<tr>
+<td><strong>2026.8.26.2</strong></td>
+<td>Aircraft ID toggle (flight number vs callsign)</td>
+</tr>
+<tr>
+<td><strong>2026.8.26.1</strong></td>
+<td>Day-month date order; separate daytime and off-hours clock faces; local ADS-B health and <code>*</code> on local tracks</td>
+</tr>
+<tr>
+<td><strong>2026.8.24.3</strong></td>
+<td>Flieger chronograph; <strong>Update Now</strong> on the update-notes screen</td>
+</tr>
+<tr>
+<td><strong>2026.8.24.1</strong></td>
+<td>Analog clock and night altimeter face</td>
+</tr>
+<tr>
+<td><strong>2026.8.23.3</strong></td>
+<td>On-device update notes stacked from GitHub</td>
+</tr>
+<tr>
+<td><strong>2026.8.21.2</strong></td>
+<td>Follow live pin updates; faster Follow poll while the screen is open</td>
+</tr>
+<tr>
+<td><strong>2026.8.21.1</strong></td>
+<td>Expanded basemap styles (incl. Dark Flat); long-haul Track map framing; FR24 / ADS-B dedupe improvements</td>
+</tr>
+<tr>
+<td><strong>2026.8.20.1</strong></td>
+<td>OTA <strong>Later tonight</strong> and optional <strong>auto-install during off-hours</strong></td>
+</tr>
+<tr>
+<td><strong>2026.8.19.1</strong></td>
+<td>Left-swipe favorite cycle (later moved to the HUD Home icon; swipe left now opens the arrivals board)</td>
+</tr>
+<tr>
+<td><strong>2026.8.18.1</strong></td>
+<td>ATC-style scrollable list pickers for multi-option settings; kiosk X11 cursor / Motif fixes for touch-as-mouse</td>
+</tr>
+<tr>
+<td><strong>2026.8.15.1</strong></td>
+<td>Tag leaders stay tied to traffic labels; military volume % label; clear stale update-in-progress after killed OTA</td>
+</tr>
+<tr>
+<td><strong>2026.8.14.1</strong></td>
+<td>Detail-screen finger scroll + scrollbar; CAL FIRE admin wrap; quakes drop after ~36 h; prefer FR24 type; V10 / S2T icons</td>
+</tr>
+<tr>
+<td><strong>2026.8.13.1</strong></td>
+<td>Disable Wi‑Fi power save on kiosk devices; keep last weather reading when a forced fetch still 429s</td>
+</tr>
+<tr>
+<td><strong>2026.8.12.2</strong></td>
+<td>Portal UI for route-enrichment source order; non-standard orientation blip fix</td>
+</tr>
+<tr>
+<td><strong>2026.8.12.x</strong></td>
+<td>Hardened OTA (detached HEAD, hung GUI/git/pip, vfat boot writes); USGS earthquake overlay + optional voice</td>
+</tr>
+<tr>
+<td><strong>2026.8.11.x–8.10.x</strong></td>
+<td>Finish install / repair-ota paths; X11 for pinch-zoom; gpio-fan overlay; position sources; Master Caution wipe</td>
+</tr>
+<tr>
+<td><strong>2026.8.5.4</strong></td>
+<td>Hardened Wayland Bluetooth popup suppression; installer no longer aborts on unwritable legacy panel configs</td>
+</tr>
+<tr>
+<td><strong>2026.8.5.3</strong></td>
+<td>Versioned <strong>Don't show again</strong> disclaimer countdown with portal clear-only reset; additional prop icon mappings</td>
+</tr>
+<tr>
+<td><strong>2026.8.5.2</strong></td>
+<td>Radar presentation capped near 30 fps; root-run audio via desktop <code>pipewire-pulse</code></td>
+</tr>
+<tr>
+<td><strong>2026.8.5.1</strong></td>
+<td>Boot safety gate; Settings beside About; tracked / military sounds; update notices; Open-Meteo AQI HUD; volume controls</td>
+</tr>
+<tr>
+<td><strong>2026.8.3.5</strong></td>
+<td>Manual weather refresh bypasses local cache/rate gates while keeping last good reading on provider errors</td>
+</tr>
+<tr>
+<td><strong>2026.8.3.4</strong></td>
+<td>ATC stops cleanly when disabled or when airport/channel changes</td>
+</tr>
+<tr>
+<td><strong>2026.8.3.3</strong></td>
+<td>Track great-circle route map + aircraft photo; HUD dark mode; radar traffic freeze fix</td>
+</tr>
+</tbody>
+</table>
+<p>The display checks for updates roughly every eight hours. A newer release is shown on splash and About, plus a dismissible radar bubble (re-shown after reboot until that version is installed or dismissed), unless <strong>Hide update banner</strong> or silent auto-install is on. Tap the bubble for release notes. Installation still happens from the portal (or Later tonight / off-hours auto-install / a dedicated auto-update time).</p>
+<p>Language packs travel with the firmware. <code>display_language</code> and date order survive an upgrade. The portal has no pack-upload page.</p>
+<h2 id="stuck-update-in-progress">Stuck “Update in progress…”</h2>
+<p>See <a href="Troubleshooting.html">Troubleshooting</a>.</p><hr><p>FlightScnr Pi by Yash Mulgaonkar · <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/wiki/Updates">Original wiki</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>; third-party assets retain their respective terms. Adapted for offline display.</p></main></body></html>
