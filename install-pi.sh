@@ -283,6 +283,140 @@ resolve_boot_paths() {
     fi
 }
 
+# --- Boot partition safety (config.txt / cmdline.txt) -----------------------
+# /boot/firmware is FAT. `sed -i` there writes a temp file and renames it with
+# no flush, so a power cut during an update can leave a ZERO-LENGTH config.txt
+# (no vc4-kms overlay -> no /dev/dri -> X never starts -> black panel). All
+# boot-file edits go through boot_file_replace: skip no-ops, keep a backup,
+# write + sync a temp file, rename, sync, and never write an empty result.
+
+boot_file_has_content() {
+    # config.txt: any non-comment, non-blank line. cmdline.txt: any text.
+    [ -s "$1" ] && grep -qvE '^[[:space:]]*(#|$)' "$1" 2>/dev/null
+}
+
+boot_file_replace() {
+    # boot_file_replace TARGET NEWCONTENT_FILE — returns 0 on success/no-op.
+    local target="$1" new="$2"
+    local bak="${target}.flightscnr.bak"
+    local tmp="${target}.flightscnr.tmp"
+
+    if [ ! -s "$new" ]; then
+        log_warn "Refusing to write empty content to $target"
+        return 1
+    fi
+    if [ -f "$target" ] && cmp -s "$target" "$new"; then
+        return 0
+    fi
+    if boot_file_has_content "$target"; then
+        cp -f "$target" "$bak" 2>/dev/null && sync || \
+            log_warn "Could not back up $target (continuing)"
+    fi
+    if cp -f "$new" "$tmp" 2>/dev/null && sync && mv -f "$tmp" "$target" && sync; then
+        return 0
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+}
+
+boot_config_set_line() {
+    # boot_config_set_line MATCH_REGEX LINE [COMMENT] — replace or append.
+    local match="$1" line="$2" comment="${3:-}"
+    local out
+    out="$(mktemp /tmp/flightscnr-bootcfg.XXXXXX)"
+    if grep -qE "$match" "$BOOT_CONFIG"; then
+        sed -E "s|${match}.*|${line}|" "$BOOT_CONFIG" >"$out"
+    else
+        { cat "$BOOT_CONFIG"; printf '\n'; [ -n "$comment" ] && printf '# %s\n' "$comment"; printf '%s\n' "$line"; } >"$out"
+    fi
+    boot_file_replace "$BOOT_CONFIG" "$out"
+    local rc=$?
+    rm -f "$out"
+    return $rc
+}
+
+restore_boot_files_if_blank() {
+    # Self-heal a config.txt/cmdline.txt blanked by an earlier interrupted
+    # update. Runs first in every install/update (also via repair-ota.sh).
+    resolve_boot_paths
+    [ -n "$BOOT_CONFIG" ] || return 0
+    log_step "Boot config sanity check"
+
+    local restored=0
+    if [ ! -w "$BOOT_CONFIG" ]; then
+        log_warn "$BOOT_CONFIG not writable — sanity check skipped"
+        return 0
+    fi
+
+    if ! boot_file_has_content "$BOOT_CONFIG"; then
+        local bak="${BOOT_CONFIG}.flightscnr.bak"
+        log_warn "$BOOT_CONFIG is empty/blank — display overlays are missing"
+        if boot_file_has_content "$bak"; then
+            if cp -f "$bak" "$BOOT_CONFIG" && sync; then
+                log_ok "Restored $BOOT_CONFIG from $bak"
+                restored=1
+            fi
+        else
+            local panel="dtoverlay=vc4-kms-dsi-waveshare-panel,4_0_inchC"
+            if grep -qsE '^DISPLAY_PROFILE=.?7in' /etc/flightscnr.env; then
+                panel=""   # 7in is HDMI; no DSI overlay
+            fi
+            local out
+            out="$(mktemp /tmp/flightscnr-bootcfg.XXXXXX)"
+            {
+                echo "# Rebuilt by FlightScnr install-pi.sh (config.txt was blank)"
+                echo "dtparam=audio=on"
+                echo "camera_auto_detect=1"
+                echo "display_auto_detect=1"
+                echo "auto_initramfs=1"
+                echo "dtoverlay=vc4-kms-v3d"
+                echo "max_framebuffers=2"
+                echo "disable_fw_kms_setup=1"
+                echo "arm_64bit=1"
+                echo "disable_overscan=1"
+                echo "arm_boost=1"
+                echo "[cm4]"
+                echo "otg_mode=1"
+                echo "[all]"
+                [ -n "$panel" ] && echo "$panel"
+            } >"$out"
+            if boot_file_replace "$BOOT_CONFIG" "$out"; then
+                log_ok "Rebuilt stock $BOOT_CONFIG${panel:+ with $panel}"
+                restored=1
+            fi
+            rm -f "$out"
+        fi
+    fi
+
+    if [ -n "$BOOT_CMDLINE" ] && [ -w "$BOOT_CMDLINE" ] && ! grep -q 'root=' "$BOOT_CMDLINE" 2>/dev/null; then
+        local cbak="${BOOT_CMDLINE}.flightscnr.bak" puuid
+        if [ -s "$cbak" ] && grep -q 'root=' "$cbak"; then
+            cp -f "$cbak" "$BOOT_CMDLINE" && sync && restored=1 && \
+                log_ok "Restored $BOOT_CMDLINE from $cbak"
+        elif puuid="$(findmnt -no PARTUUID / 2>/dev/null)" && [ -n "$puuid" ]; then
+            local cout
+            cout="$(mktemp /tmp/flightscnr-cmdline.XXXXXX)"
+            echo "console=serial0,115200 console=tty1 root=PARTUUID=${puuid} rootfstype=ext4 fsck.repair=yes rootwait quiet splash" >"$cout"
+            boot_file_replace "$BOOT_CMDLINE" "$cout" && restored=1 && \
+                log_ok "Rebuilt $BOOT_CMDLINE (root=PARTUUID=${puuid})"
+            rm -f "$cout"
+        else
+            log_warn "$BOOT_CMDLINE has no root= and could not be rebuilt — fix manually"
+        fi
+    fi
+
+    if [ "$restored" -eq 1 ]; then
+        log_warn "Boot files were repaired — REBOOT REQUIRED for the display to come up"
+    else
+        # Healthy: keep a known-good copy for the next interrupted update.
+        for f in "$BOOT_CONFIG" "$BOOT_CMDLINE"; do
+            [ -f "$f" ] && boot_file_has_content "$f" || continue
+            cmp -s "$f" "${f}.flightscnr.bak" 2>/dev/null || { cp -f "$f" "${f}.flightscnr.bak" 2>/dev/null && sync; } || true
+        done
+        log_ok "Boot config looks healthy (backup refreshed)"
+    fi
+}
+
 configure_display_720x720() {
     # Waveshare 4″ DSI (C) is natively 720×720. Persist that mode for labwc
     # (kanshi) and X11 (dispsetup.sh). Never abort install if outputs differ.
@@ -386,18 +520,11 @@ install_gpio_fan() {
         return 0
     fi
 
-    if grep -qE '^\s*dtoverlay=gpio-fan' "$BOOT_CONFIG"; then
-        if sed -i "s|^[[:space:]]*dtoverlay=gpio-fan.*|${fan_line}|" "$BOOT_CONFIG"; then
-            log_ok "Updated gpio-fan overlay ($BOOT_CONFIG): GPIO 14 @ 60°C"
-        else
-            log_warn "Could not update gpio-fan overlay in $BOOT_CONFIG (continuing)"
-        fi
+    if boot_config_set_line '^[[:space:]]*dtoverlay=gpio-fan' "$fan_line" \
+        "FlightScnr Pi — case fan (GPIO 14 @ 60°C)"; then
+        log_ok "gpio-fan overlay ($BOOT_CONFIG): GPIO 14 @ 60°C"
     else
-        if printf '\n# FlightScnr Pi — case fan (GPIO 14 @ 60°C)\n%s\n' "$fan_line" >> "$BOOT_CONFIG"; then
-            log_ok "Installed gpio-fan overlay ($BOOT_CONFIG): GPIO 14 @ 60°C"
-        else
-            log_warn "Could not write gpio-fan overlay to $BOOT_CONFIG (continuing)"
-        fi
+        log_warn "Could not write gpio-fan overlay to $BOOT_CONFIG (continuing)"
     fi
 }
 
@@ -568,18 +695,11 @@ PYROT
         log_warn "Could not find config.txt — firmware splash unchanged"
     elif [ ! -w "$BOOT_CONFIG" ]; then
         log_warn "config.txt not writable ($BOOT_CONFIG) — firmware splash unchanged"
-    elif grep -qE '^\s*disable_splash=' "$BOOT_CONFIG"; then
-        if sed -i 's/^\s*disable_splash=.*/disable_splash=1/' "$BOOT_CONFIG"; then
-            log_ok "Firmware splash disabled ($BOOT_CONFIG)"
-        else
-            log_warn "Could not update disable_splash in $BOOT_CONFIG (continuing)"
-        fi
+    elif boot_config_set_line '^[[:space:]]*disable_splash=' "disable_splash=1" \
+        "FlightScnr Pi — hide firmware rainbow splash"; then
+        log_ok "Firmware splash disabled ($BOOT_CONFIG)"
     else
-        if printf '\n# FlightScnr Pi — hide firmware rainbow splash\ndisable_splash=1\n' >> "$BOOT_CONFIG"; then
-            log_ok "Firmware splash disabled ($BOOT_CONFIG)"
-        else
-            log_warn "Could not write disable_splash to $BOOT_CONFIG (continuing)"
-        fi
+        log_warn "Could not write disable_splash to $BOOT_CONFIG (continuing)"
     fi
 
     if [ -n "$BOOT_CMDLINE" ] && [ -f "$BOOT_CMDLINE" ]; then
@@ -587,15 +707,21 @@ PYROT
             log_warn "cmdline.txt not writable ($BOOT_CMDLINE) — splash/quiet unchanged"
         else
             # Keep quiet splash for Plymouth; add if missing. cmdline is one line.
-            if ! grep -qw splash "$BOOT_CMDLINE"; then
-                if ! sed -i 's/$/ splash/' "$BOOT_CMDLINE"; then
-                    log_warn "Could not add splash to $BOOT_CMDLINE (continuing)"
-                fi
-            fi
-            if ! grep -qw quiet "$BOOT_CMDLINE"; then
-                if ! sed -i 's/$/ quiet/' "$BOOT_CMDLINE"; then
-                    log_warn "Could not add quiet to $BOOT_CMDLINE (continuing)"
-                fi
+            # Only touch the file when a word is actually missing, and only
+            # if it still has a root= (never rewrite a damaged cmdline).
+            if grep -q 'root=' "$BOOT_CMDLINE" \
+                && { ! grep -qw splash "$BOOT_CMDLINE" || ! grep -qw quiet "$BOOT_CMDLINE"; }; then
+                local cl_out
+                cl_out="$(mktemp /tmp/flightscnr-cmdline.XXXXXX)"
+                {
+                    tr -d '\n' <"$BOOT_CMDLINE"
+                    grep -qw splash "$BOOT_CMDLINE" || printf ' splash'
+                    grep -qw quiet "$BOOT_CMDLINE" || printf ' quiet'
+                    printf '\n'
+                } >"$cl_out"
+                boot_file_replace "$BOOT_CMDLINE" "$cl_out" \
+                    || log_warn "Could not update $BOOT_CMDLINE (continuing)"
+                rm -f "$cl_out"
             fi
             if grep -qw splash "$BOOT_CMDLINE" && grep -qw quiet "$BOOT_CMDLINE"; then
                 log_ok "Kernel cmdline keeps quiet splash"
@@ -810,15 +936,26 @@ _set_lightdm_seat_key() {
     local conf="$1"
     local key="$2"
     local value="$3"
-    if grep -qE "^#?[[:space:]]*${key}=" "$conf"; then
-        sed -i -e "s/^#\\?[[:space:]]*${key}.*/${key}=${value}/" "$conf"
-        return 0
-    fi
-    if grep -qE '^\[Seat:\*\]' "$conf"; then
-        sed -i "/^\[Seat:\*\]/a ${key}=${value}" "$conf"
-    else
-        printf '\n[Seat:*]\n%s=%s\n' "$key" "$value" >> "$conf"
-    fi
+    # Keys are only valid under [Seat:*]; earlier versions could uncomment a
+    # stock line under [LightDM] (LightDM then warns "unknown option" and
+    # may never start a seat). Set it in [Seat:*], drop strays elsewhere.
+    local tmp
+    tmp="$(mktemp /tmp/flightscnr-lightdm.XXXXXX)"
+    awk -v key="$key" -v val="$value" '
+        function flush() { if (inseat && !done) { print key "=" val; done=1 } }
+        /^\[/ { flush(); inseat = ($0 == "[Seat:*]"); if (inseat) seen=1; print; next }
+        {
+            if ($0 ~ "^#?[ \t]*" key "[ \t]*=") {
+                if (inseat && !done) { print key "=" val; done=1 }
+                else if (inseat) { }          # duplicate in seat: drop
+                else if ($0 ~ "^#") print;    # keep comments elsewhere
+                next
+            }
+            print
+        }
+        END { flush(); if (!seen) { print ""; print "[Seat:*]"; print key "=" val } }
+    ' "$conf" >"$tmp" && [ -s "$tmp" ] && cat "$tmp" >"$conf"
+    rm -f "$tmp"
 }
 
 _mark_reboot_for_x11() {
@@ -1577,6 +1714,8 @@ cmd_install() {
     else
         log_ok "Skipped apt packages (--skip-apt)"
     fi
+    # First: heal a config.txt/cmdline.txt blanked by an interrupted update.
+    restore_boot_files_if_blank || log_warn "Boot config sanity check failed (continuing)"
     # Before splash/UI assets so the panel is in native mode as early as possible.
     configure_display_720x720
     install_ui_fonts
