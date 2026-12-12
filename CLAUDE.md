@@ -31,7 +31,7 @@ cd flightscnr && python3 -m pytest tests/ -q
 cd flightscnr && python3 -m pytest tests/test_cache.py -q          # one file
 cd flightscnr && python3 -m pytest tests/test_cache.py::TestTTLCache -q  # one class
 
-# Run the app locally (starts the web portal as a child process, then the pygame UI)
+# Run the app locally (starts the web portal as a child process unless flightscnr-portal.service is enabled, then the pygame UI)
 cd flightscnr && python3 flightscnr.py
 
 # Release (bumps VERSION to year.month.day.iteration, commits, tags)
@@ -49,8 +49,9 @@ Notes:
 
 Two processes, one shared data directory:
 
-1. `flightscnr/flightscnr.py` — entry point. It validates config, spawns `web/app.py` (Flask portal, port from `WEB_PORT`) as a subprocess, then runs the pygame display loop until exit.
-2. The display process and the portal do not talk over HTTP or IPC. They share JSON/text files in `FLIGHTSCNR_DATA_DIR` (default `/var/lib/flightscnr`): `round_touch_settings.json` (+ `.reload` request files), `tracked_flight.json`, `location.json`, `secrets.json`, `maps/`, etc. The display polls file mtimes to pick up portal changes.
+1. `flightscnr/flightscnr.py` (`flightscnr.service`) — entry point. It validates config, then runs the pygame display loop until exit.
+2. `flightscnr/web/app.py` — Flask portal, port from `WEB_PORT`. Since 2026.12.11.5 it runs as its own unit, `flightscnr-portal.service`, so it stays reachable when the display/X11 is broken. `flightscnr.py` only spawns it as a child when that unit is not enabled (`utilities/system_control.portal_runs_as_service()`; older installs, local dev, or `FLIGHTSCNR_PORTAL_CHILD=1`). Anything that restarts the app must restart both (`system_control.app_restart_command()`, `portal-update.sh`).
+3. The display process and the portal do not talk over HTTP or IPC. They share JSON/text files in `FLIGHTSCNR_DATA_DIR` (default `/var/lib/flightscnr`): `round_touch_settings.json` (+ `.reload` request files), `tracked_flight.json`, `location.json`, `secrets.json`, `maps/`, etc. The display polls file mtimes to pick up portal changes.
 
 ### Configuration
 
@@ -69,4 +70,8 @@ Two processes, one shared data directory:
 
 ### Versioning
 
-`VERSION` at repo root holds `year.month.day.iteration` (e.g. `2026.8.26.2`). Devices self-update by `git pull --ff-only` via the portal (`setup/portal-update.sh`) — this is why file modes and history on `main` must stay pull-friendly.
+`VERSION` at repo root holds `year.month.day.iteration` (e.g. `2026.8.26.2`). Devices self-update via the portal (`setup/portal-update.sh` → `install-pi.sh update`, which fetches and runs `checkout -f -B main origin/main`, then re-execs the new installer). Old installers still use `git pull --ff-only`, so file modes and history on `main` must stay pull-friendly. `fix_repo_permissions` sets file modes from git's index; never rely on a hand-kept list.
+
+### Boot partition safety
+
+`/boot/firmware` is FAT and a power cut can blank `config.txt` (no KMS overlay → black panel). Never edit boot files with `sed -i` or `>>`. In `install-pi.sh`, use `boot_config_set_line` / `boot_file_replace` (no-op when unchanged, validated, crash-safe write, `*.flightscnr.bak` backup). `restore_boot_files_if_blank` repairs at install/update; `flightscnr-bootcheck.service` (`setup/boot-check.sh` → `scripts/repair-boot.sh --restore-only`) restores from the backup at boot and reboots once. `scripts/repair-boot.sh` is the user-facing manual fix (documented in `docs/RECOVERY.md` and wiki Troubleshooting topic 16; keep the two identical). Tests: `tests/test_install_boot_safety.py`, `tests/test_portal_service.py`. Run them with `flightscnr-venv/bin/python3` on the Pi, because the system Python lacks deps.
