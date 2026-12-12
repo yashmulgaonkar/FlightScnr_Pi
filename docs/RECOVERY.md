@@ -6,61 +6,67 @@ Commercial use is prohibited without separate permission.
 
 # Black screen after an update — recovery
 
-**Symptom:** the Pi is powered (lights on) but the round screen stays black,
-usually after an update that was interrupted by a power cut. An HDMI monitor
-shows a normal text console.
+Same steps as [Troubleshooting topic 16](https://github.com/yashmulgaonkar/FlightScnr_Pi/wiki/Troubleshooting) on the wiki.
 
-**Cause:** `config.txt` on the boot partition was left empty. Without
-`dtoverlay=vc4-kms-v3d` and the panel overlay there is no graphics driver, so
-the desktop and the FlightScnr app cannot start. Fixed for future updates in
-release 2026.12.11.3 and later: boot files are only rewritten when they
-actually change, are written crash-safely with a validated backup, and a
-blank/corrupt file is rebuilt automatically on the next install or update.
+## Symptom
+
+The Pi is powered and boots (an HDMI monitor shows a text console), but the round panel stays black. `flightscnr.service` loops on "activating (start-pre)" waiting for X, and `/dev/dri/` does not exist.
+
+## Cause
+
+Power was lost during or shortly after an update, before the rewritten `/boot/firmware/config.txt` reached the SD card, leaving it empty. Without `dtoverlay=vc4-kms-v3d` and the panel overlay there is no graphics driver, so X and the app never start, and the web portal (which runs inside the app) is down too, so **Update Now** cannot fix it. Fixed in **2026.12.11.3** and later: the installer only rewrites boot files when they change, writes them crash-safely with a backup, and repairs a blank one automatically.
 
 ## Confirm it
 
-On the Pi (SSH, or keyboard + HDMI monitor):
-
 ```bash
-ls -la /boot/firmware/ | grep -i config
-grep -v '^#' /boot/firmware/config.txt     # prints nothing if it is blank
-ls /dev/dri/                               # "No such file" confirms it
+grep -v '^#' /boot/firmware/config.txt   # prints nothing if blank
+ls /dev/dri/                             # "No such file" = no graphics driver
 ```
 
-## Fix A — you can reach a terminal (SSH or keyboard + HDMI)
+## Fix A: you have a terminal (SSH, or keyboard + HDMI monitor)
+
+Copy the whole block for **your** screen and paste it into the terminal. Nothing needs editing. Enter your password if asked; the Pi reboots by itself when it is done. If it prints **Repair INCOMPLETE**, it stops without rebooting. Copy the messages into an issue.
+
+Round 4" display (the standard FlightScnr build):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-boot.sh -o repair-boot.sh
-sudo bash repair-boot.sh --dry-run     # optional: preview, writes nothing
-sudo bash repair-boot.sh
+curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-boot.sh -o repair-boot.sh &&
+sudo bash repair-boot.sh --panel 4in &&
 sudo reboot
 ```
 
-The script only rebuilds files that are empty, comment-only or garbled; a
-good `config.txt` is never touched (unless you pass `--force`, and then the old
-one is kept as `config.txt.flightscnr.bak`). Pick your display if it is not the
-original 4″ panel:
+7" HDMI panel:
 
-| Display | Option |
-|---|---|
-| Waveshare 4inch DSI LCD (C) — original | *(default)* or `--panel 4in` |
-| Waveshare 4-DSI-TOUCH-C — newer | `--panel 4in-v2` |
-| Waveshare 7″ 1080×1080 (HDMI) | `--panel 7in` (auto-detected if `/etc/flightscnr.env` says `DISPLAY_PROFILE=7in`) |
-| Anything else | `--panel none`, then add your own lines |
+```bash
+curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-boot.sh -o repair-boot.sh &&
+sudo bash repair-boot.sh --panel 7in &&
+sudo reboot
+```
 
-After the screen is back, run **Update Now** in the portal (or
-`curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-ota.sh | bash`).
+Newer round 4" display (Waveshare **4-DSI-TOUCH-C**; its separate power cable must also be connected):
 
-## Fix B — no terminal, only the SD card
+```bash
+curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-boot.sh -o repair-boot.sh &&
+sudo bash repair-boot.sh --panel 4in-v2 &&
+sudo reboot
+```
 
-1. Power off, remove the SD card, insert it into a PC/Mac.
-2. Open the small drive named **bootfs** (or **boot**) and open `config.txt`.
-3. Replace its contents with the block below, then change the **last line** for
-   your display (see the table under the block). Save as plain text, eject,
-   and put the card back.
+Optional: to only *see* what would change (writes nothing, no reboot):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-boot.sh -o repair-boot.sh &&
+sudo bash repair-boot.sh --dry-run
+```
+
+After the Pi has rebooted and the screen is back, run **Update Now** in the portal (or `curl -fsSL https://raw.githubusercontent.com/yashmulgaonkar/FlightScnr_Pi/main/scripts/repair-ota.sh | bash`).
+
+## Fix B: SD card only
+
+Put the card in a PC/Mac and open `config.txt` on the **bootfs** drive (Notepad / TextEdit is fine). Select everything in it, delete it, paste in the whole block for **your** screen, save, then put the card back in the Pi.
+
+Round 4" display (the standard FlightScnr build):
 
 ```ini
-# FlightScnr recovery config
 dtparam=audio=on
 camera_auto_detect=1
 display_auto_detect=1
@@ -71,36 +77,71 @@ disable_fw_kms_setup=1
 arm_64bit=1
 disable_overscan=1
 arm_boost=1
-
+disable_splash=1
 [cm4]
 otg_mode=1
-
 [cm5]
 dtoverlay=dwc2,dr_mode=host
-
 [all]
-disable_splash=1
-dtoverlay=gpio-fan,gpiopin=14,temp=60000
 dtoverlay=vc4-kms-dsi-waveshare-panel,4_0_inchC
+dtoverlay=gpio-fan,gpiopin=14,temp=60000
 ```
 
-| Display | Last line |
-|---|---|
-| 4inch DSI LCD (C) — original | `dtoverlay=vc4-kms-dsi-waveshare-panel,4_0_inchC` (as above) |
-| 4-DSI-TOUCH-C — newer | `dtoverlay=vc4-kms-dsi-waveshare-panel-v2,4_0_inch_c` |
-| 7″ 1080×1080 HDMI | delete it and add the five `hdmi_*` lines from the wiki's Software Setup page |
+7" HDMI panel:
 
-Keep only **one** panel line. If you run 32-bit Raspberry Pi OS, delete `arm_64bit=1`.
+```ini
+dtparam=audio=on
+camera_auto_detect=1
+display_auto_detect=1
+auto_initramfs=1
+dtoverlay=vc4-kms-v3d
+max_framebuffers=2
+disable_fw_kms_setup=1
+arm_64bit=1
+disable_overscan=1
+arm_boost=1
+disable_splash=1
+[cm4]
+otg_mode=1
+[cm5]
+dtoverlay=dwc2,dr_mode=host
+[all]
+dtoverlay=gpio-fan,gpiopin=14,temp=60000
+hdmi_force_hotplug=1
+hdmi_group=2
+hdmi_mode=87
+hdmi_pixel_freq_limit=200000000
+hdmi_timings=1080 0 80 20 80 1080 0 10 10 14 0 0 0 60 0 84210000 0
+```
 
-4. Also open `cmdline.txt`. It must be **one line** containing `root=PARTUUID=…`.
-   If it is empty, ask for help — do not guess the PARTUUID.
-5. Boot the Pi.
+Newer round 4" display (Waveshare **4-DSI-TOUCH-C**; its separate power cable must also be connected):
 
-## Still black?
+```ini
+dtparam=audio=on
+camera_auto_detect=1
+display_auto_detect=1
+auto_initramfs=1
+dtoverlay=vc4-kms-v3d
+max_framebuffers=2
+disable_fw_kms_setup=1
+arm_64bit=1
+disable_overscan=1
+arm_boost=1
+disable_splash=1
+[cm4]
+otg_mode=1
+[cm5]
+dtoverlay=dwc2,dr_mode=host
+[all]
+dtoverlay=vc4-kms-dsi-waveshare-panel-v2,4_0_inch_c
+dtoverlay=gpio-fan,gpiopin=14,temp=60000
+```
 
-- `ls /dev/dri/` now exists but the panel is dark: power off completely and
-  reseat the DSI ribbon cable.
-- The service loops on "waiting for X": `cd ~/FlightScnr_Pi && sudo bash install-pi.sh`
-  (switches the session to X11 and reboots).
-- Open an issue with the output of the "Confirm it" commands and
-  `/var/lib/flightscnr/update.log`.
+`cmdline.txt` must be a single line containing `root=PARTUUID=…`; if it is empty, open an issue rather than guessing.
+
+## Still black after the fix?
+
+- `/dev/dri/` exists but the panel is dark: power off fully and reseat the DSI ribbon (and check the overlay matches your panel: [Troubleshooting topic 5](https://github.com/yashmulgaonkar/FlightScnr_Pi/wiki/Troubleshooting)).
+- `/dev/dri/` exists but `flightscnr.service` still waits for X: run `cd ~/FlightScnr_Pi && sudo bash install-pi.sh` (switches the desktop to X11 and reboots).
+
+Still stuck? Open an issue at https://github.com/yashmulgaonkar/FlightScnr_Pi/issues with the output of the "Confirm it" commands and `/var/lib/flightscnr/update.log`.
