@@ -253,6 +253,10 @@ class RoundTouchDisplay:
         self._follow_confirm = None
         # Auto-clear notice after Follow/Tracked loses the flight.
         self._tracking_cleared_popup = False
+        # "Follow Santa" joke notice: shown when the option is switched on
+        # (device or portal), never at boot.
+        self._santa_joke_popup = False
+        self._santa_seen_enabled = settings.show_santa()
         # RAM card: "board" (2 GB or less, remembered) or "pressure" (this boot).
         from utilities.ram_notice import PressureMonitor
 
@@ -1057,6 +1061,7 @@ class RoundTouchDisplay:
             and not self._pan_commit_choice
             and not radar_hud.volume_popover_open()
             and not self._power_menu_open
+            and not self._santa_joke_popup
         ):
             layer, layer_gen = radar.frame_layer_snapshot()
             if layer is not None:
@@ -1333,6 +1338,12 @@ class RoundTouchDisplay:
             tracked.draw_tracking_cleared_popup(self.surface)
         else:
             tracked.clear_tracking_cleared_popup()
+        from display.round_touch import santa_overlay
+
+        if self._santa_joke_popup and self.screen != SCREEN_DISCLAIMER:
+            santa_overlay.draw_joke_popup(self.surface)
+        else:
+            santa_overlay.clear_joke_popup()
         self._draw_reboot_progress_overlay()
         _t = time.perf_counter()
         if not bezel_applied:
@@ -2161,6 +2172,7 @@ class RoundTouchDisplay:
             settings.toggle_show_santa()
             santa_overlay.invalidate()
             radar.invalidate_frame_layer()
+            self._maybe_santa_joke()
         elif action == "restricted_airspace":
             from display.round_touch import airspace_overlay
 
@@ -5284,6 +5296,16 @@ class RoundTouchDisplay:
             else:
                 self._note_activity()
             return
+        if tap and self._santa_joke_popup and self.screen != SCREEN_DISCLAIMER:
+            from display.round_touch import santa_overlay
+
+            if santa_overlay.joke_popup_ok_hit(tap[0], tap[1]):
+                self._santa_joke_popup = False
+                santa_overlay.clear_joke_popup()
+                radar.invalidate_frame_layer()
+                self._safe_draw()
+            self._note_activity()
+            return
         if tap and self._breadcrumb_tapped(tap[0], tap[1]) and self.screen != SCREEN_RADAR:
             if self.screen in (SCREEN_TRACKED, SCREEN_LIVE):
                 self._return_to_radar()
@@ -5947,7 +5969,7 @@ class RoundTouchDisplay:
             return False
         if self.screen in (SCREEN_DISCLAIMER, SCREEN_WIFI_SETUP):
             return False
-        if self._alarm_overlay_active() or self._tracking_cleared_popup:
+        if self._alarm_overlay_active() or self._tracking_cleared_popup or self._santa_joke_popup:
             return False
         from utilities import system_control
 
@@ -6446,6 +6468,17 @@ class RoundTouchDisplay:
             logger.debug("ATC reconcile after settings reload failed", exc_info=True)
         radar.invalidate_frame_layer()
         self._safe_draw()
+
+    def _maybe_santa_joke(self) -> None:
+        """Show the Santa notice when Follow Santa has just been switched on."""
+        enabled = settings.show_santa()
+        if self.screen == SCREEN_DISCLAIMER:
+            return  # never over the boot safety disclaimer; check again later
+        if enabled and not self._santa_seen_enabled:
+            self._santa_joke_popup = True
+            self._note_activity()
+            self._safe_draw()
+        self._santa_seen_enabled = enabled
 
     def _maybe_start_santa_preview(self) -> None:
         """Portal asked for a Santa preview: show the radar so it can be seen."""
@@ -7314,6 +7347,7 @@ class RoundTouchDisplay:
                     if self._session_unlocked:
                         self._maybe_reload_location()
                         self._maybe_start_santa_preview()
+                        self._maybe_santa_joke()
                     self._loop_stage("loop_location", _lt)
                     last_location_check = now
 

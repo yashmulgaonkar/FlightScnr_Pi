@@ -1006,8 +1006,62 @@ def _draw_reindeer(g: pygame.Surface, ox: float, nose: tuple[int, int, int]) -> 
     line((ox + 27, 12), (ox + 32, 11), tan, 1.3)
 
 
+SLEIGH_ART = os.path.normpath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "assets", "santa_sleigh_2.png")
+)
+# The art faces left (reindeer lead to the left); keep a trimmed copy this wide.
+_ART_MAX_W = 640
+_art_cache: list = []
+
+
+def _sleigh_art() -> pygame.Surface | None:
+    """The sleigh artwork, trimmed to its content, or None if it is missing."""
+    if _art_cache:
+        return _art_cache[0]
+    art = None
+    try:
+        raw = pygame.image.load(SLEIGH_ART)
+        try:
+            raw = raw.convert_alpha()
+        except pygame.error:
+            pass  # no display yet: keep the decoded surface as is
+        box = raw.get_bounding_rect(min_alpha=8)
+        if box.width > 0 and box.height > 0:
+            raw = raw.subsurface(box).copy()
+            if raw.get_width() > _ART_MAX_W:
+                h = max(1, int(raw.get_height() * _ART_MAX_W / raw.get_width()))
+                raw = pygame.transform.smoothscale(raw, (_ART_MAX_W, h))
+            art = raw
+    except Exception:
+        art = None
+    _art_cache.append(art)
+    return art
+
+
+def _outlined(img: pygame.Surface) -> pygame.Surface:
+    """``img`` with a thin dark outline, so it reads on any basemap."""
+    width, height = img.get_size()
+    mask = pygame.mask.from_surface(img, 40)
+    shadow = mask.to_surface(setcolor=(5, 8, 12, 235), unsetcolor=(0, 0, 0, 0))
+    out = pygame.Surface((width + 4, height + 4), pygame.SRCALPHA)
+    for dx, dy in ((0, 2), (4, 2), (2, 0), (2, 4), (0, 0), (4, 4), (0, 4), (4, 0)):
+        out.blit(shadow, (dx, dy))
+    out.blit(img, (2, 2))
+    return out
+
+
 def _build_sleigh(width: int, facing_right: bool) -> pygame.Surface:
-    """Santa in his sleigh with two reindeer (red-nosed lead), as a sprite."""
+    """Santa in his sleigh with his reindeer, as a sprite facing left or right."""
+    art = _sleigh_art()
+    if art is not None:
+        height = max(1, int(width * art.get_height() / art.get_width()))
+        out = _outlined(pygame.transform.smoothscale(art, (width, height)))
+        return pygame.transform.flip(out, True, False) if facing_right else out
+    return _build_drawn_sleigh(width, facing_right)
+
+
+def _build_drawn_sleigh(width: int, facing_right: bool) -> pygame.Surface:
+    """Fallback when the artwork is missing: a sleigh drawn in code."""
     k = _SS
     g = pygame.Surface((_SLEIGH_W * k, _SLEIGH_H * k), pygame.SRCALPHA)
 
@@ -1038,14 +1092,7 @@ def _build_sleigh(width: int, facing_right: bool) -> pygame.Surface:
     pygame.draw.circle(g, white, pt(33, 6), int(3 * k))
 
     height = max(1, int(width * _SLEIGH_H / _SLEIGH_W))
-    img = pygame.transform.smoothscale(g, (width, height))
-    # Dark outline so it reads on any basemap.
-    mask = pygame.mask.from_surface(img, 40)
-    shadow = mask.to_surface(setcolor=(5, 8, 12, 235), unsetcolor=(0, 0, 0, 0))
-    out = pygame.Surface((width + 4, height + 4), pygame.SRCALPHA)
-    for dx, dy in ((0, 2), (4, 2), (2, 0), (2, 4), (0, 0), (4, 4), (0, 4), (4, 0)):
-        out.blit(shadow, (dx, dy))
-    out.blit(img, (2, 2))
+    out = _outlined(pygame.transform.smoothscale(g, (width, height)))
     return out if facing_right else pygame.transform.flip(out, True, False)
 
 
@@ -1552,6 +1599,75 @@ def _draw_card(surface: pygame.Surface, ctx: dict[str, Any]) -> None:
     panel.blit(hint, ((w - hint.get_width()) // 2, y + gap))
     surface.blit(panel, rect)
     _card_rect = rect
+
+
+# --- The tongue-in-cheek notice shown when Follow Santa is turned on.
+
+_joke_ok_rect: pygame.Rect | None = None
+
+
+def _wrap(font, text: str, max_w: int) -> list[str]:
+    lines, cur = [], ""
+    for word in text.split():
+        trial = f"{cur} {word}".strip()
+        if cur and font.size(trial)[0] > max_w:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = trial
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def draw_joke_popup(surface: pygame.Surface) -> None:
+    """Modal notice: 'We cannot be held responsible…' with an OK button."""
+    global _joke_ok_rect
+    from display.round_touch import draw as draw_mod
+
+    f_title = draw_mod.load_font(max(13, theme.s(17)), bold=True)
+    f_body = draw_mod.load_font(max(11, theme.s(13)))
+    f_btn = draw_mod.load_font(max(11, theme.s(14)), bold=True)
+    max_w = int(theme.VISIBLE_RADIUS * 1.15)
+    pad, gap = theme.s(16), theme.s(4)
+    icon = santa_face(theme.s(40))
+    title = f_title.render(tr("santa.joke.title"), True, (255, 255, 255))
+    body = [f_body.render(t, True, (235, 235, 235))
+            for t in _wrap(f_body, tr("santa.joke.body"), max_w)]
+    label = f_btn.render(tr("santa.joke.ok"), True, (255, 255, 255))
+    btn = pygame.Rect(0, 0, label.get_width() + theme.s(40), label.get_height() + theme.s(14))
+    w = pad * 2 + max([title.get_width(), btn.width] + [b.get_width() for b in body])
+    h = (pad * 2 + icon.get_height() + gap * 2 + title.get_height() + gap * 2
+         + sum(b.get_height() + gap for b in body) + gap * 2 + btn.height)
+    rect = pygame.Rect(0, 0, w, h)
+    rect.center = (theme.CENTER_X, theme.CENTER_Y)
+    # Dim what is behind it.
+    shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+    shade.fill((0, 0, 0, 150))
+    surface.blit(shade, (0, 0))
+    surface.blit(_panel(w, h), rect)
+    y = rect.top + pad
+    surface.blit(icon, icon.get_rect(midtop=(rect.centerx, y)))
+    y += icon.get_height() + gap * 2
+    surface.blit(title, title.get_rect(midtop=(rect.centerx, y)))
+    y += title.get_height() + gap * 2
+    for b in body:
+        surface.blit(b, b.get_rect(midtop=(rect.centerx, y)))
+        y += b.get_height() + gap
+    btn.midtop = (rect.centerx, y + gap * 2)
+    pygame.draw.rect(surface, (190, 30, 36), btn, border_radius=btn.height // 2)
+    pygame.draw.rect(surface, (255, 255, 255), btn, width=max(1, theme.s(1)), border_radius=btn.height // 2)
+    surface.blit(label, label.get_rect(center=btn.center))
+    _joke_ok_rect = btn.inflate(theme.s(16), theme.s(12))
+
+
+def joke_popup_ok_hit(x: int, y: int) -> bool:
+    return _joke_ok_rect is not None and _joke_ok_rect.collidepoint(x, y)
+
+
+def clear_joke_popup() -> None:
+    global _joke_ok_rect
+    _joke_ok_rect = None
 
 
 def handle_tap(x: int, y: int, alt_x: int | None = None, alt_y: int | None = None) -> bool:

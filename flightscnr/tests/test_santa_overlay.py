@@ -856,5 +856,44 @@ class TestScheduleSettings(unittest.TestCase):
             settings.normalise_santa_start("21:00", "20:00")
 
 
+
+class TestSleighArtAndJoke(unittest.TestCase):
+    def setUp(self):
+        import pygame
+
+        pygame.init()
+        self.pygame = pygame
+
+    def test_artwork_is_used_and_faces_the_way_he_flies(self):
+        self.assertTrue(os.path.exists(so.SLEIGH_ART))
+        art = so._sleigh_art()
+        self.assertIsNotNone(art)
+        self.assertLessEqual(art.get_width(), so._ART_MAX_W)
+        left = so._build_sleigh(120, facing_right=False)
+        right = so._build_sleigh(120, facing_right=True)
+        self.assertEqual(left.get_size(), right.get_size())
+        # The art leads with the reindeer on the left; flying right mirrors it.
+        w, h = left.get_size()
+        self.assertEqual(left.get_at((10, h // 2)), right.get_at((w - 11, h // 2)))
+
+    def test_missing_artwork_falls_back_to_the_drawn_sleigh(self):
+        with mock.patch.object(so, "_art_cache", [None]):
+            img = so._build_sleigh(100, facing_right=True)
+        self.assertGreater(img.get_width(), 90)
+
+    def test_joke_popup_draws_and_ok_dismisses(self):
+        from display.round_touch import theme
+
+        surface = self.pygame.Surface((theme.SIZE, theme.SIZE), self.pygame.SRCALPHA)
+        so.draw_joke_popup(surface)
+        ok = so._joke_ok_rect
+        self.assertIsNotNone(ok)
+        self.assertTrue(so.joke_popup_ok_hit(*ok.center))
+        self.assertFalse(so.joke_popup_ok_hit(theme.CENTER_X, 5))
+        so.clear_joke_popup()
+        self.assertFalse(so.joke_popup_ok_hit(*ok.center))
+        self.assertIn("existence of Santa", so.tr("santa.joke.body"))
+
+
 if __name__ == "__main__":
     unittest.main()
