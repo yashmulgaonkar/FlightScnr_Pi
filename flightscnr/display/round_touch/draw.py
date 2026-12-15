@@ -746,24 +746,44 @@ def draw_timeout_ring(
     overlay.fill((0, 0, 0, 0))
     start = -math.pi / 2
     ocx = ocy = side * 0.5
+    color = tuple(theme.SWEEP[:3])
+    bright, track, cap, glow, sectors = _ring_layers(side, r, width, color)
+    # Full-frame alpha blits cost ~7 ms each on a Pi 4, so copy only the small
+    # boxes along the ring. MAX blending onto the cleared overlay is a copy,
+    # and where the dim track meets the bright arc the bright one wins.
+    mx = pygame.BLEND_RGBA_MAX
 
     if remaining_fraction >= 0.999:
-        pygame.draw.circle(
-            overlay, theme.SWEEP, (int(ocx), int(ocy)), int(round(r)), width
-        )
+        for _a0, _a1, rect in sectors:
+            overlay.blit(bright, rect, rect, special_flags=mx)
     else:
         sweep = 2 * math.pi * remaining_fraction
-        # ~3 px along the arc — dense enough to look smooth, cheap on the Pi.
-        steps = max(32, int(math.ceil(r * sweep / 3.0)))
-        points = [
+        n = len(sectors)
+        head_k = min(n - 1, int(sweep / (2 * math.pi) * n))
+        for _a0, _a1, rect in sectors[: head_k + 1]:
+            overlay.blit(bright, rect, rect, special_flags=mx)
+        # Cut the spent part (head -> top) off the bright arc with one wedge.
+        reach = r + width * 3
+        spent = 2 * math.pi - sweep
+        steps = max(2, int(math.ceil(spent / 0.08)))
+        wedge = [(ocx, ocy)] + [
             (
-                ocx + r * math.cos(start + sweep * i / steps),
-                ocy + r * math.sin(start + sweep * i / steps),
+                ocx + reach * math.cos(start + sweep + spent * i / steps),
+                ocy + reach * math.sin(start + sweep + spent * i / steps),
             )
             for i in range(steps + 1)
         ]
-        if len(points) >= 2:
-            pygame.draw.lines(overlay, theme.SWEEP, False, points, width)
+        pygame.draw.polygon(overlay, (0, 0, 0, 0), wedge)
+        # Dim track shows the time already used.
+        for _a0, _a1, rect in sectors[head_k:]:
+            overlay.blit(track, rect, rect, special_flags=mx)
+        # Rounded ends hide the wedge's hard radial cuts; soft glow on the head.
+        head = start + sweep
+        hx, hy = ocx + r * math.cos(head), ocy + r * math.sin(head)
+        overlay.blit(glow, glow.get_rect(center=(round(hx), round(hy))))
+        for ang in (start, head):
+            px_, py_ = ocx + r * math.cos(ang), ocy + r * math.sin(ang)
+            overlay.blit(cap, cap.get_rect(center=(round(px_), round(py_))))
 
     rot = int(rotation_deg) % 360
     if rot:
@@ -776,6 +796,71 @@ def draw_timeout_ring(
 
 
 _ring_overlay_cache: dict[int, pygame.Surface] = {}
+_ring_layers_cache: dict[tuple, tuple] = {}
+_RING_SS = 3          # supersampling for the cached anti-aliased ring
+_RING_TRACK_ALPHA = 46  # dim "time used" track (of 255)
+
+
+def _ring_layers(side: int, r: float, width: int, color) -> tuple:
+    """(bright ring, dim track, round cap, head glow), anti-aliased, cached.
+
+    Rendered once per size/colour; each countdown tick only blits these and
+    cuts one wedge, so the Pi's ~3 ms ring tick stays cheap.
+    """
+    key = (side, round(r, 2), width, tuple(color))
+    cached = _ring_layers_cache.get(key)
+    if cached is not None:
+        return cached
+    ss = _RING_SS
+    big = pygame.Surface((side * ss, side * ss), pygame.SRCALPHA)
+    outer = int(round((r + width / 2.0) * ss))
+    pygame.draw.circle(
+        big, (*color, 255), (side * ss // 2, side * ss // 2), outer,
+        max(1, int(round(width * ss))),
+    )
+    bright = pygame.transform.smoothscale(big, (side, side))
+    del big
+    track = bright.copy()
+    track.fill((255, 255, 255, _RING_TRACK_ALPHA), special_flags=pygame.BLEND_RGBA_MULT)
+
+    d = width + 2
+    cap_big = pygame.Surface((d * ss, d * ss), pygame.SRCALPHA)
+    pygame.draw.circle(cap_big, (*color, 255), (d * ss // 2, d * ss // 2), width * ss / 2.0)
+    cap = pygame.transform.smoothscale(cap_big, (d, d))
+
+    g = width * 6
+    glow_big = pygame.Surface((g * ss, g * ss), pygame.SRCALPHA)
+    for i in range(12, 0, -1):  # radial falloff
+        t = i / 12.0
+        pygame.draw.circle(
+            glow_big, (*color, int(90 * (1 - t) ** 2)),
+            (g * ss // 2, g * ss // 2), g * ss / 2.0 * t,
+        )
+    glow = pygame.transform.smoothscale(glow_big, (g, g))
+
+    # Bounding boxes of the ring split into sectors, clockwise from the top.
+    n = 32
+    pad = width + 2
+    c0 = side / 2.0
+    sectors = []
+    for k in range(n):
+        a0 = -math.pi / 2 + 2 * math.pi * k / n
+        a1 = -math.pi / 2 + 2 * math.pi * (k + 1) / n
+        xs, ys = [], []
+        for j in range(5):
+            a = a0 + (a1 - a0) * j / 4
+            for rr in (r - pad, r + pad):
+                xs.append(c0 + rr * math.cos(a))
+                ys.append(c0 + rr * math.sin(a))
+        rect = pygame.Rect(
+            int(math.floor(min(xs))), int(math.floor(min(ys))),
+            int(math.ceil(max(xs) - min(xs))) + 2, int(math.ceil(max(ys) - min(ys))) + 2,
+        ).clip(pygame.Rect(0, 0, side, side))
+        sectors.append((a0, a1, rect))
+
+    _ring_layers_cache.clear()
+    _ring_layers_cache[key] = (bright, track, cap, glow, tuple(sectors))
+    return _ring_layers_cache[key]
 
 
 def _timeout_ring_overlay(side: int) -> pygame.Surface:
