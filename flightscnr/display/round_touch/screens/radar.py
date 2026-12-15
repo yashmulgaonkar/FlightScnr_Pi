@@ -1986,7 +1986,8 @@ def live_icon_frame(now: float | None = None) -> list:
         _label_hits.clear()
         _live_frame_cache.clear()
         _live_label_frame_cache.clear()
-        return []
+        # Santa's home visit glides on the live layer too.
+        return santa_overlay.live_items()
     from display.round_touch import position_smooth
 
     _phase_left = _PHASE_BUDGET
@@ -2207,7 +2208,7 @@ def live_icon_frame(now: float | None = None) -> list:
             + held["g"] + held["i"] + held["l"]
         )
         _held_alpha = dict(_held_alpha_next)
-    return out
+    return out + santa_overlay.live_items()
 
 
 def draw_live_icons(surface) -> None:

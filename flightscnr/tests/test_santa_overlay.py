@@ -177,7 +177,11 @@ class TestHomeStop(unittest.TestCase):
         names = [s["name"] for s in route]
         self.assertLess(names.index("Home"), names.index("New York"))
         ny = next(s for s in route if s["name"] == "New York")
-        self.assertEqual(ny["arrive"], utc(YEAR, 12, 25, 5, 30 + so.TIE_STAGGER_MIN))
+        # Room for the wander out before the next same-timezone stop.
+        self.assertEqual(
+            ny["arrive"],
+            utc(YEAR, 12, 25, 5, 30 + so.TIE_STAGGER_MIN + so.HOME_TIE_EXTRA_MIN),
+        )
 
     def test_santa_is_at_home_on_arrival(self):
         pos = so.position_at(utc(YEAR, 12, 25, 5, 30), self.RALEIGH)
@@ -191,9 +195,18 @@ class TestHomeStop(unittest.TestCase):
         still = so.position_at(arrive + timedelta(minutes=so.DWELL_MIN - 1), self.RALEIGH)
         self.assertTrue(still["at_home"])
         self.assertLess(so.haversine_km(still["lat"], still["lon"], *self.RALEIGH), 1.0)
-        gone = so.position_at(arrive + timedelta(minutes=so.DWELL_MIN + 3), self.RALEIGH)
+        wandering = so.position_at(
+            arrive + timedelta(minutes=so.DWELL_MIN + 3), self.RALEIGH, range_km=100.0
+        )
+        self.assertFalse(wandering["at_home"])
+        self.assertEqual(wandering["phase"], "leaving")
+        gone = so.position_at(
+            arrive + timedelta(minutes=so.DWELL_MIN + so.WANDER_OUT_MIN + 3),
+            self.RALEIGH, range_km=100.0,
+        )
         self.assertFalse(gone["at_home"])
-        self.assertGreater(so.haversine_km(gone["lat"], gone["lon"], *self.RALEIGH), 10.0)
+        self.assertNotIn("local", gone)
+        self.assertGreater(so.haversine_km(gone["lat"], gone["lon"], *self.RALEIGH), 100.0)
 
     def test_on_the_way_label_before_arrival(self):
         pos = so.position_at(utc(YEAR, 12, 25, 5, 0), self.RALEIGH)
@@ -353,6 +366,143 @@ class TestHudAvoidance(unittest.TestCase):
             moved = so.clear_of_hud(rect, self.cx, self.cy)
             self.assertFalse(so._hits_hud(moved, self.cx, self.cy, arc, 4))
             self.assertLess(moved.y, rect.y)
+
+
+class TestHomeVisitWander(unittest.TestCase):
+    """Santa wanders around the screen, lands on the radar centre, wanders off."""
+
+    RALEIGH = (35.8, -78.6)
+    RANGE = 100.0
+
+    def setUp(self):
+        self._old_tz = _set_tz("America/New_York")
+        self.arrive = utc(YEAR, 12, 25, 5, 30)
+        self.w_in = timedelta(minutes=so.WANDER_IN_MIN)
+        self.dwell = timedelta(minutes=so.DWELL_MIN)
+        self.w_out = timedelta(minutes=so.WANDER_OUT_MIN)
+
+    def tearDown(self):
+        _restore_tz(self._old_tz)
+
+    def _at(self, when, facing=0.0):
+        return so.position_at(when, self.RALEIGH, range_km=self.RANGE, facing=facing)
+
+    def _neighbours(self):
+        route = so.build_route(YEAR, self.RALEIGH)
+        i = next(i for i, s in enumerate(route) if s["home"])
+        return route[i - 1], route[i + 1]
+
+    def test_enters_at_the_rim_facing_the_previous_stop(self):
+        st = self._at(self.arrive - self.w_in)
+        self.assertEqual(st["phase"], "arriving")
+        x, y = st["local"]
+        self.assertAlmostEqual((x * x + y * y) ** 0.5, so.WANDER_EDGE, places=6)
+        prev, _next = self._neighbours()
+        brg = so.bearing_deg(*self.RALEIGH, prev["lat"], prev["lon"])
+        import math
+        self.assertAlmostEqual(math.atan2(y, x), so._screen_angle(brg, 0.0), places=6)
+
+    def test_leaves_at_the_rim_facing_the_next_stop(self):
+        import math
+        st = self._at(self.arrive + self.dwell + self.w_out - timedelta(milliseconds=1))
+        self.assertEqual(st["phase"], "leaving")
+        x, y = st["local"]
+        self.assertAlmostEqual((x * x + y * y) ** 0.5, so.WANDER_EDGE, places=3)
+        _prev, nxt = self._neighbours()
+        brg = so.bearing_deg(*self.RALEIGH, nxt["lat"], nxt["lon"])
+        d = math.atan2(y, x) - so._screen_angle(brg, 0.0)
+        self.assertAlmostEqual(math.atan2(math.sin(d), math.cos(d)), 0.0, places=3)
+
+    def test_wanders_inside_the_radar_once_over_the_rim(self):
+        t = self.arrive - self.w_in * 0.85
+        while t < self.arrive + self.dwell + self.w_out * 0.85:
+            st = self._at(t)
+            x, y = st["local"]
+            self.assertLessEqual((x * x + y * y) ** 0.5, so.WANDER_LIMIT + 1e-9, t)
+            t += timedelta(seconds=5)
+
+    def test_pit_stop_is_exactly_the_radar_centre(self):
+        t = self.arrive
+        while t < self.arrive + self.dwell:
+            st = self._at(t)
+            self.assertEqual(st["phase"], "delivering")
+            self.assertTrue(st["at_home"])
+            self.assertEqual(st["local"], (0.0, 0.0))
+            self.assertEqual((st["lat"], st["lon"]), self.RALEIGH)
+            t += timedelta(seconds=15)
+
+    def test_hand_off_to_and_from_the_long_flight_is_seamless(self):
+        # The long flight ends at the entry point the wander starts from, and
+        # the next flight starts at the exit point the wander ends on.
+        sec = timedelta(seconds=1)
+        start = self.arrive - self.w_in
+        end = self.arrive + self.dwell + self.w_out
+        for flying, wandering in ((self._at(start - sec), self._at(start)),
+                                  (self._at(end), self._at(end - sec))):
+            self.assertNotIn("local", flying)
+            self.assertIn("local", wandering)
+            gap = so.haversine_km(flying["lat"], flying["lon"], wandering["lat"], wandering["lon"])
+            self.assertLess(gap, 0.05 * self.RANGE)
+
+    def test_no_sudden_flips_while_wandering(self):
+        for facing in (0.0, 90.0, 200.0):
+            prev = None
+            t = self.arrive - self.w_in
+            while t < self.arrive + self.dwell + self.w_out:
+                st = self._at(t, facing)
+                if st["phase"] == "delivering":
+                    prev = None
+                else:
+                    h = st["screen_heading"]
+                    if prev is not None:
+                        turn = abs((h - prev + 180.0) % 360.0 - 180.0)
+                        self.assertLess(turn, 45.0, (facing, t))
+                    prev = h
+                t += timedelta(seconds=2)
+
+    def test_sleigh_sprite_is_centred_on_the_radar_centre(self):
+        import pygame
+
+        from display.round_touch import theme
+
+        pygame.init()
+        pygame.font.init()
+        st = self._at(self.arrive + timedelta(minutes=2))
+        with mock.patch("display.round_touch.radar_hud.reserved_arc", return_value=None):
+            sprites = so.visit_sprites(st)
+            panned = so.visit_sprites(st, (25, -40))
+        sleigh, x, y = sprites[0]
+        self.assertEqual((x, y), (theme.CENTER_X, theme.CENTER_Y))
+        self.assertEqual(panned[0][1:], (theme.CENTER_X + 25, theme.CENTER_Y - 40))
+
+    def test_live_items_only_during_the_visit(self):
+        import pygame
+
+        pygame.init()
+        pygame.font.init()
+
+        def items(when):
+            so._live_state = (0.0, None)
+            with mock.patch.object(so, "_enabled", return_value=True), mock.patch.object(
+                so, "_home", return_value=self.RALEIGH
+            ), mock.patch.object(so, "_range_km", return_value=self.RANGE), mock.patch.dict(
+                os.environ, {so.FAKE_UTC_ENV: when.isoformat()}
+            ), mock.patch("display.round_touch.radar_hud.reserved_arc", return_value=None):
+                return so.live_items()
+
+        self.assertEqual(items(self.arrive - self.w_in - timedelta(minutes=5)), [])
+        self.assertTrue(items(self.arrive - self.w_in / 2))
+        self.assertTrue(items(self.arrive + timedelta(minutes=1)))
+        self.assertTrue(items(self.arrive + self.dwell + self.w_out / 2))
+        self.assertEqual(items(self.arrive + self.dwell + self.w_out + timedelta(minutes=5)), [])
+
+    def test_radar_live_frame_carries_the_sleigh(self):
+        from display.round_touch.screens import radar
+
+        marker = [("sleigh", 1, 2)]
+        with mock.patch.object(so, "live_items", return_value=marker), \
+                mock.patch.object(radar, "_live_icons", []):
+            self.assertEqual(radar.live_icon_frame(), marker)
 
 
 if __name__ == "__main__":

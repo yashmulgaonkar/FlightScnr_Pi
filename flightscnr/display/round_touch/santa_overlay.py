@@ -60,6 +60,21 @@ REPAINT_EVERY_S = 20.0
 # Beyond this the flat-earth screen projection is meaningless; use the bearing.
 FLAT_PROJECTION_MAX_KM = 1500.0
 
+# Home visit choreography. Santa reaches the radar's edge WANDER_IN_MIN before
+# his home arrival, wanders around the screen and lands exactly on the radar
+# centre, stays DWELL_MIN, then wanders again for WANDER_OUT_MIN and leaves
+# over the edge toward his next stop. Positions are in "radar units": 1.0 is
+# the visible rim, x to the right, y down.
+WANDER_IN_MIN = 6
+WANDER_OUT_MIN = 6
+WANDER_EDGE = 1.08    # enters and leaves just outside the rim
+WANDER_LIMIT = 0.82   # stays this far in while wandering (clear of the HUD)
+WANDER_TURNS = 1.15   # laps around the screen on the way in (and out)
+# Stops sharing home's UTC offset come after it; leave room for the wander out.
+HOME_TIE_EXTRA_MIN = WANDER_OUT_MIN + 4
+# While wandering without live icons, rebuild the radar layer this often.
+WANDER_REPAINT_S = 0.5
+
 NORTH_POLE = ("North Pole", 90.0, 0.0)
 
 # (name, lat, lon, UTC offset in hours as observed on Dec 25)
@@ -166,6 +181,7 @@ def build_route(
     if home is not None:
         raw.append((HOME_STOP_NAME, home[0], home[1], float(home_off), True))
     seen: dict[float, int] = {}
+    home_offset_seen: set[float] = set()
     stops: list[dict[str, Any]] = []
     for name, lat, lon, offset, is_home in sorted(
         raw, key=lambda s: (-s[3], 0 if s[4] else 1)
@@ -173,8 +189,11 @@ def build_route(
         k = seen.get(offset, 0)
         seen[offset] = k + 1
         local_midnight_utc = christmas - timedelta(hours=offset)
+        extra = HOME_TIE_EXTRA_MIN if offset in home_offset_seen else 0
+        if is_home:
+            home_offset_seen.add(offset)
         arrive = local_midnight_utc + timedelta(
-            minutes=ARRIVAL_LOCAL_MINUTES + k * TIE_STAGGER_MIN
+            minutes=ARRIVAL_LOCAL_MINUTES + k * TIE_STAGGER_MIN + extra
         )
         stops.append(
             {"name": name, "lat": lat, "lon": lon, "arrive": arrive, "home": is_home}
@@ -233,15 +252,126 @@ def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
 
 
+def destination_point(
+    lat: float, lon: float, bearing: float, dist_km: float
+) -> tuple[float, float]:
+    """Point ``dist_km`` from (lat, lon) along the initial ``bearing`` (deg)."""
+    d = dist_km / EARTH_RADIUS_KM
+    p1, l1, b = math.radians(lat), math.radians(lon), math.radians(bearing)
+    p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(b))
+    l2 = l1 + math.atan2(
+        math.sin(b) * math.sin(d) * math.cos(p1),
+        math.cos(d) - math.sin(p1) * math.sin(p2),
+    )
+    return math.degrees(p2), (math.degrees(l2) + 540.0) % 360.0 - 180.0
+
+
+def _ease(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def wander_xy(s: float, edge_angle: float, spin: float) -> tuple[float, float]:
+    """Point on the wander path in radar units.
+
+    ``s`` runs 0 (just outside the rim at ``edge_angle``, screen radians,
+    y down) to 1 (exactly the radar centre). The path circles the screen
+    ``WANDER_TURNS`` laps in direction ``spin`` (+1 / -1), swaying as it goes,
+    and stays inside ``WANDER_LIMIT`` once it has come in over the rim.
+    """
+    s = max(0.0, min(1.0, s))
+    if s >= 1.0:
+        return 0.0, 0.0
+    entry = 0.12  # share of the time spent crossing the rim
+    if s < entry:
+        u = _ease(s / entry)
+        rho = WANDER_EDGE + (WANDER_LIMIT - WANDER_EDGE) * u
+    else:
+        u = (s - entry) / (1.0 - entry)
+        # Loose orbit that tightens to the centre, with a gentle in-out sway.
+        rho = WANDER_LIMIT * (1.0 - _ease(u)) * (1.0 + 0.16 * math.sin(3.0 * math.pi * u))
+        rho = min(rho, WANDER_LIMIT)
+    ang = edge_angle + spin * WANDER_TURNS * 2.0 * math.pi * _ease(s)
+    x, y = rho * math.cos(ang), rho * math.sin(ang)
+    if s >= entry:
+        # Meander off the neat spiral: two out-of-step sways that fade to
+        # nothing at the rim crossing and at the centre landing.
+        u = (s - entry) / (1.0 - entry)
+        # (1 - u) fades the sway early near the centre, where the orbit
+        # slows down; otherwise the sway alone would flip the sleigh around.
+        env = math.sin(math.pi * u) ** 1.2 * (1.0 - u)
+        x += 0.24 * env * math.sin(2.0 * math.pi * 1.8 * u + 0.7)
+        y += 0.20 * env * math.sin(2.0 * math.pi * 1.3 * u + 2.1)
+        r = math.hypot(x, y)
+        if r > WANDER_LIMIT:
+            x, y = x * WANDER_LIMIT / r, y * WANDER_LIMIT / r
+    return x, y
+
+
+def _screen_angle(bearing: float, facing: float) -> float:
+    """Screen angle (radians, 0 = right, y down) of a geographic bearing."""
+    return math.radians((bearing - facing) - 90.0)
+
+
+def _facing() -> float:
+    try:
+        return float(settings.effective_facing_deg())
+    except Exception:
+        return 0.0
+
+
+def _range_km() -> float:
+    try:
+        return float(geo.visible_max_km())
+    except Exception:
+        return 100.0
+
+
+def _local_state(
+    s: float, edge_angle: float, spin: float, inbound: bool,
+    home: tuple[float, float], facing: float, range_km: float,
+) -> tuple[float, float, float, float, float]:
+    """(x, y, screen_heading_deg, lat, lon) at wander progress ``s``."""
+    x, y = wander_xy(s, edge_angle, spin)
+    # Direction of travel: inbound moves toward s=1, outbound toward s=0.
+    ds = 0.002
+    if inbound:
+        s0, s1 = max(0.0, min(s, 1.0 - ds)), min(1.0, max(s, ds) + ds)
+        x0, y0 = wander_xy(s0, edge_angle, spin)
+        x1, y1 = wander_xy(s1, edge_angle, spin)
+    else:
+        s0, s1 = min(1.0, max(s, ds)), max(0.0, min(s, 1.0) - ds)
+        x0, y0 = wander_xy(s0, edge_angle, spin)
+        x1, y1 = wander_xy(s1, edge_angle, spin)
+    hdg = math.degrees(math.atan2(x1 - x0, -(y1 - y0))) % 360.0
+    # Geographic position, for distance text: screen offset back to a bearing.
+    r = math.hypot(x, y)
+    if r < 1e-6:
+        lat, lon = home
+    else:
+        brg = (math.degrees(math.atan2(y, x)) + 90.0 + facing) % 360.0
+        lat, lon = destination_point(home[0], home[1], brg, r * range_km)
+    return x, y, hdg, lat, lon
+
+
 def position_at(
-    when: datetime | None = None, home: tuple[float, float] | None = None
+    when: datetime | None = None,
+    home: tuple[float, float] | None = None,
+    *,
+    range_km: float | None = None,
+    facing: float | None = None,
 ) -> dict[str, Any] | None:
     """Santa's state at ``when`` (UTC), or None outside the Dec 24-25 window.
 
     ``home`` adds the radar's own location as a stop (see ``build_route``).
-    Keys: lat, lon, phase (``pole`` | ``flying`` | ``delivering`` | ``home``),
-    heading_deg, near (nearest stop name), at_home (True while he is at the
-    radar's own location) and label (human text).
+    Keys: lat, lon, phase (``pole`` | ``flying`` | ``delivering`` | ``home``
+    | ``arriving`` | ``leaving``), heading_deg, near (nearest stop name),
+    at_home (True while he is at the radar's own location) and label.
+
+    During the home visit (``arriving``, home ``delivering``, ``leaving``)
+    the state also has ``local`` = (x, y) in radar units (0, 0 is the radar
+    centre, 1.0 the rim) and ``screen_heading`` in degrees (0 = screen-up).
+    While he is delivering at home, ``local`` is exactly (0, 0).
     """
     when = (when or now_utc()).astimezone(timezone.utc)
     start, end = window(when.year)
@@ -252,6 +382,8 @@ def position_at(
     depart = first["arrive"] - timedelta(minutes=DEPART_LEAD_MIN)
     home_at = last["arrive"] + timedelta(minutes=RETURN_LEAD_MIN)
     dwell = timedelta(minutes=DWELL_MIN)
+    w_in = timedelta(minutes=WANDER_IN_MIN)
+    w_out = timedelta(minutes=WANDER_OUT_MIN)
 
     if when < depart:
         return {
@@ -266,25 +398,75 @@ def position_at(
             "label": "Back at the North Pole",
         }
 
-    # (arrive, leave, lat, lon, name, is_home_stop, is_pole), in time order.
-    way = (
-        [(depart, depart, NORTH_POLE[1], NORTH_POLE[2], NORTH_POLE[0], False, True)]
-        + [(s["arrive"], s["arrive"] + dwell, s["lat"], s["lon"], s["name"],
-            bool(s.get("home")), False) for s in route]
-        + [(home_at, home_at, NORTH_POLE[1], NORTH_POLE[2], NORTH_POLE[0], False, True)]
-    )
-    for a, b in zip(way, way[1:]):
-        a_arr, a_leave, a_lat, a_lon, a_name, a_home, a_pole = a
-        b_arr, _bl, b_lat, b_lon, b_name, b_home, b_pole = b
-        if not a_pole and a_arr <= when < a_leave:
-            if a_home:
-                label = "Delivering presents at your place"
+    # Waypoints in time order:
+    # (arrive, leave, in_lat, in_lon, out_lat, out_lon, name, is_home, is_pole).
+    # The home stop is entered at the radar edge (facing the previous stop)
+    # WANDER_IN_MIN early and left over the edge (facing the next stop)
+    # WANDER_OUT_MIN after the dwell; in between he is on the screen.
+    pole_lat, pole_lon = NORTH_POLE[1], NORTH_POLE[2]
+    pts = [(pole_lat, pole_lon)] + [(s["lat"], s["lon"]) for s in route] + [(pole_lat, pole_lon)]
+    rk = _range_km() if range_km is None else float(range_km)
+    fc = _facing() if facing is None else float(facing)
+    way = [(depart, depart, pole_lat, pole_lon, pole_lat, pole_lon, NORTH_POLE[0], False, True)]
+    visit = None
+    for i, s in enumerate(route, start=1):
+        if s.get("home"):
+            h_lat, h_lon = s["lat"], s["lon"]
+            prev_brg = bearing_deg(h_lat, h_lon, *pts[i - 1])
+            next_brg = bearing_deg(h_lat, h_lon, *pts[i + 1])
+            in_pt = destination_point(h_lat, h_lon, prev_brg, WANDER_EDGE * rk)
+            out_pt = destination_point(h_lat, h_lon, next_brg, WANDER_EDGE * rk)
+            visit = {
+                "arrive": s["arrive"], "name": s["name"], "home": (h_lat, h_lon),
+                "in_angle": _screen_angle(prev_brg, fc),
+                "out_angle": _screen_angle(next_brg, fc),
+                # Circle the screen the short way round from where he came in.
+                "spin": 1.0 if ((next_brg - prev_brg) % 360.0) < 180.0 else -1.0,
+            }
+            way.append((s["arrive"] - w_in, s["arrive"] + dwell + w_out,
+                        *in_pt, *out_pt, s["name"], True, False))
+        else:
+            way.append((s["arrive"], s["arrive"] + dwell, s["lat"], s["lon"],
+                        s["lat"], s["lon"], s["name"], False, False))
+    way.append((home_at, home_at, pole_lat, pole_lon, pole_lat, pole_lon, NORTH_POLE[0], False, True))
+
+    if visit is not None:
+        arrive = visit["arrive"]
+        h = visit["home"]
+        if arrive - w_in <= when < arrive + dwell + w_out:
+            if when < arrive:
+                s_in = (when - (arrive - w_in)).total_seconds() / w_in.total_seconds()
+                x, y, hdg, lat, lon = _local_state(
+                    s_in, visit["in_angle"], visit["spin"], True, h, fc, rk)
+                phase, label, at_home = "arriving", "On the way to your place", False
+            elif when < arrive + dwell:
+                # Pit stop: pinned to the exact radar centre, keeping the
+                # heading he landed with.
+                _x, _y, hdg, _la, _lo = _local_state(
+                    0.999, visit["in_angle"], visit["spin"], True, h, fc, rk)
+                x, y, lat, lon = 0.0, 0.0, h[0], h[1]
+                phase, label, at_home = "delivering", "Delivering presents at your place", True
             else:
-                label = f"Delivering presents in {a_name}"
+                s_out = 1.0 - (when - (arrive + dwell)).total_seconds() / w_out.total_seconds()
+                x, y, hdg, lat, lon = _local_state(
+                    s_out, visit["out_angle"], -visit["spin"], False, h, fc, rk)
+                phase, label, at_home = "leaving", "Off to the next stop", False
+            return {
+                "lat": lat, "lon": lon, "phase": phase,
+                "heading_deg": (hdg + fc) % 360.0, "screen_heading": hdg,
+                "local": (x, y), "near": visit["name"], "at_home": at_home,
+                "label": label,
+            }
+
+    for a, b in zip(way, way[1:]):
+        a_arr, a_leave, _ai_lat, _ai_lon, a_lat, a_lon, a_name, a_home, a_pole = a
+        b_arr, _bl, b_lat, b_lon, _bo_lat, _bo_lon, b_name, b_home, b_pole = b
+        if not a_pole and not a_home and a_arr <= when < a_leave:
             return {
                 "lat": a_lat, "lon": a_lon, "phase": "delivering",
                 "heading_deg": bearing_deg(a_lat, a_lon, b_lat, b_lon),
-                "near": a_name, "at_home": a_home, "label": label,
+                "near": a_name, "at_home": False,
+                "label": f"Delivering presents in {a_name}",
             }
         if a_leave <= when < b_arr:
             span = (b_arr - a_leave).total_seconds()
@@ -317,10 +499,17 @@ def request_refresh(*, force: bool = False) -> None:
     if not _enabled():
         return
     now = time.monotonic()
-    if not force and (now - _last_repaint) < REPAINT_EVERY_S:
+    every = REPAINT_EVERY_S
+    if not force and (now - _last_repaint) < WANDER_REPAINT_S:
+        return
+    santa = get_santa()
+    if santa is not None and "local" in santa and not _live_drawing():
+        # Wandering on screen without the live layer: rebuild often.
+        every = WANDER_REPAINT_S
+    if not force and (now - _last_repaint) < every:
         return
     _last_repaint = now
-    if position_at() is None:
+    if santa is None:
         return
     try:
         from display.round_touch.screens import radar
@@ -441,14 +630,12 @@ def _build_sleigh(width: int, facing_right: bool) -> pygame.Surface:
     return out if facing_right else pygame.transform.flip(out, True, False)
 
 
-def _draw_sleigh(
-    surface: pygame.Surface, x: int, y: int, width: int, heading_deg: float
-) -> int:
-    """Blit the sleigh centred on (x, y), facing and tilting with the heading.
+_tilt_cache: dict[tuple[int, bool, int], pygame.Surface] = {}
 
-    Returns the sprite height so callers can place a label beneath it.
-    """
-    screen_hdg = math.radians(geo.screen_heading(heading_deg))
+
+def _sleigh_image(width: int, screen_heading_deg: float) -> pygame.Surface:
+    """Sleigh sprite facing and tilting with a screen heading (0 = up)."""
+    screen_hdg = math.radians(screen_heading_deg)
     facing_right = math.sin(screen_hdg) >= 0
     key = (width, facing_right)
     sprite = _sprite_cache.get(key)
@@ -456,9 +643,114 @@ def _draw_sleigh(
         sprite = _build_sleigh(width, facing_right)
         _sprite_cache[key] = sprite
     tilt = 14.0 * math.cos(screen_hdg) * (1 if facing_right else -1)
-    img = pygame.transform.rotate(sprite, tilt) if abs(tilt) > 1.0 else sprite
+    if abs(tilt) <= 1.0:
+        return sprite
+    # Tilt in whole degrees, cached: the wander path redraws every frame.
+    tkey = (width, facing_right, int(round(tilt)))
+    img = _tilt_cache.get(tkey)
+    if img is None:
+        img = pygame.transform.rotozoom(sprite, int(round(tilt)), 1.0)
+        if len(_tilt_cache) > 128:
+            _tilt_cache.clear()
+        _tilt_cache[tkey] = img
+    return img
+
+
+def _draw_sleigh(
+    surface: pygame.Surface, x: int, y: int, width: int, heading_deg: float
+) -> int:
+    """Blit the sleigh centred on (x, y), facing and tilting with the heading.
+
+    Returns the sprite height so callers can place a label beneath it.
+    """
+    img = _sleigh_image(width, geo.screen_heading(heading_deg))
     surface.blit(img, img.get_rect(center=(int(x), int(y))))
     return img.get_height()
+
+
+_LABEL_COLOR = (255, 90, 90)
+_label_cache: dict[str, pygame.Surface] = {}
+_last_offset: tuple[int, int] = (0, 0)
+_live_state: tuple[float, Any] = (0.0, None)
+
+
+def _sleigh_width() -> int:
+    return max(48, theme.s(78))
+
+
+def _label_image(text: str) -> pygame.Surface | None:
+    """Label with its dark backing, as one sprite (for the per-frame path)."""
+    img = _label_cache.get(text)
+    if img is not None:
+        return img
+    try:
+        font = pygame.font.Font(None, max(13, theme.s(17)))
+    except Exception:
+        return None
+    fg = font.render(text, True, _LABEL_COLOR)
+    shadow = font.render(text, True, (0, 0, 0))
+    pad = max(2, theme.s(3))
+    img = pygame.Surface((fg.get_width() + pad * 2 + 1, fg.get_height() + pad * 2 + 1), pygame.SRCALPHA)
+    pygame.draw.rect(img, (6, 10, 16, 150), img.get_rect(), border_radius=pad * 2)
+    img.blit(shadow, (pad + 1, pad + 1))
+    img.blit(fg, (pad, pad))
+    if len(_label_cache) > 16:
+        _label_cache.clear()
+    _label_cache[text] = img
+    return img
+
+
+def visit_sprites(santa: dict[str, Any], offset: tuple[int, int] = (0, 0)) -> list:
+    """``[(sprite, x, y), ...]`` (centres, logical px) for the home visit."""
+    lx, ly = santa["local"]
+    r = theme.VISIBLE_RADIUS
+    cx = theme.CENTER_X + int(offset[0])
+    cy = theme.CENTER_Y + int(offset[1])
+    if santa.get("at_home"):
+        # Pit stop: exactly on the radar centre, never via a projection.
+        x, y = cx, cy
+    else:
+        x, y = cx + int(round(lx * r)), cy + int(round(ly * r))
+    sleigh = _sleigh_image(_sleigh_width(), santa.get("screen_heading", 90.0))
+    items = [(sleigh, x, y)]
+    text = "Santa  Delivering here!" if santa.get("at_home") else "Santa"
+    label = _label_image(text)
+    if label is not None:
+        rect = label.get_rect(center=(x, y + sleigh.get_height() // 2 + theme.s(8)))
+        rect = clear_of_hud(rect, theme.CENTER_X, theme.CENTER_Y)
+        items.append((label, rect.centerx, rect.centery))
+    return items
+
+
+def _live_drawing() -> bool:
+    try:
+        from display.round_touch.screens import radar
+
+        return bool(radar.live_icons_enabled())
+    except Exception:
+        return False
+
+
+def live_items() -> list:
+    """Per-frame sprites while Santa is visiting this radar, else ``[]``.
+
+    The radar's live-icon frame appends these so the sleigh glides every
+    frame instead of jumping when the cached layer is rebuilt.
+    """
+    global _live_state
+    if not _enabled():
+        return []
+    now = time.monotonic()
+    stamp, santa = _live_state
+    if now - stamp > 0.05:
+        santa = get_santa()
+        _live_state = (now, santa)
+    if not santa or "local" not in santa:
+        return []
+    try:
+        return visit_sprites(santa, _last_offset)
+    except Exception:
+        return []
 
 
 def _rim_angle(santa: dict[str, Any], x: int, y: int, cx: int, cy: int, dist_km: float) -> float:
@@ -477,11 +769,20 @@ def draw_santa(
     surface: pygame.Surface, pan_offset: tuple[int, int] | None = None
 ) -> None:
     """Draw Santa on the radar, or a rim pointer with distance when off-screen."""
+    global _last_offset
     santa = get_santa()
     if santa is None:
         return
     ox = int(pan_offset[0]) if pan_offset else 0
     oy = int(pan_offset[1]) if pan_offset else 0
+    _last_offset = (ox, oy)
+    if "local" in santa:
+        # Home visit: with live icons the sleigh is drawn every frame by the
+        # radar's live layer (live_items); otherwise bake it into this layer.
+        if not _live_drawing():
+            for sprite, x, y in visit_sprites(santa, (ox, oy)):
+                surface.blit(sprite, sprite.get_rect(center=(x, y)))
+        return
     cx, cy = theme.CENTER_X, theme.CENTER_Y
     max_r = theme.VISIBLE_RADIUS - theme.s(2)
     home = geo.LOCATION_HOME
