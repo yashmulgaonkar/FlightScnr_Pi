@@ -421,10 +421,17 @@
             </div>
             <p class="hint">Active hurricanes and tropical storms from the NOAA National Hurricane Center (nhc.noaa.gov, no API key). Atlantic and eastern/central Pacific only. Storms inside the radar show their name, category and 24-hour motion; storms beyond the edge get a pointer with the distance. Informational only — follow official advisories. Refreshes every 15 minutes.</p>
             <div class="chk">
-                <label for="show_santa">Follow Santa (Dec 24-25)</label>
+                <label for="show_santa" data-i18n="portal.radar.santa.label">Follow Santa (Dec 24-25)</label>
                 <span class="switch"><input id="show_santa" type="checkbox"><span class="track"></span></span>
             </div>
-            <p class="hint">Christmas Eve novelty. On Dec 24-25 Santa flies around the world and stops at your radar's location at 00:30 local time on Dec 25. Until then he shows as a pointer on the radar edge with his distance. His position is simulated from the clock, not a live feed. Nothing is fetched from the internet. Entertainment only.</p>
+            <p class="hint" data-i18n="portal.radar.santa.hint">Christmas Eve novelty. On Dec 24-25 Santa flies around the world and the radar counts down until he reaches your radar's location. At 00:30 local time on Dec 25 he wanders around the radar, stops at its centre for 6 minutes and wanders off again. On Christmas morning the radar shows when he visited. Tap Santa for his card. His position is simulated from the clock, not a live feed. Nothing is fetched from the internet. Entertainment only.</p>
+            <label for="santa_bedtime" data-i18n="portal.radar.santa.bedtime.label">Christmas Eve bedtime reminder</label>
+            <input id="santa_bedtime" type="time" value="19:30">
+            <p class="hint" data-i18n="portal.radar.santa.bedtime.hint">For an hour from this time on Dec 24 the radar says “Santa is getting close, time for bed!”. Clear it to turn the reminder off.</p>
+            <button class="btn btn-sm" id="btn-santa-preview" type="button" data-i18n="portal.radar.santa.preview.quick">Preview Santa's visit (3 min)</button>
+            <button class="btn btn-sm" id="btn-santa-full" type="button" data-i18n="portal.radar.santa.preview.full">Full-length visit (20 min)</button>
+            <button class="btn btn-sm" id="btn-santa-stop" type="button" data-i18n="portal.radar.santa.preview.stop">Stop preview</button>
+            <p class="hint" data-i18n="portal.radar.santa.preview.hint">Try it before Christmas: plays Santa's visit to your radar now, even when Follow Santa is off. The display switches to the radar. Quick takes about 3 minutes; full length runs at real speed (about 20 minutes).</p>
             <div class="chk">
                 <label for="show_restricted_airspace">Show restricted airspace</label>
                 <span class="switch"><input id="show_restricted_airspace" type="checkbox"><span class="track"></span></span>
@@ -1931,6 +1938,7 @@ async function loadAll() {
         if ($("show_earthquakes")) $("show_earthquakes").checked = !!r.show_earthquakes;
         if ($("show_cyclones")) $("show_cyclones").checked = !!r.show_cyclones;
         if ($("show_santa")) $("show_santa").checked = !!r.show_santa;
+        if ($("santa_bedtime")) $("santa_bedtime").value = r.santa_bedtime || "";
         if ($("show_restricted_airspace")) $("show_restricted_airspace").checked = !!r.show_restricted_airspace;
         if ($("show_tfrs")) $("show_tfrs").checked = !!r.show_tfrs;
         if ($("show_airport_centerlines")) $("show_airport_centerlines").checked = !!r.show_airport_centerlines;
@@ -2436,6 +2444,7 @@ async function saveRadar() {
                 show_earthquakes: $("show_earthquakes") ? $("show_earthquakes").checked : false,
                 show_cyclones: $("show_cyclones") ? $("show_cyclones").checked : false,
                 show_santa: $("show_santa") ? $("show_santa").checked : false,
+                santa_bedtime: $("santa_bedtime") ? $("santa_bedtime").value : "19:30",
                 show_restricted_airspace: $("show_restricted_airspace") ? $("show_restricted_airspace").checked : false,
                 show_tfrs: $("show_tfrs") ? $("show_tfrs").checked : false,
                 show_airport_centerlines: $("show_airport_centerlines") ? $("show_airport_centerlines").checked : false,
@@ -2758,6 +2767,7 @@ async function saveAndReloadSettings(statusId) {
                 show_earthquakes: $("show_earthquakes") ? $("show_earthquakes").checked : false,
                 show_cyclones: $("show_cyclones") ? $("show_cyclones").checked : false,
                 show_santa: $("show_santa") ? $("show_santa").checked : false,
+                santa_bedtime: $("santa_bedtime") ? $("santa_bedtime").value : "19:30",
                 show_restricted_airspace: $("show_restricted_airspace") ? $("show_restricted_airspace").checked : false,
                 show_tfrs: $("show_tfrs") ? $("show_tfrs").checked : false,
                 show_airport_centerlines: $("show_airport_centerlines") ? $("show_airport_centerlines").checked : false,
@@ -4114,6 +4124,35 @@ if ($("btn-map-refetch")) $("btn-map-refetch").addEventListener("click", async (
         showStatus("radar-status", i18nText("portal.radar.map_refetch.failed", "Could not request the basemap download."), true);
     }
 });
+async function santaPreview(mode) {
+    clearStatus("radar-status");
+    const failed = i18nText("portal.radar.santa.preview.failed", "Could not start Santa's visit.");
+    try {
+        const res = await fetch("/santa/preview", {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+            showStatus("radar-status", data.message || failed, true);
+        } else if (mode === "stop") {
+            showStatus("radar-status", i18nText("portal.radar.santa.preview.stopped", "Preview stopped."));
+        } else {
+            const minutes = String(Math.max(1, Math.round((data.seconds || 0) / 60)));
+            showStatus("radar-status", i18nText(
+                "portal.radar.santa.preview.started",
+                "Santa is on his way! Watch the radar for the next {minutes} minutes."
+            ).replace("{minutes}", minutes));
+        }
+    } catch (err) {
+        showStatus("radar-status", failed, true);
+    }
+}
+if ($("btn-santa-preview")) $("btn-santa-preview").addEventListener("click", () => santaPreview("quick"));
+if ($("btn-santa-full")) $("btn-santa-full").addEventListener("click", () => santaPreview("full"));
+if ($("btn-santa-stop")) $("btn-santa-stop").addEventListener("click", () => santaPreview("stop"));
 if ($("dist_units")) $("dist_units").addEventListener("change", onDistanceUnitsChanged);
 if ($("live_tracking_min_radius")) {
     $("live_tracking_min_radius").addEventListener("change", readFollowRadiusKmFromInputs);

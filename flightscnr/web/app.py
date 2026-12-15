@@ -1671,6 +1671,7 @@ def radar_json():
             "earthquake_voice_enabled": settings.earthquake_voice_enabled(),
             "show_cyclones": settings.show_cyclones(),
             "show_santa": settings.show_santa(),
+            "santa_bedtime": settings.santa_bedtime(),
             "show_restricted_airspace": settings.show_restricted_airspace(),
             "show_tfrs": settings.show_tfrs(),
             "show_airport_centerlines": settings.show_airport_centerlines(),
@@ -1932,6 +1933,14 @@ def radar_save():
 
         settings.set_show_santa(bool(data.get("show_santa")))
         santa_overlay.invalidate()
+    if "santa_bedtime" in data:
+        from display.round_touch import santa_overlay
+
+        try:
+            settings.set_santa_bedtime(data.get("santa_bedtime"))
+        except ValueError:
+            return jsonify({"ok": False, "message": "Bedtime must be HH:MM, or empty for none."}), 400
+        santa_overlay.invalidate()
     if "show_restricted_airspace" in data:
         from display.round_touch import airspace_overlay
 
@@ -2041,6 +2050,30 @@ def off_hours_json():
     from display.round_touch import off_hours
 
     return jsonify(off_hours.prefs())
+
+
+@app.post("/santa/preview")
+def santa_preview():
+    """Run Santa's home visit now: quick (sped up), full (real speed) or stop."""
+    from config import location_configured
+    from display.round_touch import santa_overlay
+
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("mode") or "quick")
+    if mode == "stop":
+        santa_overlay.clear_preview_request()
+        return jsonify({"ok": True, "seconds": 0})
+    if mode not in ("quick", "full"):
+        return jsonify({"ok": False, "message": "mode must be quick, full or stop"}), 400
+    if not location_configured():
+        return jsonify({"ok": False, "message": "Set the radar location first: Santa visits it."}), 400
+    speed = santa_overlay.PREVIEW_QUICK_SPEED if mode == "quick" else 1.0
+    try:
+        santa_overlay.write_preview_request(speed)
+    except OSError as exc:
+        return jsonify({"ok": False, "message": f"Could not start the preview: {exc}"}), 500
+    seconds = santa_overlay.preview_length_s(speed) + santa_overlay.PREVIEW_PROOF_S
+    return jsonify({"ok": True, "seconds": int(round(seconds))})
 
 
 @app.post("/off-hours")

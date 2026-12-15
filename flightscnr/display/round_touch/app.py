@@ -6447,6 +6447,21 @@ class RoundTouchDisplay:
         radar.invalidate_frame_layer()
         self._safe_draw()
 
+    def _maybe_start_santa_preview(self) -> None:
+        """Portal asked for a Santa preview: show the radar so it can be seen."""
+        try:
+            from display.round_touch import santa_overlay
+
+            if not santa_overlay.poll_preview():
+                return
+        except Exception:
+            logger.exception("Santa preview request failed")
+            return
+        self._note_activity()
+        if self.screen != SCREEN_RADAR:
+            self._return_to_radar()
+        radar.invalidate_frame_layer()
+
     def _maybe_reload_location(self):
         try:
             from config import LOCATION_HOME, reload_location_override
@@ -6753,6 +6768,14 @@ class RoundTouchDisplay:
         if airport_tile.hit(x, y):
             # Tap on the METAR tile itself dismisses it.
             airport_tile.dismiss()
+            radar.invalidate_frame_layer()
+            self._note_activity()
+            return True
+        from display.round_touch import santa_overlay
+
+        if santa_overlay.handle_tap(x, y, alt_x, alt_y):
+            # Santa (sleigh, rim pointer or banner) opens his card; a tap on
+            # the card closes it. Checked before aircraft: kids tap Santa.
             radar.invalidate_frame_layer()
             self._note_activity()
             return True
@@ -7290,6 +7313,7 @@ class RoundTouchDisplay:
                     _lt = time.perf_counter()
                     if self._session_unlocked:
                         self._maybe_reload_location()
+                        self._maybe_start_santa_preview()
                     self._loop_stage("loop_location", _lt)
                     last_location_check = now
 

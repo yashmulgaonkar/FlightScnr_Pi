@@ -31,6 +31,7 @@ Entertainment only.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import threading
@@ -41,6 +42,7 @@ from typing import Any
 import pygame
 
 from display.round_touch import geo, settings, theme
+from i18n import tr
 
 FAKE_UTC_ENV = "FLIGHTSCNR_SANTA_FAKE_UTC"
 EARTH_RADIUS_KM = 6371.0088
@@ -487,30 +489,213 @@ def position_at(
     return None
 
 
-def get_santa() -> dict[str, Any] | None:
-    if not _enabled():
+# --- What the display shows right now: the real clock, or a parent's preview.
+
+DATA_DIR = os.environ.get("FLIGHTSCNR_DATA_DIR", "/var/lib/flightscnr")
+PREVIEW_FILE = os.path.join(DATA_DIR, "santa_preview.json")
+# Portal "Preview Santa's visit" runs the home visit this many times faster.
+PREVIEW_QUICK_SPEED = 9.0
+# Santa-minutes of countdown shown before the preview's wander starts.
+PREVIEW_LEAD_MIN = 1.0
+# Real seconds the "Santa visited" banner stays up after a preview.
+PREVIEW_PROOF_S = 45.0
+# Parent's bedtime reminder shows for this long from the bedtime.
+BEDTIME_WINDOW_MIN = 60
+# Tapping Santa opens a card for this long.
+CARD_TTL_S = 15.0
+# Rough number of presents for the whole night, for the card's counter.
+PRESENTS_PER_NIGHT = 2_200_000_000
+
+_ctx_cache: tuple[float, Any] = (0.0, None)
+_preview_cache: tuple[float, dict[str, Any] | None] = (-1.0, None)
+_preview_seen_mtime = 0.0
+
+
+def _read_preview() -> dict[str, Any] | None:
+    """The portal's preview request ``{"started": epoch, "speed": x}``, or None."""
+    global _preview_cache
+    try:
+        mtime = os.path.getmtime(PREVIEW_FILE)
+    except OSError:
+        _preview_cache = (-1.0, None)
         return None
-    return position_at(home=_home())
+    if mtime == _preview_cache[0]:
+        return _preview_cache[1]
+    req = None
+    try:
+        with open(PREVIEW_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        started = float(data["started"])
+        speed = float(data.get("speed", PREVIEW_QUICK_SPEED))
+        if math.isfinite(started) and 0.5 <= speed <= 120.0:
+            req = {"started": started, "speed": speed}
+    except (OSError, ValueError, TypeError, KeyError):
+        req = None
+    _preview_cache = (mtime, req)
+    return req
+
+
+def write_preview_request(speed: float, *, now: float | None = None) -> None:
+    """Start a preview (portal side). Atomic, so the display never reads half."""
+    data = {"started": time.time() if now is None else float(now), "speed": float(speed)}
+    tmp = PREVIEW_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    os.replace(tmp, PREVIEW_FILE)
+
+
+def clear_preview_request() -> None:
+    try:
+        os.remove(PREVIEW_FILE)
+    except FileNotFoundError:
+        pass
+
+
+def visit_times(year: int, home: tuple[float, float] | None):
+    """(wander starts, arrives at home, wander ends) in UTC, or None."""
+    if home is None:
+        return None
+    try:
+        stop = next(s for s in build_route(year, home) if s.get("home"))
+    except StopIteration:
+        return None
+    arrive = stop["arrive"]
+    return (
+        arrive - timedelta(minutes=WANDER_IN_MIN),
+        arrive,
+        arrive + timedelta(minutes=DWELL_MIN + WANDER_OUT_MIN),
+    )
+
+
+def preview_length_s(speed: float) -> float:
+    """Real seconds a preview runs, before its 'visited' banner."""
+    santa_min = PREVIEW_LEAD_MIN + WANDER_IN_MIN + DWELL_MIN + WANDER_OUT_MIN
+    return santa_min * 60.0 / max(0.5, float(speed))
+
+
+def preview_clock(
+    req: dict[str, Any] | None, home: tuple[float, float] | None, now: float | None = None
+) -> tuple[datetime, bool] | None:
+    """(Santa time, in_proof_phase) while a preview runs, else None.
+
+    The preview replays this year's home visit from a minute before the
+    wander, sped up by the request's speed, then holds a time just after the
+    visit so the 'Santa visited' banner shows for ``PREVIEW_PROOF_S``.
+    """
+    if req is None or home is None:
+        return None
+    now = time.time() if now is None else now
+    elapsed = now - req["started"]
+    run_s = preview_length_s(req["speed"])
+    if elapsed < 0 or elapsed > run_s + PREVIEW_PROOF_S:
+        return None
+    times = visit_times(datetime.now(timezone.utc).year, home)
+    if times is None:
+        return None
+    start, _arrive, end = times
+    lead = timedelta(minutes=PREVIEW_LEAD_MIN)
+    if elapsed <= run_s:
+        return start - lead + timedelta(seconds=elapsed * req["speed"]), False
+    return end + timedelta(seconds=1), True
+
+
+def poll_preview() -> bool:
+    """True once for each new preview request (the app then shows the radar)."""
+    global _preview_seen_mtime, _ctx_cache
+    try:
+        mtime = os.path.getmtime(PREVIEW_FILE)
+    except OSError:
+        if _preview_seen_mtime:
+            _preview_seen_mtime = 0.0
+            _ctx_cache = (0.0, None)
+        return False
+    if mtime == _preview_seen_mtime:
+        return False
+    _preview_seen_mtime = mtime
+    _ctx_cache = (0.0, None)
+    invalidate()
+    return preview_clock(_read_preview(), _home()) is not None
+
+
+def _context() -> dict[str, Any] | None:
+    """Everything the overlay draws from, cached for a frame or two.
+
+    Keys: when (UTC), home, santa (``position_at`` or None), preview, proof
+    (morning "Santa visited" phase), times (``visit_times``).
+    """
+    global _ctx_cache
+    now = time.monotonic()
+    home = _home()
+    req = _read_preview()
+    enabled = _enabled()
+    key = (enabled, home, None if req is None else tuple(req.values()),
+           os.environ.get(FAKE_UTC_ENV, ""))
+    stamp, cached = _ctx_cache
+    if stamp and now - stamp < 0.05 and cached is not None and cached[0] == key:
+        return cached[1]
+    ctx = None
+    pv = preview_clock(req, home)
+    if pv is not None:
+        ctx = {"when": pv[0], "home": home, "preview": True}
+    elif enabled:
+        ctx = {"when": now_utc(), "home": home, "preview": False}
+    if ctx is not None:
+        when = ctx["when"]
+        ctx["santa"] = position_at(when, home)
+        ctx["times"] = visit_times(when.year, home)
+        ctx["proof"] = _in_proof_window(when, ctx["times"], preview=ctx["preview"])
+        if ctx["santa"] is None and not ctx["proof"]:
+            ctx = None
+    _ctx_cache = (now, (key, ctx))
+    return ctx
+
+
+def _in_proof_window(when: datetime, times, *, preview: bool) -> bool:
+    """After the visit, until the end of Dec 25 local time."""
+    if times is None:
+        return False
+    end = times[2]
+    if when < end:
+        return False
+    if preview:
+        return True
+    try:
+        end_of_day = datetime(end.astimezone().year, 12, 26).astimezone().astimezone(timezone.utc)
+    except Exception:
+        end_of_day = datetime(when.year, 12, 26, tzinfo=timezone.utc)
+    return when < end_of_day
+
+
+def get_santa() -> dict[str, Any] | None:
+    ctx = _context()
+    return ctx["santa"] if ctx else None
 
 
 def request_refresh(*, force: bool = False) -> None:
     """Repaint the cached radar layer periodically while Santa is active."""
-    global _last_repaint
-    if not _enabled():
-        return
+    global _last_repaint, _card_until
     now = time.monotonic()
-    every = REPAINT_EVERY_S
     if not force and (now - _last_repaint) < WANDER_REPAINT_S:
         return
-    santa = get_santa()
-    if santa is not None and "local" in santa and not _live_drawing():
-        # Wandering on screen without the live layer: rebuild often.
-        every = WANDER_REPAINT_S
+    ctx = _context()
+    card_expired = bool(_card_until) and now >= _card_until
+    if ctx is None and not card_expired:
+        return
+    every = REPAINT_EVERY_S
+    if ctx is not None:
+        santa = ctx["santa"]
+        if ctx["preview"]:
+            every = 1.0  # the countdown runs fast during a preview
+        if santa is not None and "local" in santa and not _live_drawing():
+            every = WANDER_REPAINT_S  # wandering, and no live layer to glide on
+        if card_visible():
+            every = min(every, 5.0)  # keep the card's countdown fresh
+    if card_expired:
+        _card_until = 0.0
+        every = 0.0
     if not force and (now - _last_repaint) < every:
         return
     _last_repaint = now
-    if santa is None:
-        return
     try:
         from display.round_touch.screens import radar
 
@@ -520,27 +705,130 @@ def request_refresh(*, force: bool = False) -> None:
 
 
 def invalidate() -> None:
-    global _last_repaint
+    global _last_repaint, _ctx_cache
     _last_repaint = 0.0
+    _ctx_cache = (0.0, None)
 
 
 def attribution_text() -> str | None:
-    if get_santa() is None:
+    if _context() is None:
         return None
     return "Santa (simulated)"
 
 
-def status_text() -> str | None:
-    """One line for HUDs/portal, e.g. 'Delivering presents in Tokyo, 10432 km'."""
-    santa = get_santa()
-    if santa is None:
-        return None
+# --- Text helpers (units and clock style follow the device's settings).
+
+def format_duration(seconds: float) -> str:
+    """'4 h 50 min', '4 h', '50 min' (rounded up to the minute)."""
+    mins = max(1, int(math.ceil(max(0.0, seconds) / 60.0)))
+    h, m = divmod(mins, 60)
+    if h and m:
+        return tr("santa.duration.h_min", h=h, m=m)
+    if h:
+        return tr("santa.duration.h", h=h)
+    return tr("santa.duration.min", m=m)
+
+
+def format_distance(km: float) -> str:
+    try:
+        units = settings.distance_units()
+    except Exception:
+        units = "km"
+    if units == "mi":
+        value, unit = km * 0.621371, "mi"
+    elif units == "nm":
+        value, unit = km / 1.852, "nm"
+    else:
+        value, unit = km, "km"
+    if value < 10:
+        return f"{value:.1f} {unit}"
+    return f"{int(round(value)):,} {unit}"
+
+
+def format_clock(when: datetime) -> str:
+    """Local wall-clock time, 12 h ('12:30 AM') or 24 h ('00:30')."""
+    local = when.astimezone()
+    try:
+        twelve = settings.use_12hr_clock()
+    except Exception:
+        twelve = True
+    if twelve:
+        return f"{local.hour % 12 or 12}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
+    return f"{local.hour:02d}:{local.minute:02d}"
+
+
+def _distance_from_home_km(santa: dict[str, Any]) -> float | None:
     try:
         home = geo.LOCATION_HOME
-        km = haversine_km(home[0], home[1], santa["lat"], santa["lon"])
+        return haversine_km(float(home[0]), float(home[1]), santa["lat"], santa["lon"])
     except Exception:
-        return santa["label"]
-    return f"{santa['label']}, {int(round(km))} km"
+        return None
+
+
+def _bedtime_now(when: datetime) -> bool:
+    """True inside the parent's bedtime-reminder window on Christmas Eve."""
+    try:
+        raw = settings.santa_bedtime()
+    except Exception:
+        return False
+    if not raw:
+        return False
+    try:
+        hh, mm = (int(p) for p in raw.split(":", 1))
+    except ValueError:
+        return False
+    local = when.astimezone()
+    if (local.month, local.day) != (12, 24):
+        return False
+    start = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    return start <= local < start + timedelta(minutes=BEDTIME_WINDOW_MIN)
+
+
+def banner_lines(ctx: dict[str, Any] | None) -> tuple[str, str] | None:
+    """(title, subtitle) for the radar banner, or None when there is none.
+
+    Before the visit: the countdown to our house (or the bedtime reminder).
+    During the visit: nothing (the sleigh is on the screen). After it, until
+    the end of Christmas Day: 'Santa visited at 12:30 AM'.
+    """
+    if ctx is None:
+        return None
+    when, times, santa = ctx["when"], ctx["times"], ctx["santa"]
+    if ctx["proof"] and times is not None:
+        title = tr("santa.banner.visited", time=format_clock(times[1]))
+        sub = tr("santa.banner.visited_sub")
+        if ctx["preview"]:
+            sub = tr("santa.banner.preview") + "  ·  " + sub
+        return title, sub
+    if santa is None:
+        return None
+    if times is not None and times[0] <= when < times[2]:
+        return None  # visiting right now
+    km = _distance_from_home_km(santa)
+    where = santa.get("label", "")
+    if km is not None and santa.get("phase") not in ("pole", "home"):
+        where = f"{where}  ·  " + tr("santa.distance_away", distance=format_distance(km))
+    if times is None or when >= times[2]:
+        return santa.get("label", ""), (tr("santa.banner.preview") if ctx["preview"] else "")
+    left = (times[1] - when).total_seconds()
+    if left < 60:
+        title = tr("santa.banner.almost")
+    else:
+        title = tr("santa.banner.countdown", time=format_duration(left))
+    if not ctx["preview"] and _bedtime_now(when):
+        return tr("santa.banner.bedtime"), tr("santa.banner.bedtime_sub", time=format_duration(left))
+    if ctx["preview"]:
+        where = tr("santa.banner.preview") + "  ·  " + where
+    return title, where
+
+
+def status_text() -> str | None:
+    """One line for HUDs/portal, e.g. 'Santa reaches our house in 4 h 50 min'."""
+    lines = banner_lines(_context())
+    if lines is not None:
+        return lines[0]
+    santa = get_santa()
+    return santa["label"] if santa else None
 
 
 def _screen_xy(lat: float, lon: float) -> tuple[int, int] | None:
@@ -671,7 +959,15 @@ def _draw_sleigh(
 _LABEL_COLOR = (255, 90, 90)
 _label_cache: dict[str, pygame.Surface] = {}
 _last_offset: tuple[int, int] = (0, 0)
-_live_state: tuple[float, Any] = (0.0, None)
+# Hit areas from the last draw (logical px), for taps.
+_sleigh_rect: pygame.Rect | None = None
+_pointer_xy: tuple[int, int] | None = None
+_banner_rect: pygame.Rect | None = None
+_card_rect: pygame.Rect | None = None
+_card_until = 0.0
+_card_near_top = False
+# Keep the HUD-avoidance bend gentle: blend over this much angle (radians).
+_HUD_BLEND_RAD = 0.35
 
 
 def _sleigh_width() -> int:
@@ -700,8 +996,49 @@ def _label_image(text: str) -> pygame.Surface | None:
     return img
 
 
+def hud_safe_xy(x: float, y: float, clear_r: float) -> tuple[float, float]:
+    """Pull a point toward the centre so a sprite of radius ``clear_r`` stays
+    out of the HUD pill. The pull blends in over ``_HUD_BLEND_RAD`` on either
+    side of the pill, so a wandering sleigh bends around it instead of
+    jumping. Points already clear (and the radar centre) are unchanged.
+    """
+    try:
+        from display.round_touch import radar_hud
+
+        arc = radar_hud.reserved_arc()
+    except Exception:
+        arc = None
+    if arc is None:
+        return x, y
+    mid, half_span, r_mid, band = arc
+    cx, cy = theme.CENTER_X, theme.CENTER_Y
+    dx, dy = x - cx, y - cy
+    r = math.hypot(dx, dy)
+    inner = r_mid - band / 2.0 - clear_r - max(2, theme.s(4))
+    if r <= inner or r < 1e-6:
+        return x, y
+    a = math.atan2(dy, dx)
+    d = abs(math.atan2(math.sin(a - mid), math.cos(a - mid)))
+    span = half_span + math.asin(min(1.0, clear_r / r))
+    if d <= span:
+        w = 1.0
+    elif d < span + _HUD_BLEND_RAD:
+        w = _ease(1.0 - (d - span) / _HUD_BLEND_RAD)
+    else:
+        return x, y
+    target = max(0.0, inner)
+    r_new = r - (r - target) * w
+    return cx + dx * r_new / r, cy + dy * r_new / r
+
+
+def _sleigh_clear_r() -> float:
+    # Roughly the sleigh's half-length: enough for any tilt.
+    return _sleigh_width() * 0.5
+
+
 def visit_sprites(santa: dict[str, Any], offset: tuple[int, int] = (0, 0)) -> list:
     """``[(sprite, x, y), ...]`` (centres, logical px) for the home visit."""
+    global _sleigh_rect
     lx, ly = santa["local"]
     r = theme.VISIBLE_RADIUS
     cx = theme.CENTER_X + int(offset[0])
@@ -710,10 +1047,12 @@ def visit_sprites(santa: dict[str, Any], offset: tuple[int, int] = (0, 0)) -> li
         # Pit stop: exactly on the radar centre, never via a projection.
         x, y = cx, cy
     else:
-        x, y = cx + int(round(lx * r)), cy + int(round(ly * r))
+        fx, fy = hud_safe_xy(cx + lx * r, cy + ly * r, _sleigh_clear_r())
+        x, y = int(round(fx)), int(round(fy))
     sleigh = _sleigh_image(_sleigh_width(), santa.get("screen_heading", 90.0))
     items = [(sleigh, x, y)]
-    text = "Santa  Delivering here!" if santa.get("at_home") else "Santa"
+    _sleigh_rect = sleigh.get_rect(center=(x, y))
+    text = tr("santa.label.here") if santa.get("at_home") else "Santa"
     label = _label_image(text)
     if label is not None:
         rect = label.get_rect(center=(x, y + sleigh.get_height() // 2 + theme.s(8)))
@@ -737,14 +1076,7 @@ def live_items() -> list:
     The radar's live-icon frame appends these so the sleigh glides every
     frame instead of jumping when the cached layer is rebuilt.
     """
-    global _live_state
-    if not _enabled():
-        return []
-    now = time.monotonic()
-    stamp, santa = _live_state
-    if now - stamp > 0.05:
-        santa = get_santa()
-        _live_state = (now, santa)
+    santa = get_santa()
     if not santa or "local" not in santa:
         return []
     try:
@@ -768,21 +1100,46 @@ def _rim_angle(santa: dict[str, Any], x: int, y: int, cx: int, cy: int, dist_km:
 def draw_santa(
     surface: pygame.Surface, pan_offset: tuple[int, int] | None = None
 ) -> None:
-    """Draw Santa on the radar, or a rim pointer with distance when off-screen."""
-    global _last_offset
-    santa = get_santa()
-    if santa is None:
+    """Draw Santa (or his rim pointer), the countdown / 'visited' banner, the
+    morning trail of his visit, and his card when it is open."""
+    global _last_offset, _pointer_xy, _banner_rect, _card_rect, _sleigh_rect
+    _pointer_xy = _banner_rect = _card_rect = None
+    ctx = _context()
+    if ctx is None:
+        _sleigh_rect = None
         return
     ox = int(pan_offset[0]) if pan_offset else 0
     oy = int(pan_offset[1]) if pan_offset else 0
     _last_offset = (ox, oy)
-    if "local" in santa:
-        # Home visit: with live icons the sleigh is drawn every frame by the
-        # radar's live layer (live_items); otherwise bake it into this layer.
-        if not _live_drawing():
-            for sprite, x, y in visit_sprites(santa, (ox, oy)):
-                surface.blit(sprite, sprite.get_rect(center=(x, y)))
-        return
+    santa = ctx["santa"]
+    banner = None if card_visible() else _banner_layout(ctx)
+    if ctx["proof"]:
+        # Christmas morning: the trail and "Santa visited" tell the story;
+        # where he is now (on his way home) would only clutter it.
+        _draw_visit_trail(surface, ctx, (ox, oy))
+        if santa is not None and "local" not in santa:
+            santa = None
+    if santa is not None:
+        if "local" in santa:
+            # Home visit: with live icons the sleigh is drawn every frame by
+            # the radar's live layer (live_items); otherwise bake it in here.
+            if not _live_drawing():
+                for sprite, x, y in visit_sprites(santa, (ox, oy)):
+                    surface.blit(sprite, sprite.get_rect(center=(x, y)))
+        else:
+            _sleigh_rect = None
+            _draw_far_santa(surface, santa, ox, oy, banner[1] if banner else None)
+    else:
+        _sleigh_rect = None
+    if banner is not None:
+        surface.blit(banner[0], banner[1])
+        _banner_rect = banner[1]
+    if card_visible():
+        _draw_card(surface, ctx)
+
+
+def _draw_far_santa(surface, santa, ox, oy, avoid: pygame.Rect | None = None) -> None:
+    global _sleigh_rect
     cx, cy = theme.CENTER_X, theme.CENTER_Y
     max_r = theme.VISIBLE_RADIUS - theme.s(2)
     home = geo.LOCATION_HOME
@@ -791,24 +1148,306 @@ def draw_santa(
         font = pygame.font.Font(None, max(13, theme.s(17)))
     except Exception:
         font = None
-    color = (255, 90, 90)
-
     pos = _screen_xy(santa["lat"], santa["lon"]) if dist_km <= FLAT_PROJECTION_MAX_KM else None
     if pos is not None:
         x, y = pos[0] + ox, pos[1] + oy
         if math.hypot(x - cx, y - cy) <= max_r - theme.s(8):
-            height = _draw_sleigh(
-                surface, x, y, max(48, theme.s(78)), santa.get("heading_deg", 0.0)
-            )
+            # Passing over the radar on another leg of his trip.
+            fx, fy = hud_safe_xy(x, y, _sleigh_clear_r())
+            x, y = int(round(fx)), int(round(fy))
+            height = _draw_sleigh(surface, x, y, _sleigh_width(), santa.get("heading_deg", 0.0))
+            _sleigh_rect = pygame.Rect(0, 0, _sleigh_width(), height)
+            _sleigh_rect.center = (x, y)
             if font is not None:
-                text = f"Santa  {santa['near']}"
-                _blit_label(surface, font, text, color,
+                _blit_label(surface, font, f"Santa  {santa['near']}", _LABEL_COLOR,
                             x, y + height // 2 + theme.s(8), avoid_hud=True)
             return
         ang = _rim_angle(santa, x, y, cx, cy, dist_km)
     else:
         ang = _rim_angle(santa, cx, cy, cx, cy, dist_km)
-    _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, color)
+    _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, _LABEL_COLOR, avoid)
+
+
+# --- The banner: countdown before the visit, "Santa visited" after it.
+
+_face_cache: dict[int, pygame.Surface] = {}
+
+
+def santa_face(size: int) -> pygame.Surface:
+    """A small Santa face (hat, face, beard), drawn in code: the 🎅 icon."""
+    size = max(12, int(size))
+    img = _face_cache.get(size)
+    if img is not None:
+        return img
+    k = 4
+    s = size * k
+    g = pygame.Surface((s, s), pygame.SRCALPHA)
+    red, white, skin = (214, 36, 40), (255, 255, 255), (242, 204, 172)
+    pygame.draw.circle(g, skin, (s // 2, int(s * 0.52)), int(s * 0.27))
+    pygame.draw.ellipse(g, white, pygame.Rect(int(s * 0.20), int(s * 0.55), int(s * 0.60), int(s * 0.42)))
+    pygame.draw.ellipse(g, white, pygame.Rect(int(s * 0.33), int(s * 0.56), int(s * 0.34), int(s * 0.12)))
+    pygame.draw.polygon(g, red, [(int(s * 0.20), int(s * 0.40)), (int(s * 0.80), int(s * 0.40)),
+                                 (int(s * 0.70), int(s * 0.12)), (int(s * 0.46), int(s * 0.04))])
+    pygame.draw.rect(g, white, pygame.Rect(int(s * 0.17), int(s * 0.36), int(s * 0.66), int(s * 0.10)),
+                     border_radius=int(s * 0.05))
+    pygame.draw.circle(g, white, (int(s * 0.80), int(s * 0.12)), int(s * 0.08))
+    for ex in (0.42, 0.58):
+        pygame.draw.circle(g, (30, 30, 30), (int(s * ex), int(s * 0.52)), max(2, int(s * 0.03)))
+    pygame.draw.circle(g, (235, 120, 110), (s // 2, int(s * 0.60)), max(2, int(s * 0.045)))
+    img = pygame.transform.smoothscale(g, (size, size))
+    if len(_face_cache) > 8:
+        _face_cache.clear()
+    _face_cache[size] = img
+    return img
+
+
+def _panel(width: int, height: int) -> pygame.Surface:
+    panel = pygame.Surface((width, height), pygame.SRCALPHA)
+    rad = max(8, theme.s(12))
+    pygame.draw.rect(panel, (8, 12, 20, 205), panel.get_rect(), border_radius=rad)
+    pygame.draw.rect(panel, (214, 36, 40, 230), panel.get_rect(), max(1, theme.s(2)), border_radius=rad)
+    return panel
+
+
+def _fit_in_dial(rect: pygame.Rect) -> pygame.Rect:
+    """Nudge ``rect`` toward the centre until its corners are inside the dial."""
+    cx, cy = theme.CENTER_X, theme.CENTER_Y
+    limit = theme.VISIBLE_RADIUS - theme.s(8)
+    out = rect.copy()
+    for _ in range(40):
+        if all(math.hypot(px - cx, py - cy) <= limit for px, py in
+               (out.topleft, out.topright, out.bottomleft, out.bottomright)):
+            break
+        out.move_ip(int(round((cx - out.centerx) * 0.1)) or 0, int(round((cy - out.centery) * 0.1)) or 0)
+    return out
+
+
+_BANNER_Y = 0.52  # banner centre, as a share of the radius below the centre
+
+
+def _banner_layout(ctx: dict[str, Any]) -> tuple[pygame.Surface, pygame.Rect] | None:
+    """The banner panel and where it goes, or None when there is none."""
+    lines = banner_lines(ctx)
+    if lines is None:
+        return
+    title, sub = lines
+    from display.round_touch import draw as draw_mod
+
+    cy_banner = theme.CENTER_Y + int(theme.VISIBLE_RADIUS * _BANNER_Y)
+    # Widest the banner can be at that height and still sit inside the dial.
+    half_chord = math.sqrt(max(0.0, theme.VISIBLE_RADIUS ** 2 - (theme.VISIBLE_RADIUS * (_BANNER_Y + 0.08)) ** 2))
+    max_w = int(2 * half_chord) - theme.s(16)
+    pad_x, pad_y, gap = theme.s(12), theme.s(7), theme.s(8)
+    for title_px, sub_px in ((17, 12), (15, 11), (13, 10), (12, 9)):
+        f1 = draw_mod.load_font(max(10, theme.s(title_px)), bold=True)
+        f2 = draw_mod.load_font(max(8, theme.s(sub_px)))
+        t1 = f1.render(title, True, (255, 255, 255))
+        t2 = f2.render(sub, True, (255, 214, 140)) if sub else None
+        icon = santa_face(int(t1.get_height() * 1.5))
+        text_w = max(t1.get_width(), t2.get_width() if t2 else 0)
+        w = pad_x * 2 + icon.get_width() + gap + text_w
+        if w <= max_w:
+            break
+    text_h = t1.get_height() + (t2.get_height() + theme.s(2) if t2 else 0)
+    h = pad_y * 2 + max(icon.get_height(), text_h)
+    rect = pygame.Rect(0, 0, w, h)
+    rect.center = (theme.CENTER_X, cy_banner)
+    rect = clear_of_hud(_fit_in_dial(rect), theme.CENTER_X, theme.CENTER_Y)
+    panel = _panel(w, h)
+    panel.blit(icon, (pad_x, (h - icon.get_height()) // 2))
+    tx = pad_x + icon.get_width() + gap
+    ty = (h - text_h) // 2
+    panel.blit(t1, (tx, ty))
+    if t2 is not None:
+        panel.blit(t2, (tx, ty + t1.get_height() + theme.s(2)))
+    return panel, rect
+
+
+# --- Christmas morning: the path he flew around the radar stays drawn.
+
+_trail_cache: tuple[Any, list] = (None, [])
+
+
+def _visit_trail_points(ctx: dict[str, Any], offset: tuple[int, int]) -> list:
+    global _trail_cache
+    times, home = ctx["times"], ctx["home"]
+    if times is None or home is None:
+        return []
+    try:
+        from display.round_touch import radar_hud
+
+        arc = radar_hud.reserved_arc()
+    except Exception:
+        arc = None
+    rk, fc = _range_km(), _facing()
+    key = (times[1], round(rk, 3), round(fc, 1), offset, arc, theme.VISIBLE_RADIUS)
+    if _trail_cache[0] == key:
+        return _trail_cache[1]
+    pts = []
+    r = theme.VISIBLE_RADIUS
+    cx, cy = theme.CENTER_X + offset[0], theme.CENTER_Y + offset[1]
+    t = times[0]
+    step = timedelta(seconds=4)
+    while t < times[2]:
+        st = position_at(t, home, range_km=rk, facing=fc)
+        if st is not None and "local" in st:
+            lx, ly = st["local"]
+            # Stay off the bezel: drop the ends of the legs past the rim.
+            if math.hypot(lx, ly) * r <= r - theme.s(10):
+                pts.append(hud_safe_xy(cx + lx * r, cy + ly * r, theme.s(6)))
+        t += step
+    _trail_cache = (key, pts)
+    return pts
+
+
+def _draw_visit_trail(surface: pygame.Surface, ctx: dict[str, Any], offset) -> None:
+    pts = _visit_trail_points(ctx, offset)
+    if len(pts) < 2:
+        return
+    gold = (238, 196, 70)
+    dot_r = max(1, theme.s(2))
+    spacing = max(6.0, float(theme.s(11)))
+    carry = 0.0
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        seg = math.hypot(x1 - x0, y1 - y0)
+        d = carry
+        while d < seg:
+            f = d / seg if seg else 0.0
+            pygame.draw.circle(surface, gold, (int(x0 + (x1 - x0) * f), int(y0 + (y1 - y0) * f)), dot_r)
+            d += spacing
+        carry = d - seg
+    face = santa_face(theme.s(26))
+    c = (theme.CENTER_X + offset[0], theme.CENTER_Y + offset[1])
+    surface.blit(face, face.get_rect(center=c))
+
+
+# --- Tap Santa for his card.
+
+def card_visible() -> bool:
+    return bool(_card_until) and time.monotonic() < _card_until
+
+
+def show_card() -> None:
+    global _card_until, _card_near_top
+    _card_until = time.monotonic() + CARD_TTL_S
+    # Put the card on the other half of the screen from Santa.
+    _card_near_top = bool(_sleigh_rect is not None and _sleigh_rect.centery > theme.CENTER_Y)
+    invalidate()
+
+
+def hide_card() -> None:
+    global _card_until
+    _card_until = 0.0
+    invalidate()
+
+
+def card_lines(ctx: dict[str, Any] | None) -> list[str]:
+    """The card's text lines (title first)."""
+    if ctx is None:
+        return []
+    santa, times, when = ctx["santa"], ctx["times"], ctx["when"]
+    lines = ["Santa"]
+    if santa is not None:
+        lines.append(santa.get("label", ""))
+    if times is not None:
+        if when < times[0]:
+            lines.append(tr("santa.card.reaches", time=format_duration((times[1] - when).total_seconds())))
+        elif when < times[2]:
+            lines.append(tr("santa.card.here"))
+        else:
+            lines.append(tr("santa.card.visited", time=format_clock(times[1])))
+    if santa is not None and santa.get("phase") not in ("pole", "home"):
+        km = _distance_from_home_km(santa)
+        if km is not None and km >= 0.5:
+            lines.append(tr("santa.distance_away", distance=format_distance(km)))
+    count = presents_delivered(when)
+    if count:
+        lines.append(tr("santa.card.presents", count=format_presents(count)))
+    return lines
+
+
+def presents_delivered(when: datetime) -> int:
+    """A playful running total: share of the night's route done so far."""
+    route = build_route(when.year)
+    depart = route[0]["arrive"] - timedelta(minutes=DEPART_LEAD_MIN)
+    done = route[-1]["arrive"] + timedelta(minutes=DWELL_MIN)
+    if when <= depart:
+        return 0
+    frac = min(1.0, (when - depart).total_seconds() / (done - depart).total_seconds())
+    return int(PRESENTS_PER_NIGHT * frac)
+
+
+def format_presents(count: int) -> str:
+    if count >= 1_000_000_000:
+        return tr("santa.count.billion", n=f"{count / 1e9:.1f}")
+    if count >= 1_000_000:
+        return tr("santa.count.million", n=f"{count / 1e6:.0f}")
+    return f"{count:,}"
+
+
+def _draw_card(surface: pygame.Surface, ctx: dict[str, Any]) -> None:
+    global _card_rect
+    lines = card_lines(ctx)
+    if not lines:
+        return
+    from display.round_touch import draw as draw_mod
+
+    f_title = draw_mod.load_font(max(14, theme.s(19)), bold=True)
+    f_body = draw_mod.load_font(max(11, theme.s(14)))
+    f_hint = draw_mod.load_font(max(9, theme.s(11)))
+    title = f_title.render(lines[0], True, (255, 255, 255))
+    body = [f_body.render(t, True, (235, 235, 235)) for t in lines[1:] if t]
+    hint = f_hint.render(tr("santa.card.close"), True, (160, 170, 185))
+    icon = santa_face(int(title.get_height() * 1.6))
+    pad, gap = theme.s(14), theme.s(4)
+    head_h = max(icon.get_height(), title.get_height())
+    w = pad * 2 + max([icon.get_width() + theme.s(8) + title.get_width(), hint.get_width()]
+                      + [b.get_width() for b in body])
+    h = pad * 2 + head_h + sum(b.get_height() + gap for b in body) + gap * 2 + hint.get_height()
+    rect = pygame.Rect(0, 0, w, h)
+    if _sleigh_rect is None:
+        dy = 0  # nothing to keep clear of: centre it
+    else:
+        dy = -int(theme.VISIBLE_RADIUS * 0.30) if _card_near_top else int(theme.VISIBLE_RADIUS * 0.22)
+    rect.center = (theme.CENTER_X, theme.CENTER_Y + dy)
+    rect = clear_of_hud(_fit_in_dial(rect), theme.CENTER_X, theme.CENTER_Y)
+    panel = _panel(w, h)
+    panel.blit(icon, (pad, pad + (head_h - icon.get_height()) // 2))
+    panel.blit(title, (pad + icon.get_width() + theme.s(8), pad + (head_h - title.get_height()) // 2))
+    y = pad + head_h + gap
+    for b in body:
+        panel.blit(b, ((w - b.get_width()) // 2, y))
+        y += b.get_height() + gap
+    panel.blit(hint, ((w - hint.get_width()) // 2, y + gap))
+    surface.blit(panel, rect)
+    _card_rect = rect
+
+
+def handle_tap(x: int, y: int, alt_x: int | None = None, alt_y: int | None = None) -> bool:
+    """Open/close Santa's card. True when the tap was Santa's."""
+    if _context() is None and not card_visible():
+        return False
+    pts = [(x, y)] + ([(alt_x, alt_y)] if alt_x is not None and alt_y is not None else [])
+    grow = theme.s(10)
+    if card_visible():
+        if _card_rect is not None and any(_card_rect.collidepoint(p) for p in pts):
+            hide_card()
+            return True
+    targets = []
+    if _sleigh_rect is not None:
+        targets.append(_sleigh_rect.inflate(grow, grow))
+    if _banner_rect is not None:
+        targets.append(_banner_rect)
+    if _pointer_xy is not None:
+        r = theme.s(30)
+        targets.append(pygame.Rect(_pointer_xy[0] - r, _pointer_xy[1] - r, 2 * r, 2 * r))
+    if any(t.collidepoint(p) for t in targets for p in pts):
+        if card_visible():
+            hide_card()
+        else:
+            show_card()
+        return True
+    return False
 
 
 def _hits_hud(rect: pygame.Rect, cx: int, cy: int, arc, pad: int) -> bool:
@@ -869,9 +1508,11 @@ def _blit_label(surface, font, text, color, x, y, *, center=True, avoid_hud=Fals
     return rect
 
 
-def _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, color) -> None:
+def _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, color, avoid=None) -> None:
+    global _pointer_xy
     r = max_r - theme.s(6)
     px, py = cx + math.cos(ang) * r, cy + math.sin(ang) * r
+    _pointer_xy = (int(px), int(py))
     size = max(6, theme.s(9))
     tip = (px + math.cos(ang) * size, py + math.sin(ang) * size)
     left = (px + math.cos(ang + 2.5) * size, py + math.sin(ang + 2.5) * size)
@@ -879,8 +1520,11 @@ def _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, color) -> None
     pygame.draw.polygon(surface, color, [tip, left, right])
     if font is None:
         return
-    text = f"Santa {int(round(dist_km)):,} km"
+    text = f"Santa {format_distance(dist_km)}"
     img = font.render(text, True, color)
     lx = px - math.cos(ang) * (size + img.get_width() / 2 + theme.s(4))
     ly = py - math.sin(ang) * (size + img.get_height() / 2 + theme.s(4))
+    label = img.get_rect(center=(int(lx), int(ly))).inflate(theme.s(8), theme.s(8))
+    if avoid is not None and label.colliderect(avoid):
+        return  # the banner already says how far away he is
     _blit_label(surface, font, text, color, lx, ly, avoid_hud=True)

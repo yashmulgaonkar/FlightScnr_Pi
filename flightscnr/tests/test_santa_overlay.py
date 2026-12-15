@@ -130,7 +130,8 @@ class TestFakeClockAndToggle(unittest.TestCase):
         ), mock.patch.dict(os.environ, {so.FAKE_UTC_ENV: "2026-12-25T05:30:00"}):
             self.assertEqual(so.get_santa()["near"], "New York")
             self.assertEqual(so.attribution_text(), "Santa (simulated)")
-            self.assertIn("km", so.status_text())
+            # No home location: no countdown, just where he is.
+            self.assertIn("New York", so.status_text())
 
     def test_default_off(self):
         self.assertIs(settings._defaults["show_santa"], False)
@@ -503,6 +504,244 @@ class TestHomeVisitWander(unittest.TestCase):
         with mock.patch.object(so, "live_items", return_value=marker), \
                 mock.patch.object(radar, "_live_icons", []):
             self.assertEqual(radar.live_icon_frame(), marker)
+
+
+
+RALEIGH = (35.8, -78.6)
+
+
+def _ctx(when, *, home=RALEIGH, preview=False, proof=None):
+    times = so.visit_times(when.year, home)
+    if proof is None:
+        proof = so._in_proof_window(when, times, preview=preview)
+    return {"when": when, "home": home, "preview": preview, "times": times,
+            "santa": so.position_at(when, home), "proof": proof}
+
+
+@unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset")
+class TestParentBanner(unittest.TestCase):
+    """Countdown, bedtime reminder and the morning 'Santa visited' proof."""
+
+    def setUp(self):
+        self._old_tz = _set_tz("America/New_York")
+        self.times = so.visit_times(YEAR, RALEIGH)
+        patches = [
+            mock.patch.object(settings, "santa_bedtime", return_value=""),
+            mock.patch.object(settings, "use_12hr_clock", return_value=True),
+            mock.patch.object(settings, "distance_units", return_value="mi"),
+            mock.patch.object(so.geo, "LOCATION_HOME", RALEIGH),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        _restore_tz(self._old_tz)
+
+    def test_visit_is_at_half_past_midnight_local(self):
+        self.assertEqual(self.times[1], utc(YEAR, 12, 25, 5, 30))
+        self.assertLess(self.times[0], self.times[1])
+        self.assertGreater(self.times[2], self.times[1])
+
+    def test_countdown_reads_hours_and_minutes(self):
+        when = self.times[1] - timedelta(hours=4, minutes=50)
+        title, sub = so.banner_lines(_ctx(when))
+        self.assertEqual(title, "Santa reaches our house in 4 h 50 min")
+        self.assertIn("mi away", sub)
+
+    def test_almost_here_in_the_last_minute(self):
+        # The wander starts minutes before arrival; just before it, he is close.
+        when = self.times[0] - timedelta(seconds=1)
+        title, _ = so.banner_lines(_ctx(when))
+        self.assertTrue(title.startswith("Santa reaches our house in"))
+
+    def test_bedtime_reminder_at_the_parents_time(self):
+        with mock.patch.object(settings, "santa_bedtime", return_value="19:30"):
+            # 19:40 EST on Dec 24 = 00:40 UTC on Dec 25.
+            title, sub = so.banner_lines(_ctx(utc(YEAR, 12, 25, 0, 40)))
+            self.assertEqual(title, "Santa is getting close, time for bed!")
+            self.assertEqual(sub, "He reaches our house in 4 h 50 min")
+            # An hour later the countdown is back.
+            title, _ = so.banner_lines(_ctx(utc(YEAR, 12, 25, 1, 40)))
+            self.assertTrue(title.startswith("Santa reaches our house in"))
+
+    def test_no_banner_while_he_is_here(self):
+        self.assertIsNone(so.banner_lines(_ctx(self.times[1])))
+
+    def test_morning_proof_until_end_of_christmas_day(self):
+        title, sub = so.banner_lines(_ctx(utc(YEAR, 12, 25, 12, 30)))
+        self.assertEqual(title, "Santa visited at 12:30 AM")
+        self.assertEqual(sub, "Merry Christmas!")
+        # Dec 25 23:59 EST still shows it; Dec 26 00:00 EST does not.
+        self.assertTrue(so._in_proof_window(utc(YEAR, 12, 26, 4, 59), self.times, preview=False))
+        self.assertFalse(so._in_proof_window(utc(YEAR, 12, 26, 5, 0), self.times, preview=False))
+        self.assertFalse(so._in_proof_window(self.times[2] - timedelta(seconds=1), self.times, preview=False))
+
+    def test_visited_time_follows_the_clock_setting(self):
+        with mock.patch.object(settings, "use_12hr_clock", return_value=False):
+            title, _ = so.banner_lines(_ctx(utc(YEAR, 12, 25, 12, 30)))
+        self.assertEqual(title, "Santa visited at 00:30")
+
+    def test_formatting(self):
+        self.assertEqual(so.format_duration(3600), "1 h")
+        self.assertEqual(so.format_duration(59), "1 min")
+        self.assertEqual(so.format_duration(2 * 3600 + 61), "2 h 2 min")
+        self.assertEqual(so.format_distance(100.0), "62 mi")
+        with mock.patch.object(settings, "distance_units", return_value="km"):
+            self.assertEqual(so.format_distance(1234.4), "1,234 km")
+        with mock.patch.object(settings, "distance_units", return_value="nm"):
+            self.assertEqual(so.format_distance(9.26), "5.0 nm")
+
+
+class TestPreview(unittest.TestCase):
+    """The portal's 'Preview Santa's visit' replays the home visit now."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp(prefix="santa-preview-")
+        p = mock.patch.object(so, "PREVIEW_FILE", os.path.join(d, "santa_preview.json"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(so.clear_preview_request)
+        so._preview_cache = (-1.0, None)
+        so._preview_seen_mtime = 0.0
+
+    def test_request_round_trip(self):
+        so.write_preview_request(9.0, now=1000.0)
+        self.assertEqual(so._read_preview(), {"started": 1000.0, "speed": 9.0})
+        so.clear_preview_request()
+        self.assertIsNone(so._read_preview())
+
+    def test_garbage_request_is_ignored(self):
+        with open(so.PREVIEW_FILE, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        self.assertIsNone(so._read_preview())
+
+    def test_clock_runs_through_the_visit_then_holds_the_proof(self):
+        year = datetime.now(UTC).year
+        start, arrive, end = so.visit_times(year, RALEIGH)
+        req = {"started": 1000.0, "speed": 9.0}
+        run_s = so.preview_length_s(9.0)
+        when, proof = so.preview_clock(req, RALEIGH, now=1000.0)
+        self.assertEqual(when, start - timedelta(minutes=so.PREVIEW_LEAD_MIN))
+        self.assertFalse(proof)
+        when, proof = so.preview_clock(req, RALEIGH, now=1000.0 + run_s / 2)
+        self.assertTrue(start < when < end)
+        when, proof = so.preview_clock(req, RALEIGH, now=1000.0 + run_s + 1)
+        self.assertTrue(proof)
+        self.assertGreater(when, end)
+        self.assertIsNone(so.preview_clock(req, RALEIGH, now=1000.0 + run_s + so.PREVIEW_PROOF_S + 1))
+        self.assertIsNone(so.preview_clock(req, None, now=1000.0))
+
+    def test_quick_preview_is_about_three_minutes(self):
+        self.assertLess(so.preview_length_s(so.PREVIEW_QUICK_SPEED), 4 * 60)
+        self.assertGreater(so.preview_length_s(1.0), 15 * 60)
+
+    def test_poll_fires_once_per_request(self):
+        with mock.patch.object(so, "_home", return_value=RALEIGH):
+            self.assertFalse(so.poll_preview())
+            so.write_preview_request(9.0)
+            self.assertTrue(so.poll_preview())
+            self.assertFalse(so.poll_preview())
+
+    def test_preview_works_with_follow_santa_off(self):
+        so.write_preview_request(9.0)
+        with mock.patch.object(so, "_enabled", return_value=False), \
+                mock.patch.object(so, "_home", return_value=RALEIGH):
+            so._ctx_cache = (0.0, None)
+            ctx = so._context()
+        self.assertIsNotNone(ctx)
+        self.assertTrue(ctx["preview"])
+        self.assertIsNotNone(ctx["santa"])
+
+
+class TestSleighStaysOffTheHud(unittest.TestCase):
+    ARC = (-1.5707963267948966, 0.96, 297, 63)
+
+    def setUp(self):
+        from display.round_touch import theme
+
+        self.theme = theme
+        self.cx, self.cy = theme.CENTER_X, theme.CENTER_Y
+        p = mock.patch("display.round_touch.radar_hud.reserved_arc", return_value=self.ARC)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _radius_angle(self, x, y):
+        import math
+
+        return math.hypot(x - self.cx, y - self.cy), math.atan2(y - self.cy, x - self.cx)
+
+    def test_point_under_the_pill_is_pulled_inside_it(self):
+        clear = 72.0
+        inner = self.ARC[2] - self.ARC[3] / 2 - clear
+        for dx in (-120, -40, 0, 60, 150):
+            y = self.cy - (self.ARC[2] ** 2 - dx ** 2) ** 0.5
+            x, y = so.hud_safe_xy(self.cx + dx, y, clear)
+            r, _ = self._radius_angle(x, y)
+            self.assertLessEqual(r, inner + 0.5)
+
+    def test_point_away_from_the_pill_is_untouched(self):
+        for x, y in ((self.cx, self.cy + 250), (self.cx + 40, self.cy), (self.cx, self.cy - 50)):
+            self.assertEqual(so.hud_safe_xy(x, y, 72.0), (x, y))
+
+
+class TestCard(unittest.TestCase):
+    def setUp(self):
+        import pygame
+
+        pygame.init()
+        self.pygame = pygame
+        so.hide_card()
+        self.addCleanup(so.hide_card)
+
+    def test_card_lines_before_during_after(self):
+        with mock.patch.object(settings, "distance_units", return_value="km"):
+            times = so.visit_times(YEAR, RALEIGH)
+            before = so.card_lines(_ctx(times[1] - timedelta(hours=2)))
+            self.assertEqual(before[0], "Santa")
+            self.assertIn("Reaches our house in 2 h", before)
+            self.assertTrue(any(line.endswith("km away") for line in before))
+            self.assertTrue(any("presents delivered" in line for line in before))
+            self.assertIn("At our house right now!", so.card_lines(_ctx(times[1])))
+            after = so.card_lines(_ctx(times[2] + timedelta(hours=1)))
+            self.assertTrue(any(line.startswith("Visited our house at") for line in after))
+
+    def test_presents_grow_through_the_night(self):
+        early = so.presents_delivered(utc(YEAR, 12, 24, 12, 0))
+        late = so.presents_delivered(utc(YEAR, 12, 25, 12, 0))
+        self.assertGreater(late, early)
+        self.assertLessEqual(late, so.PRESENTS_PER_NIGHT)
+        self.assertEqual(so.presents_delivered(utc(YEAR, 12, 1)), 0)
+        self.assertEqual(so.format_presents(1_100_000_000), "1.1 billion")
+
+    def test_tap_on_santa_toggles_the_card(self):
+        rect = self.pygame.Rect(100, 100, 60, 30)
+        with mock.patch.object(so, "_context", return_value={"santa": {}}), \
+                mock.patch.object(so, "_sleigh_rect", rect), \
+                mock.patch.object(so, "_banner_rect", None), \
+                mock.patch.object(so, "_pointer_xy", None):
+            self.assertFalse(so.handle_tap(400, 400))
+            self.assertFalse(so.card_visible())
+            self.assertTrue(so.handle_tap(130, 115))
+            self.assertTrue(so.card_visible())
+            with mock.patch.object(so, "_card_rect", self.pygame.Rect(300, 300, 100, 80)):
+                self.assertTrue(so.handle_tap(350, 340))  # tap on the card closes it
+            self.assertFalse(so.card_visible())
+
+    def test_no_tap_handling_without_santa(self):
+        with mock.patch.object(so, "_context", return_value=None):
+            self.assertFalse(so.handle_tap(130, 115))
+
+
+class TestBedtimeSetting(unittest.TestCase):
+    def test_normalise(self):
+        self.assertEqual(settings.normalise_santa_bedtime("7:05"), "07:05")
+        self.assertEqual(settings.normalise_santa_bedtime(" 19:30 "), "19:30")
+        self.assertEqual(settings.normalise_santa_bedtime(""), "")
+        self.assertEqual(settings.normalise_santa_bedtime(None), "")
+        for bad in ("24:00", "19:60", "7pm", "19", "ab:cd", "-1:30"):
+            with self.assertRaises(ValueError):
+                settings.normalise_santa_bedtime(bad)
 
 
 if __name__ == "__main__":

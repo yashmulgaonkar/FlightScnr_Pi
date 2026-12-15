@@ -453,6 +453,7 @@ _defaults = {
     "show_cyclones": False,
     # Christmas Eve novelty: follow Santa around the world (local model, no network).
     "show_santa": False,
+    "santa_bedtime": "19:30",
     "show_restricted_airspace": False,
     # FAA temporary flight restrictions (US).
     "show_tfrs": False,
@@ -2399,6 +2400,33 @@ def toggle_show_santa():
 
 def set_show_santa(enabled: bool):
     _state["show_santa"] = bool(enabled)
+    _save(_state)
+
+
+def normalise_santa_bedtime(value) -> str:
+    """'HH:MM' (24 h), or '' for no bedtime reminder. Raises ValueError."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parts = text.split(":")
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise ValueError("Bedtime must be HH:MM")
+    hh, mm = int(parts[0]), int(parts[1])
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ValueError("Bedtime must be HH:MM")
+    return f"{hh:02d}:{mm:02d}"
+
+
+def santa_bedtime() -> str:
+    """Christmas Eve bedtime for the 'time for bed' reminder; '' = off."""
+    try:
+        return normalise_santa_bedtime(_state.get("santa_bedtime", "19:30"))
+    except ValueError:
+        return "19:30"
+
+
+def set_santa_bedtime(value) -> None:
+    _state["santa_bedtime"] = normalise_santa_bedtime(value)
     _save(_state)
 
 
