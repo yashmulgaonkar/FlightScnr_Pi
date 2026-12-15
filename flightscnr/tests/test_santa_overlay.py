@@ -744,5 +744,117 @@ class TestBedtimeSetting(unittest.TestCase):
                 settings.normalise_santa_bedtime(bad)
 
 
+
+@unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset")
+class TestParentSchedule(unittest.TestCase):
+    """Parents choose when Santa arrives and from when he shows."""
+
+    def setUp(self):
+        self._old_tz = _set_tz("America/New_York")
+        so._route_cache.clear()
+        self.addCleanup(so._route_cache.clear)
+        for p in (mock.patch.object(settings, "use_12hr_clock", return_value=True),
+                  mock.patch.object(settings, "santa_bedtime", return_value="")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        _restore_tz(self._old_tz)
+
+    def _arrival(self, hhmm):
+        p = mock.patch.object(settings, "santa_arrival", return_value=hhmm)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _start(self, hhmm):
+        p = mock.patch.object(settings, "santa_start", return_value=hhmm)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_default_arrival_is_unchanged(self):
+        self._arrival("00:30")
+        self.assertEqual(so.visit_times(YEAR, RALEIGH)[1], utc(YEAR, 12, 25, 5, 30))
+
+    def test_evening_arrival_on_christmas_eve(self):
+        self._arrival("20:00")
+        start, arrive, end = so.visit_times(YEAR, RALEIGH)
+        self.assertEqual(arrive, utc(YEAR, 12, 25, 1, 0))  # 20:00 EST Dec 24
+        st = so.position_at(arrive + timedelta(minutes=1), RALEIGH, range_km=100.0, facing=0.0)
+        self.assertEqual(st["local"], (0.0, 0.0))
+        self.assertTrue(st["at_home"])
+
+    def test_small_hours_arrival_on_christmas_day(self):
+        self._arrival("02:15")
+        self.assertEqual(so.visit_times(YEAR, RALEIGH)[1], utc(YEAR, 12, 25, 7, 15))
+
+    def test_detour_keeps_other_stops_clear_of_the_visit(self):
+        # 23:30 EST = 04:30 UTC: Halifax's 00:30 AST arrival is exactly then.
+        self._arrival("23:30")
+        route = so.build_route(YEAR, RALEIGH)
+        arrivals = [s["arrive"] for s in route]
+        self.assertEqual(arrivals, sorted(arrivals))
+        self.assertEqual(len(set(arrivals)), len(arrivals))
+        i = next(i for i, s in enumerate(route) if s["home"])
+        before, home, after = route[i - 1], route[i], route[i + 1]
+        dwell = timedelta(minutes=so.DWELL_MIN)
+        self.assertLessEqual(before["arrive"] + dwell,
+                             home["arrive"] - timedelta(minutes=so.WANDER_IN_MIN))
+        self.assertGreaterEqual(after["arrive"],
+                                home["arrive"] + dwell + timedelta(minutes=so.WANDER_OUT_MIN))
+        self.assertIn("Halifax", [s["name"] for s in route[i + 1:]])
+
+    def test_countdown_and_proof_follow_the_arrival(self):
+        self._arrival("20:00")
+        times = so.visit_times(YEAR, RALEIGH)
+        with mock.patch.object(so.geo, "LOCATION_HOME", RALEIGH):
+            title, _ = so.banner_lines(_ctx(times[1] - timedelta(hours=2)))
+            self.assertEqual(title, "Santa reaches our house in 2 h")
+            title, _ = so.banner_lines(_ctx(times[2] + timedelta(minutes=5)))
+            self.assertEqual(title, "Santa visited at 8:00 PM")
+
+    def test_nothing_shows_before_the_start_time(self):
+        self._start("15:00")
+        with mock.patch.object(so, "_enabled", return_value=True), \
+                mock.patch.object(so, "_home", return_value=RALEIGH), \
+                mock.patch.object(so, "_read_preview", return_value=None):
+            os.environ[so.FAKE_UTC_ENV] = "2026-12-24T19:59:00+00:00"  # 14:59 EST
+            self.addCleanup(os.environ.pop, so.FAKE_UTC_ENV, None)
+            so._ctx_cache = (0.0, None)
+            self.assertIsNone(so._context())
+            os.environ[so.FAKE_UTC_ENV] = "2026-12-24T20:00:00+00:00"  # 15:00 EST
+            so._ctx_cache = (0.0, None)
+            self.assertIsNotNone(so._context())
+
+    def test_schedule_text(self):
+        with mock.patch.object(settings, "santa_arrival", return_value="20:00"), \
+                mock.patch.object(settings, "santa_start", return_value="15:00"):
+            text = so.schedule_text(RALEIGH, YEAR)
+        self.assertIn("Santa leaves the North Pole on Dec 24 at", text)
+        self.assertIn("The radar shows him from Dec 24 at 3:00 PM.", text)
+        self.assertIn("lands at the centre of your radar on Dec 24 at 8:00 PM", text)
+        # Unsaved values from the portal win over the saved ones.
+        text = so.schedule_text(RALEIGH, YEAR, arrival="01:00", start="")
+        self.assertIn("on Dec 25 at 1:00 AM", text)
+        self.assertNotIn("shows him from", text)
+
+
+class TestScheduleSettings(unittest.TestCase):
+    def test_arrival_range(self):
+        for ok in ("16:00", "20:00", "23:59", "00:00", "06:00", "6:00"):
+            self.assertTrue(settings.normalise_santa_arrival(ok))
+        for bad in ("15:59", "06:01", "12:00", "", "noon"):
+            with self.assertRaises(ValueError):
+                settings.normalise_santa_arrival(bad)
+
+    def test_start_must_be_before_arrival(self):
+        self.assertEqual(settings.normalise_santa_start("", "20:00"), "")
+        self.assertEqual(settings.normalise_santa_start("15:00", "20:00"), "15:00")
+        self.assertEqual(settings.normalise_santa_start("23:00", "00:30"), "23:00")
+        with self.assertRaises(ValueError):
+            settings.normalise_santa_start("20:00", "20:00")
+        with self.assertRaises(ValueError):
+            settings.normalise_santa_start("21:00", "20:00")
+
+
 if __name__ == "__main__":
     unittest.main()

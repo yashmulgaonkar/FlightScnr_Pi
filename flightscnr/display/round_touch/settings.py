@@ -454,6 +454,8 @@ _defaults = {
     # Christmas Eve novelty: follow Santa around the world (local model, no network).
     "show_santa": False,
     "santa_bedtime": "19:30",
+    "santa_arrival": "00:30",
+    "santa_start": "",
     "show_restricted_airspace": False,
     # FAA temporary flight restrictions (US).
     "show_tfrs": False,
@@ -2427,6 +2429,67 @@ def santa_bedtime() -> str:
 
 def set_santa_bedtime(value) -> None:
     _state["santa_bedtime"] = normalise_santa_bedtime(value)
+    _save(_state)
+
+
+# Santa's arrival at the radar: a night-time clock reading. 16:00-23:59 is on
+# Dec 24, 00:00-06:00 is the small hours of Dec 25.
+SANTA_ARRIVAL_DEFAULT = "00:30"
+
+
+def santa_arrival_minutes(hhmm: str) -> int:
+    """Minutes from Dec 24 00:00 local to an arrival 'HH:MM' (24 h)."""
+    hh, mm = (int(p) for p in hhmm.split(":", 1))
+    return (hh + (24 if hh < 12 else 0)) * 60 + mm
+
+
+def normalise_santa_arrival(value) -> str:
+    """'HH:MM' between 16:00 and 06:00. Raises ValueError."""
+    text = normalise_santa_bedtime(value)
+    if not text:
+        raise ValueError("Arrival must be HH:MM")
+    mins = santa_arrival_minutes(text)
+    if not (16 * 60 <= mins <= 30 * 60):
+        raise ValueError("Arrival must be between 16:00 and 06:00")
+    return text
+
+
+def normalise_santa_start(value, arrival: str | None = None) -> str:
+    """'HH:MM' on Dec 24 when Santa appears, '' = all day. Raises ValueError.
+
+    It must come before the arrival (when the arrival is on Dec 24 too).
+    """
+    text = normalise_santa_bedtime(value)
+    if text and arrival:
+        start = int(text[:2]) * 60 + int(text[3:])  # always on Dec 24
+        if start >= santa_arrival_minutes(arrival):
+            raise ValueError("Start must be before Santa's arrival")
+    return text
+
+
+def santa_arrival() -> str:
+    """When Santa reaches the radar's location ('HH:MM', night of Dec 24)."""
+    try:
+        return normalise_santa_arrival(_state.get("santa_arrival", SANTA_ARRIVAL_DEFAULT))
+    except ValueError:
+        return SANTA_ARRIVAL_DEFAULT
+
+
+def santa_start() -> str:
+    """From when on Dec 24 Santa shows on the radar ('HH:MM'); '' = all day."""
+    try:
+        return normalise_santa_start(_state.get("santa_start", ""), santa_arrival())
+    except ValueError:
+        return ""
+
+
+def set_santa_schedule(start=None, arrival=None) -> None:
+    """Save the start and/or arrival together, validated against each other."""
+    new_arrival = santa_arrival() if arrival is None else normalise_santa_arrival(arrival)
+    new_start = _state.get("santa_start", "") if start is None else start
+    new_start = normalise_santa_start(new_start, new_arrival)
+    _state["santa_arrival"] = new_arrival
+    _state["santa_start"] = new_start
     _save(_state)
 
 

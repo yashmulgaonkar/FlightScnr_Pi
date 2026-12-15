@@ -160,22 +160,62 @@ def _home() -> tuple[float, float] | None:
         return None
 
 
+def _local_dec24(year: int, minutes: int) -> datetime:
+    """UTC time of ``minutes`` after Dec 24 00:00 in the Pi's local time."""
+    return (datetime(year, 12, 24) + timedelta(minutes=minutes)).astimezone().astimezone(timezone.utc)
+
+
+def home_arrival_utc(year: int, hhmm: str | None = None) -> datetime | None:
+    """When Santa reaches the radar (the parent's portal setting), in UTC."""
+    try:
+        hhmm = settings.santa_arrival() if hhmm is None else hhmm
+        return _local_dec24(year, settings.santa_arrival_minutes(hhmm))
+    except Exception:
+        return None
+
+
+def show_from_utc(year: int, hhmm: str | None = None) -> datetime | None:
+    """From when on Dec 24 Santa shows on the radar (portal setting), or None."""
+    try:
+        raw = settings.santa_start() if hhmm is None else hhmm
+        if not raw:
+            return None
+        hh, mm = (int(p) for p in raw.split(":", 1))
+        return _local_dec24(year, hh * 60 + mm)
+    except Exception:
+        return None
+
+
 def build_route(
-    year: int, home: tuple[float, float] | None = None
+    year: int, home: tuple[float, float] | None = None, *, arrival_hhmm: str | None = None
 ) -> list[dict[str, Any]]:
     """Ordered stops for ``year`` with their UTC arrival datetimes.
 
-    When ``home`` is given it is added as one more stop, arriving at 00:30 local
-    time on Dec 25 (the Pi's timezone). If that collides with a built-in stop in
-    the same timezone, home goes first and the other stop is staggered after it.
+    When ``home`` is given it is added as one more stop, arriving at the
+    parent's arrival time (portal; default 00:30 local on Dec 25, the Pi's
+    timezone). At 00:30, if that collides with a built-in stop in the same
+    timezone, home goes first and the other stop is staggered after it. At any
+    other time Santa makes a detour to the radar, and stops that would overlap
+    the visit move to just after it.
     """
     home_key = None if home is None else (round(home[0], 3), round(home[1], 3))
     home_off = _local_offset_hours(year) if home is not None else None
-    key = (year, home_key, home_off)
+    arrival = home_arrival_utc(year, arrival_hhmm) if home is not None else None
+    if arrival is not None and home_off is not None:
+        default = datetime(year, 12, 25, tzinfo=timezone.utc) - timedelta(
+            hours=home_off) + timedelta(minutes=ARRIVAL_LOCAL_MINUTES)
+        if arrival == default:
+            arrival = None  # the usual 00:30 stop, in timezone order
+    key = (year, home_key, home_off, arrival)
     with _lock:
         cached = _route_cache.get(key)
     if cached is not None:
         return cached
+    if arrival is not None:
+        stops = _route_with_detour(build_route(year), home, arrival)
+        with _lock:
+            _route_cache[key] = stops
+        return stops
     christmas = datetime(year, 12, 25, tzinfo=timezone.utc)
     raw: list[tuple[str, float, float, float, bool]] = [
         (n, la, lo, off, False) for n, la, lo, off in _STOPS_RAW
@@ -204,6 +244,39 @@ def build_route(
     with _lock:
         _route_cache[key] = stops
     return stops
+
+
+def _route_with_detour(
+    stops: list[dict[str, Any]], home: tuple[float, float], arrival: datetime
+) -> list[dict[str, Any]]:
+    """``stops`` plus home at ``arrival``, the visit kept clear of other stops."""
+    dwell = timedelta(minutes=DWELL_MIN)
+    # The stop before must be gone when he reaches the radar edge, and the
+    # next one must not start before he has wandered off it.
+    clear_from = arrival - timedelta(minutes=WANDER_IN_MIN + 2)
+    clear_to = arrival + dwell + timedelta(minutes=HOME_TIE_EXTRA_MIN)
+    out, after = [], []
+    for s in stops:
+        s = dict(s)
+        if s["arrive"] + dwell > clear_from and s["arrive"] < clear_to:
+            after.append(s)
+        else:
+            out.append(s)
+    for j, s in enumerate(after):
+        s["arrive"] = clear_to + timedelta(minutes=j * TIE_STAGGER_MIN)
+    out = sorted(out + after, key=lambda s: s["arrive"])
+    # Keep the moved stops from running into the ones after them.
+    last = None
+    gap = timedelta(minutes=TIE_STAGGER_MIN)
+    for s in out:
+        if s["arrive"] >= clear_to and last is not None and s["arrive"] < last + gap:
+            s["arrive"] = last + gap
+        if s["arrive"] >= clear_to:
+            last = s["arrive"]
+    out.append({"name": HOME_STOP_NAME, "lat": home[0], "lon": home[1],
+                "arrive": arrival, "home": True})
+    out.sort(key=lambda s: s["arrive"])
+    return out
 
 
 def window(year: int) -> tuple[datetime, datetime]:
@@ -551,12 +624,12 @@ def clear_preview_request() -> None:
         pass
 
 
-def visit_times(year: int, home: tuple[float, float] | None):
+def visit_times(year: int, home: tuple[float, float] | None, *, arrival_hhmm: str | None = None):
     """(wander starts, arrives at home, wander ends) in UTC, or None."""
     if home is None:
         return None
     try:
-        stop = next(s for s in build_route(year, home) if s.get("home"))
+        stop = next(s for s in build_route(year, home, arrival_hhmm=arrival_hhmm) if s.get("home"))
     except StopIteration:
         return None
     arrive = stop["arrive"]
@@ -628,8 +701,12 @@ def _context() -> dict[str, Any] | None:
     home = _home()
     req = _read_preview()
     enabled = _enabled()
+    try:
+        schedule = (settings.santa_start(), settings.santa_arrival())
+    except Exception:
+        schedule = None
     key = (enabled, home, None if req is None else tuple(req.values()),
-           os.environ.get(FAKE_UTC_ENV, ""))
+           os.environ.get(FAKE_UTC_ENV, ""), schedule)
     stamp, cached = _ctx_cache
     if stamp and now - stamp < 0.05 and cached is not None and cached[0] == key:
         return cached[1]
@@ -638,7 +715,10 @@ def _context() -> dict[str, Any] | None:
     if pv is not None:
         ctx = {"when": pv[0], "home": home, "preview": True}
     elif enabled:
-        ctx = {"when": now_utc(), "home": home, "preview": False}
+        when = now_utc()
+        start = show_from_utc(when.year)
+        if start is None or when >= start:
+            ctx = {"when": when, "home": home, "preview": False}
     if ctx is not None:
         when = ctx["when"]
         ctx["santa"] = position_at(when, home)
@@ -755,6 +835,57 @@ def format_clock(when: datetime) -> str:
     if twelve:
         return f"{local.hour % 12 or 12}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
     return f"{local.hour:02d}:{local.minute:02d}"
+
+
+def season_year(now: datetime | None = None) -> int:
+    """The Christmas the portal talks about: this year's, or next after Dec 26."""
+    local = (now or now_utc()).astimezone()
+    return local.year + (1 if (local.month, local.day) > (12, 26) else 0)
+
+
+def schedule(
+    home: tuple[float, float] | None, year: int | None = None, *,
+    arrival: str | None = None, start: str | None = None,
+) -> dict[str, Any]:
+    """This year's times (UTC): depart, show_from, wander_in, arrive, wander_out.
+
+    ``arrival`` / ``start`` ('HH:MM') override the saved settings, so the
+    portal can show the effect of times before they are saved.
+    """
+    year = season_year() if year is None else year
+    route = build_route(year, home, arrival_hhmm=arrival)
+    out = {
+        "depart": route[0]["arrive"] - timedelta(minutes=DEPART_LEAD_MIN),
+        "show_from": show_from_utc(year, start),
+        "arrive": home_arrival_utc(year, arrival),
+        "wander_in": None,
+        "wander_out": None,
+    }
+    times = visit_times(year, home, arrival_hhmm=arrival)
+    if times is not None:
+        out["wander_in"], out["arrive"], out["wander_out"] = times
+    return out
+
+
+def _day_clock(when: datetime) -> str:
+    return tr("santa.day_time", day=when.astimezone().day, time=format_clock(when))
+
+
+def schedule_text(
+    home: tuple[float, float] | None, year: int | None = None, *,
+    arrival: str | None = None, start: str | None = None,
+) -> str:
+    """The portal's summary of the night, in the Pi's local time."""
+    sc = schedule(home, year, arrival=arrival, start=start)
+    parts = [tr("santa.schedule.depart", time=_day_clock(sc["depart"]))]
+    if sc["show_from"] is not None:
+        parts.append(tr("santa.schedule.show_from", time=_day_clock(sc["show_from"])))
+    if sc["wander_in"] is not None:
+        parts.append(tr("santa.schedule.visit", start=format_clock(sc["wander_in"]),
+                        arrive=_day_clock(sc["arrive"]), end=format_clock(sc["wander_out"])))
+    elif sc["arrive"] is not None:
+        parts.append(tr("santa.schedule.arrive", time=_day_clock(sc["arrive"])))
+    return " ".join(parts)
 
 
 def _distance_from_home_km(santa: dict[str, Any]) -> float | None:

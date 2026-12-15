@@ -87,3 +87,36 @@ def test_preview_needs_a_location(portal):
         resp = client.post("/santa/preview", json={"mode": "quick"})
     assert resp.status_code == 400
     assert not Path(so.PREVIEW_FILE).exists()
+
+
+def test_schedule_round_trip(portal):
+    client, settings, _so = portal
+    body = client.get("/radar/json").get_json()
+    assert body["santa_arrival"] == "00:30"
+    assert body["santa_start"] == ""
+    resp = client.post("/radar", json={"santa_arrival": "19:45", "santa_start": "14:00"})
+    assert resp.status_code == 200
+    assert settings.santa_arrival() == "19:45"
+    assert settings.santa_start() == "14:00"
+    body = client.get("/radar/json").get_json()
+    assert (body["santa_arrival"], body["santa_start"]) == ("19:45", "14:00")
+
+
+def test_start_after_arrival_is_rejected(portal):
+    client, settings, _so = portal
+    resp = client.post("/radar", json={"santa_arrival": "19:00", "santa_start": "20:00"})
+    assert resp.status_code == 400
+    assert "before" in resp.get_json()["message"]
+    assert (settings.santa_arrival(), settings.santa_start()) == ("00:30", "")
+    assert client.post("/radar", json={"santa_arrival": "12:00"}).status_code == 400
+
+
+def test_schedule_preview_text(portal):
+    client, settings, so = portal
+    with mock.patch.object(so, "_home", return_value=(35.8, -78.6)):
+        resp = client.get("/santa/schedule?arrival=20:00&start=")
+        assert resp.status_code == 200
+        assert "Santa leaves the North Pole" in resp.get_json()["text"]
+        assert client.get("/santa/schedule?arrival=13:00").status_code == 400
+        assert client.get("/santa/schedule?arrival=20:00&start=21:00").status_code == 400
+    assert settings.santa_arrival() == "00:30"  # nothing was saved

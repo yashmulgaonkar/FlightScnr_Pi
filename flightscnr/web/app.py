@@ -1672,6 +1672,8 @@ def radar_json():
             "show_cyclones": settings.show_cyclones(),
             "show_santa": settings.show_santa(),
             "santa_bedtime": settings.santa_bedtime(),
+            "santa_arrival": settings.santa_arrival(),
+            "santa_start": settings.santa_start(),
             "show_restricted_airspace": settings.show_restricted_airspace(),
             "show_tfrs": settings.show_tfrs(),
             "show_airport_centerlines": settings.show_airport_centerlines(),
@@ -1941,6 +1943,14 @@ def radar_save():
         except ValueError:
             return jsonify({"ok": False, "message": "Bedtime must be HH:MM, or empty for none."}), 400
         santa_overlay.invalidate()
+    if "santa_arrival" in data or "santa_start" in data:
+        from display.round_touch import santa_overlay
+
+        try:
+            settings.set_santa_schedule(start=data.get("santa_start"), arrival=data.get("santa_arrival"))
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": f"Santa's times: {exc}."}), 400
+        santa_overlay.invalidate()
     if "show_restricted_airspace" in data:
         from display.round_touch import airspace_overlay
 
@@ -2050,6 +2060,29 @@ def off_hours_json():
     from display.round_touch import off_hours
 
     return jsonify(off_hours.prefs())
+
+
+@app.get("/santa/schedule")
+def santa_schedule():
+    """This year's Santa times for the portal, optionally for unsaved inputs."""
+    from display.round_touch import santa_overlay, settings
+
+    arrival = request.args.get("arrival")
+    start = request.args.get("start")
+    saved = (settings.santa_arrival(), settings.santa_start())
+    try:
+        if arrival is not None:
+            arrival = settings.normalise_santa_arrival(arrival)
+        if start is not None:
+            start = settings.normalise_santa_start(start, arrival or saved[0])
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": f"{exc}."}), 400
+    text = santa_overlay.schedule_text(
+        santa_overlay._home(),
+        arrival=arrival or saved[0],
+        start=saved[1] if start is None else start,
+    )
+    return jsonify({"ok": True, "text": text})
 
 
 @app.post("/santa/preview")
