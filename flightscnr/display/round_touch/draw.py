@@ -746,7 +746,7 @@ def draw_timeout_ring(
     overlay.fill((0, 0, 0, 0))
     start = -math.pi / 2
     ocx = ocy = side * 0.5
-    color = tuple(theme.SWEEP[:3])
+    color = _soft_ring_color(theme.SWEEP)
     bright, track, cap, glow, sectors = _ring_layers(side, r, width, color)
     # Full-frame alpha blits cost ~7 ms each on a Pi 4, so copy only the small
     # boxes along the ring. MAX blending onto the cleared overlay is a copy,
@@ -799,6 +799,17 @@ _ring_overlay_cache: dict[int, pygame.Surface] = {}
 _ring_layers_cache: dict[tuple, tuple] = {}
 _RING_SS = 3          # supersampling for the cached anti-aliased ring
 _RING_TRACK_ALPHA = 46  # dim "time used" track (of 255)
+
+
+_RING_WHITE_MIX = 0.18  # lift toward white: less neon saturation
+_RING_DIM = 0.82        # then lower the brightness a little
+
+
+def _soft_ring_color(rgb) -> tuple[int, int, int]:
+    """Theme accent toned down for the countdown ring (pure 0,255,0 glares)."""
+    return tuple(
+        int(round((c + (255 - c) * _RING_WHITE_MIX) * _RING_DIM)) for c in rgb[:3]
+    )
 
 
 def _ring_layers(side: int, r: float, width: int, color) -> tuple:
