@@ -1339,6 +1339,16 @@ class RoundTouchDisplay:
             power_menu.clear_icon()
         self._draw_alarm_overlay()
         self._draw_ram_notice()
+        # Popups go in before the timeout-ring snapshot below: ring ticks
+        # repaint from that snapshot, and would wipe a popup drawn after it.
+        if self._tracking_cleared_popup:
+            tracked.draw_tracking_cleared_popup(self.surface)
+        else:
+            tracked.clear_tracking_cleared_popup()
+        if self._santa_joke_popup and self.screen != SCREEN_DISCLAIMER:
+            santa_overlay.draw_joke_popup(self.surface)
+        else:
+            santa_overlay.clear_joke_popup()
         remaining = self._timeout_remaining_fraction()
         if remaining is not None:
             # Snapshot content+bezel (no ring) and a pre-rotated display base so
@@ -1350,14 +1360,6 @@ class RoundTouchDisplay:
             self._invalidate_timeout_content_cache()
         # Reboot/shutdown progress sits above all screens (install auto-reboot,
         # System → Reboot, portal X11 switch).
-        if self._tracking_cleared_popup:
-            tracked.draw_tracking_cleared_popup(self.surface)
-        else:
-            tracked.clear_tracking_cleared_popup()
-        if self._santa_joke_popup and self.screen != SCREEN_DISCLAIMER:
-            santa_overlay.draw_joke_popup(self.surface)
-        else:
-            santa_overlay.clear_joke_popup()
         self._draw_reboot_progress_overlay()
         _t = time.perf_counter()
         if not bezel_applied:
@@ -1872,6 +1874,8 @@ class RoundTouchDisplay:
             int(self._atc_picker_scroll.offset) if self._atc_picker else 0,
             self._atc_picker_pressed_id or "",
             self._system_confirm or "",
+            bool(self._tracking_cleared_popup),
+            bool(self._santa_joke_popup),
         )
 
     def _capture_timeout_rot_base(self) -> None:
