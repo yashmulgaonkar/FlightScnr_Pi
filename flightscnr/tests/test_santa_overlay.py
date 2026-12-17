@@ -1328,6 +1328,15 @@ class TestHolidayFlair(unittest.TestCase):
         found = {tuple(surf.get_at((x, y)))[:3] for x in range(200, 390) for y in range(190, 211)}
         self.assertIn(draw.CANDY_RED, found)
         self.assertIn(draw.CANDY_WHITE, found)
+        # The cane hooks over at the rim, back toward the beam's trail
+        # (above the beam here, which points right and sweeps clockwise).
+        hook = so.theme.s(15)
+        above = {tuple(surf.get_at((x, y)))[:3] for x in range(300, 390)
+                 for y in range(200 - 3 * hook, 200 - hook)}
+        self.assertTrue({draw.CANDY_RED, draw.CANDY_WHITE} <= above)
+        below = {tuple(surf.get_at((x, y)))[:3] for x in range(300, 390)
+                 for y in range(200 + hook, 200 + 3 * hook)}
+        self.assertNotIn(draw.CANDY_WHITE, below)
         # A plain colour keeps the normal beam.
         plain = pygame.Surface((400, 400), pygame.SRCALPHA)
         draw.draw_sweep_line(plain, 90.0, (0, 255, 0), width=2, origin=(200, 200), radius=180)
