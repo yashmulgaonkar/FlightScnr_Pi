@@ -131,6 +131,13 @@
         #santa-joke-dialog .face{font-size:2.6rem;line-height:1;}
         #santa-joke-dialog h3{margin:.5rem 0 .4rem;font-size:1.1rem;}
         #santa-joke-dialog p{margin:0 0 1rem;line-height:1.4;color:#d8d8d8;}
+        .santa-icons{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin:.2rem 0 .3rem;}
+        .santa-icon-opt{display:block;position:relative;margin:0;cursor:pointer;border:2px solid var(--line);border-radius:12px;
+        padding:.5rem;background:#5a5e62;text-align:center;color:#eee;font-size:.82rem;}
+        .santa-icon-opt input{position:absolute;opacity:0;pointer-events:none;}
+        .santa-icon-opt img{display:block;width:100%;height:4.2rem;object-fit:contain;margin-bottom:.35rem;}
+        .santa-icon-opt:has(input:checked){border-color:#d6242a;box-shadow:0 0 0 2px rgba(214,36,42,.35);}
+        .santa-icon-opt:has(input:focus-visible){outline:2px solid #fff;outline-offset:2px;}
         .santa-card>summary .ico{background:#2a1212;border-color:#8a2a2a;font-size:1.05rem}
         .irreversible-card .body{padding-top:.75rem;border-top-color:#5a2020}
         .irreversible-row{display:flex;gap:.75rem;align-items:center;
@@ -526,6 +533,16 @@
                 <span class="switch"><input id="show_santa" type="checkbox"><span class="track"></span></span>
             </div>
             <p class="hint" data-i18n="portal.radar.santa.hint">Christmas Eve novelty. On Dec 24-25 Santa flies around the world and the radar counts down until he reaches your radar's location. At the arrival time you set below (12:30 AM by default) he wanders around the radar, stops at its centre for 6 minutes and wanders off again. On Christmas morning the radar shows when he visited. Tap Santa for his card. His position is simulated from the clock, not a live feed. Nothing is fetched from the internet. Entertainment only.</p>
+            <label data-i18n="portal.radar.santa.icon.label">Santa's sleigh</label>
+            <div class="santa-icons" role="radiogroup">
+                <label class="santa-icon-opt"><input type="radio" name="santa_icon" value="side" checked>
+                    <img src="/santa/icon/side.png" alt="" loading="lazy" width="320" height="129">
+                    <span data-i18n="portal.radar.santa.icon.side">Side view</span></label>
+                <label class="santa-icon-opt"><input type="radio" name="santa_icon" value="top">
+                    <img src="/santa/icon/top.png" alt="" loading="lazy" width="320" height="80">
+                    <span data-i18n="portal.radar.santa.icon.top">Top-down view</span></label>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.icon.hint">Side view: Santa waves and the sleigh tilts as he turns. Top-down: the sleigh turns to point where he is flying, like the aircraft.</p>
             <label for="santa_arrival" data-i18n="portal.radar.santa.arrival.label">Santa arrives at</label>
             <input id="santa_arrival" type="time" value="00:30">
             <p class="hint" data-i18n="portal.radar.santa.arrival.hint">When Santa lands at the centre of your radar, between 4:00 PM on Dec 24 and 6:00 AM on Dec 25. Pick an evening time so the kids can watch before bed. The countdown, bedtime reminder and “Santa visited” banner follow it.</p>
@@ -1971,6 +1988,9 @@ async function loadAll() {
         if ($("santa_bedtime")) $("santa_bedtime").value = r.santa_bedtime || "";
         if ($("santa_arrival")) $("santa_arrival").value = r.santa_arrival || "00:30";
         if ($("santa_start")) $("santa_start").value = r.santa_start || "";
+        document.querySelectorAll('input[name="santa_icon"]').forEach((el) => {
+            el.checked = el.value === (r.santa_icon || "side");
+        });
         refreshSantaSchedule();
         if ($("show_restricted_airspace")) $("show_restricted_airspace").checked = !!r.show_restricted_airspace;
         if ($("show_tfrs")) $("show_tfrs").checked = !!r.show_tfrs;
@@ -4209,6 +4229,7 @@ async function saveSanta() {
                 santa_arrival: $("santa_arrival").value,
                 santa_start: $("santa_start").value,
                 santa_bedtime: $("santa_bedtime").value,
+                santa_icon: (document.querySelector('input[name="santa_icon"]:checked') || {}).value || "side",
             }),
         });
         showStatus("santa-status", i18nText("portal.radar.santa.saved", "Santa settings saved."));

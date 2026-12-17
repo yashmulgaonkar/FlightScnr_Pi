@@ -111,6 +111,9 @@ FLIP_BOARD_ID_LABELS = {
 }
 # Out-of-range aircraft on the radar rim (PR118).
 RIM_TARGET_STYLES = ("glide", "plane", "dot")
+# Santa's sleigh picture: "side" view (waving, tilts with turns) or "top"-down
+# (turns to point where he flies, like the aircraft icons).
+SANTA_ICONS = ("side", "top")
 RIM_TARGET_STYLE_LABELS = {
     "glide": "settings.opt.rim.glide",
     "plane": "settings.opt.rim.plane",
@@ -455,6 +458,7 @@ _defaults = {
     "show_santa": False,
     "santa_bedtime": "19:30",
     "santa_arrival": "00:30",
+    "santa_icon": "side",
     "santa_start": "",
     "show_restricted_airspace": False,
     # FAA temporary flight restrictions (US).
@@ -1484,6 +1488,10 @@ def _settings_snapshot(state: dict) -> tuple:
         state.get("earthquake_voice_enabled"),
         bool(state.get("show_cyclones")),
         bool(state.get("show_santa")),
+        str(state.get("santa_bedtime", "19:30")),
+        str(state.get("santa_arrival", "00:30")),
+        str(state.get("santa_start", "")),
+        str(state.get("santa_icon", "side")),
         bool(state.get("show_restricted_airspace")),
         bool(state.get("show_tfrs")),
         state.get("show_airport_centerlines"),
@@ -2465,6 +2473,19 @@ def normalise_santa_start(value, arrival: str | None = None) -> str:
         if start >= santa_arrival_minutes(arrival):
             raise ValueError("Start must be before Santa's arrival")
     return text
+
+
+def santa_icon() -> str:
+    raw = str(_state.get("santa_icon") or "").strip().lower()
+    return raw if raw in SANTA_ICONS else "side"
+
+
+def set_santa_icon(value) -> None:
+    raw = str(value or "").strip().lower()
+    if raw not in SANTA_ICONS:
+        raise ValueError(f"Santa icon must be one of: {', '.join(SANTA_ICONS)}")
+    _state["santa_icon"] = raw
+    _save(_state)
 
 
 def santa_arrival() -> str:

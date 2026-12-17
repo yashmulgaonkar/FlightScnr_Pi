@@ -1004,21 +1004,40 @@ def _draw_reindeer(g: pygame.Surface, ox: float, nose: tuple[int, int, int]) -> 
     line((ox + 27, 12), (ox + 32, 11), tan, 1.3)
 
 
-SLEIGH_ART = os.path.normpath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "assets", "santa_sleigh_2.png")
-)
-# The art faces left (reindeer lead to the left); keep a trimmed copy this wide.
+_ASSETS = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "assets"))
+# Sleigh pictures the parent can pick (settings.santa_icon). "side" faces left
+# (reindeer lead to the left): it flips and tilts. "top" is seen from above
+# heading right: it turns to point where Santa flies.
+SLEIGH_ARTS = {
+    "side": os.path.join(_ASSETS, "santa_sleigh_2.png"),
+    "top": os.path.join(_ASSETS, "santa_sleigh3.png"),
+}
+SLEIGH_ART = SLEIGH_ARTS["side"]
+# Keep trimmed copies this wide (the originals are 2688 px).
 _ART_MAX_W = 640
-_art_cache: list = []
+_art_cache: dict[str, pygame.Surface | None] = {}
+# The top-down picture is long and thin: draw it this much longer than the
+# side view so Santa in it stays as big.
+TOP_LENGTH_SCALE = 1.45
+# Turn the top-down sprite in steps this size (degrees), cached.
+_TOP_STEP_DEG = 3
 
 
-def _sleigh_art() -> pygame.Surface | None:
+def icon_kind() -> str:
+    try:
+        kind = settings.santa_icon()
+    except Exception:
+        kind = "side"
+    return kind if kind in SLEIGH_ARTS else "side"
+
+
+def _sleigh_art(kind: str = "side") -> pygame.Surface | None:
     """The sleigh artwork, trimmed to its content, or None if it is missing."""
-    if _art_cache:
-        return _art_cache[0]
+    if kind in _art_cache:
+        return _art_cache[kind]
     art = None
     try:
-        raw = pygame.image.load(SLEIGH_ART)
+        raw = pygame.image.load(SLEIGH_ARTS[kind])
         try:
             raw = raw.convert_alpha()
         except pygame.error:
@@ -1032,8 +1051,22 @@ def _sleigh_art() -> pygame.Surface | None:
             art = raw
     except Exception:
         art = None
-    _art_cache.append(art)
+    _art_cache[kind] = art
     return art
+
+
+def icon_preview_png(kind: str, width: int = 320) -> bytes | None:
+    """A small PNG of a sleigh picture, for the portal's chooser."""
+    import io
+
+    art = _sleigh_art(kind) if kind in SLEIGH_ARTS else None
+    if art is None:
+        return None
+    height = max(1, int(art.get_height() * width / art.get_width()))
+    thumb = pygame.transform.smoothscale(art, (width, height))
+    buf = io.BytesIO()
+    pygame.image.save(thumb, buf, "png")
+    return buf.getvalue()
 
 
 def _outlined(img: pygame.Surface) -> pygame.Surface:
@@ -1050,7 +1083,7 @@ def _outlined(img: pygame.Surface) -> pygame.Surface:
 
 def _build_sleigh(width: int, facing_right: bool) -> pygame.Surface:
     """Santa in his sleigh with his reindeer, as a sprite facing left or right."""
-    art = _sleigh_art()
+    art = _sleigh_art("side")
     if art is not None:
         height = max(1, int(width * art.get_height() / art.get_width()))
         # The artwork has clean edges of its own: no dark outline around it.
@@ -1098,8 +1131,41 @@ def _build_drawn_sleigh(width: int, facing_right: bool) -> pygame.Surface:
 _tilt_cache: dict[tuple[int, bool, int], pygame.Surface] = {}
 
 
+_top_cache: dict[tuple[int, int], pygame.Surface] = {}
+
+
+def _top_image(width: int, screen_heading_deg: float) -> pygame.Surface | None:
+    """The top-down sleigh turned to a screen heading (0 = up), or None."""
+    art = _sleigh_art("top")
+    if art is None:
+        return None
+    angle = int(round(screen_heading_deg / _TOP_STEP_DEG)) * _TOP_STEP_DEG % 360
+    key = (width, angle)
+    img = _top_cache.get(key)
+    if img is None:
+        length = max(8, int(width * TOP_LENGTH_SCALE))
+        base_key = (width, -1)
+        base = _top_cache.get(base_key)
+        if base is None:
+            h = max(1, int(art.get_height() * length / art.get_width()))
+            base = pygame.transform.smoothscale(art, (length, h))
+            _top_cache[base_key] = base
+        # The art heads right (screen heading 90); pygame turns counter-clockwise.
+        img = pygame.transform.rotozoom(base, 90 - angle, 1.0)
+        if len(_top_cache) > 160:
+            _top_cache.clear()
+            _top_cache[base_key] = base
+        _top_cache[key] = img
+    return img
+
+
 def _sleigh_image(width: int, screen_heading_deg: float) -> pygame.Surface:
-    """Sleigh sprite facing and tilting with a screen heading (0 = up)."""
+    """Sleigh sprite for a screen heading (0 = up), in the parent's chosen
+    style: the side view faces and tilts, the top-down view turns."""
+    if icon_kind() == "top":
+        img = _top_image(width, screen_heading_deg)
+        if img is not None:
+            return img
     screen_hdg = math.radians(screen_heading_deg)
     facing_right = math.sin(screen_hdg) >= 0
     key = (width, facing_right)
@@ -1211,8 +1277,9 @@ def hud_safe_xy(x: float, y: float, clear_r: float) -> tuple[float, float]:
 
 
 def _sleigh_clear_r() -> float:
-    # Roughly the sleigh's half-length: enough for any tilt.
-    return _sleigh_width() * 0.5
+    # Roughly the sleigh's half-length: enough for any tilt or turn.
+    scale = TOP_LENGTH_SCALE if icon_kind() == "top" else 1.0
+    return _sleigh_width() * 0.5 * scale
 
 
 def visit_sprites(santa: dict[str, Any], offset: tuple[int, int] = (0, 0)) -> list:

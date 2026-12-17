@@ -120,3 +120,22 @@ def test_schedule_preview_text(portal):
         assert client.get("/santa/schedule?arrival=13:00").status_code == 400
         assert client.get("/santa/schedule?arrival=20:00&start=21:00").status_code == 400
     assert settings.santa_arrival() == "00:30"  # nothing was saved
+
+
+def test_sleigh_icon_round_trip_and_previews(portal):
+    client, settings, _so = portal
+    assert client.get("/radar/json").get_json()["santa_icon"] == "side"
+    assert client.post("/radar", json={"santa_icon": "top"}).status_code == 200
+    assert settings.santa_icon() == "top"
+    assert client.get("/radar/json").get_json()["santa_icon"] == "top"
+    assert client.post("/radar", json={"santa_icon": "rocket"}).status_code == 400
+    assert settings.santa_icon() == "top"
+    for kind in ("side", "top"):
+        resp = client.get(f"/santa/icon/{kind}.png")
+        assert resp.status_code == 200
+        assert resp.mimetype == "image/png"
+        assert resp.data[:8] == b"\x89PNG\r\n\x1a\n"
+        assert len(resp.data) < 200_000  # a thumbnail, not the 1-5 MB original
+    assert client.get("/santa/icon/rocket.png").status_code == 404
+    page = client.get("/").get_data(as_text=True)
+    assert 'src="/santa/icon/side.png"' in page and 'src="/santa/icon/top.png"' in page

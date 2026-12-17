@@ -1219,5 +1219,9 @@
   "santa.joke.ok": "OK",
   "portal.radar.santa.joke.title": "Follow Santa is on!",
   "portal.radar.santa.joke.body": "We cannot be held responsible for any difficult questions that arise around the existence of Santa as a result of this mod.",
-  "portal.radar.santa.joke.ok": "OK"
+  "portal.radar.santa.joke.ok": "OK",
+  "portal.radar.santa.icon.label": "Santa's sleigh",
+  "portal.radar.santa.icon.side": "Side view",
+  "portal.radar.santa.icon.top": "Top-down view",
+  "portal.radar.santa.icon.hint": "Side view: Santa waves and the sleigh tilts as he turns. Top-down: the sleigh turns to point where he is flying, like the aircraft."
 }

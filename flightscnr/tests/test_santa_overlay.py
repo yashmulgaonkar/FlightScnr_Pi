@@ -888,7 +888,7 @@ class TestSleighArtAndJoke(unittest.TestCase):
         self.assertEqual(left.get_at((10, h // 2)), right.get_at((w - 11, h // 2)))
 
     def test_missing_artwork_falls_back_to_the_drawn_sleigh(self):
-        with mock.patch.object(so, "_art_cache", [None]):
+        with mock.patch.object(so, "_art_cache", {"side": None}):
             img = so._build_sleigh(100, facing_right=True)
         self.assertGreater(img.get_width(), 90)
 
@@ -1005,6 +1005,46 @@ class TestCardOnTop(unittest.TestCase):
         self.assertEqual(img.get_width(), 140)
         art = so._sleigh_art()
         self.assertIsNotNone(art)
+
+
+
+class TestSleighStyles(unittest.TestCase):
+    def setUp(self):
+        import pygame
+
+        pygame.init()
+
+    def test_top_down_turns_to_the_heading(self):
+        with mock.patch.object(settings, "santa_icon", return_value="top"):
+            east = so._sleigh_image(120, 90.0)
+            north = so._sleigh_image(120, 0.0)
+        # Heading east the long side runs across the screen; north, up it.
+        self.assertGreater(east.get_width(), east.get_height() * 2)
+        self.assertGreater(north.get_height(), north.get_width() * 2)
+        self.assertGreater(so._sleigh_clear_r(), 0)
+
+    def test_side_view_is_the_default(self):
+        self.assertEqual(so.icon_kind(), "side")
+        img = so._sleigh_image(120, 0.0)
+        self.assertGreater(img.get_width(), img.get_height())
+
+    def test_bad_setting_falls_back_to_side(self):
+        with mock.patch.object(settings, "santa_icon", return_value="rocket"):
+            self.assertEqual(so.icon_kind(), "side")
+
+    def test_previews_are_small_pngs(self):
+        for kind in ("side", "top"):
+            png = so.icon_preview_png(kind)
+            self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertIsNone(so.icon_preview_png("rocket"))
+
+    def test_portal_only_changes_reach_the_display(self):
+        base = dict(settings._defaults)
+        for key, value in (("santa_icon", "top"), ("santa_arrival", "20:00"),
+                           ("santa_start", "15:00"), ("santa_bedtime", "20:30")):
+            changed = dict(base, **{key: value})
+            self.assertNotEqual(settings._settings_snapshot(changed),
+                                settings._settings_snapshot(base), key)
 
 
 if __name__ == "__main__":

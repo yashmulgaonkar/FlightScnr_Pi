@@ -1673,6 +1673,7 @@ def radar_json():
             "show_santa": settings.show_santa(),
             "santa_bedtime": settings.santa_bedtime(),
             "santa_arrival": settings.santa_arrival(),
+            "santa_icon": settings.santa_icon(),
             "santa_start": settings.santa_start(),
             "show_restricted_airspace": settings.show_restricted_airspace(),
             "show_tfrs": settings.show_tfrs(),
@@ -1943,6 +1944,14 @@ def radar_save():
         except ValueError:
             return jsonify({"ok": False, "message": "Bedtime must be HH:MM, or empty for none."}), 400
         santa_overlay.invalidate()
+    if "santa_icon" in data:
+        from display.round_touch import santa_overlay
+
+        try:
+            settings.set_santa_icon(data.get("santa_icon"))
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": f"{exc}."}), 400
+        santa_overlay.invalidate()
     if "santa_arrival" in data or "santa_start" in data:
         from display.round_touch import santa_overlay
 
@@ -2060,6 +2069,27 @@ def off_hours_json():
     from display.round_touch import off_hours
 
     return jsonify(off_hours.prefs())
+
+
+_santa_icon_pngs: dict = {}
+
+
+@app.get("/santa/icon/<kind>.png")
+def santa_icon_preview(kind: str):
+    """Small preview of a sleigh picture for the portal's chooser."""
+    from display.round_touch import santa_overlay
+
+    if kind not in santa_overlay.SLEIGH_ARTS:
+        return jsonify({"ok": False, "message": "Unknown sleigh picture."}), 404
+    png = _santa_icon_pngs.get(kind)
+    if png is None:
+        png = santa_overlay.icon_preview_png(kind)
+        if png is None:
+            return jsonify({"ok": False, "message": "Sleigh picture is missing."}), 404
+        _santa_icon_pngs[kind] = png
+    resp = app.response_class(png, mimetype="image/png")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
 
 
 @app.get("/santa/schedule")
