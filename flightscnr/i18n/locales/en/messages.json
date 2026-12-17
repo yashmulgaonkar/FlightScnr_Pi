@@ -1192,7 +1192,7 @@
   "santa.duration.h_min": "{h} h {m} min",
   "santa.duration.h": "{h} h",
   "santa.duration.min": "{m} min",
-  "santa.label.here": "Santa  Delivering here!",
+  "santa.label.here": "Delivering presents here!",
   "santa.card.reaches": "Reaches our house in {time}",
   "santa.card.here": "At our house right now!",
   "santa.card.visited": "Visited our house at {time}",

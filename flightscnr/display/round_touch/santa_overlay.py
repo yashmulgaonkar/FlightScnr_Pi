@@ -1152,21 +1152,23 @@ def _sleigh_width() -> int:
 
 
 def _label_image(text: str) -> pygame.Surface | None:
-    """Label with its dark backing, as one sprite (for the per-frame path)."""
+    """A small pill in the banner's style: app font, white on dark, red rim."""
     img = _label_cache.get(text)
     if img is not None:
         return img
     try:
-        font = pygame.font.Font(None, max(13, theme.s(17)))
+        from display.round_touch import draw as draw_mod
+
+        font = draw_mod.load_font(max(11, theme.s(13)), bold=True)
     except Exception:
         return None
-    fg = font.render(text, True, _LABEL_COLOR)
-    shadow = font.render(text, True, (0, 0, 0))
-    pad = max(2, theme.s(3))
-    img = pygame.Surface((fg.get_width() + pad * 2 + 1, fg.get_height() + pad * 2 + 1), pygame.SRCALPHA)
-    pygame.draw.rect(img, (6, 10, 16, 150), img.get_rect(), border_radius=pad * 2)
-    img.blit(shadow, (pad + 1, pad + 1))
-    img.blit(fg, (pad, pad))
+    fg = font.render(text, True, (255, 255, 255))
+    pad_x, pad_y = theme.s(9), theme.s(4)
+    w, h = fg.get_width() + pad_x * 2, fg.get_height() + pad_y * 2
+    img = pygame.Surface((w, h), pygame.SRCALPHA)
+    pygame.draw.rect(img, (8, 12, 20, 230), img.get_rect(), border_radius=h // 2)
+    pygame.draw.rect(img, (214, 36, 40, 235), img.get_rect(), max(1, theme.s(2)), border_radius=h // 2)
+    img.blit(fg, fg.get_rect(center=(w // 2, h // 2)))
     if len(_label_cache) > 16:
         _label_cache.clear()
     _label_cache[text] = img
@@ -1229,8 +1231,8 @@ def visit_sprites(santa: dict[str, Any], offset: tuple[int, int] = (0, 0)) -> li
     sleigh = _sleigh_image(_sleigh_width(), santa.get("screen_heading", 90.0))
     items = [(sleigh, x, y)]
     _sleigh_rect = sleigh.get_rect(center=(x, y))
-    text = tr("santa.label.here") if santa.get("at_home") else "Santa"
-    label = _label_image(text)
+    # Wandering, the artwork speaks for itself; at the pit stop, say so.
+    label = _label_image(tr("santa.label.here")) if santa.get("at_home") else None
     if label is not None:
         rect = label.get_rect(center=(x, y + sleigh.get_height() // 2 + theme.s(8)))
         rect = clear_of_hud(rect, theme.CENTER_X, theme.CENTER_Y)
@@ -1338,7 +1340,7 @@ def _draw_far_santa(surface, santa, ox, oy, avoid: pygame.Rect | None = None) ->
             _sleigh_rect = pygame.Rect(0, 0, _sleigh_width(), height)
             _sleigh_rect.center = (x, y)
             if font is not None:
-                _blit_label(surface, font, f"Santa  {santa['near']}", _LABEL_COLOR,
+                _blit_label(surface, font, f"Santa · {santa['near']}", _LABEL_COLOR,
                             x, y + height // 2 + theme.s(8), avoid_hud=True)
             return
         ang = _rim_angle(santa, x, y, cx, cy, dist_km)
@@ -1780,17 +1782,13 @@ def clear_of_hud(rect: pygame.Rect, cx: int, cy: int) -> pygame.Rect:
 
 
 def _blit_label(surface, font, text, color, x, y, *, center=True, avoid_hud=False) -> pygame.Rect:
-    img = font.render(text, True, color)
-    shadow = font.render(text, True, (0, 0, 0))
+    """Draw ``text`` as a Santa pill (``font`` and ``color`` are not used)."""
+    img = _label_image(text)
+    if img is None:
+        return pygame.Rect(int(x), int(y), 0, 0)
     rect = img.get_rect(center=(int(x), int(y))) if center else img.get_rect(topleft=(int(x), int(y)))
     if avoid_hud:
         rect = clear_of_hud(rect, theme.CENTER_X, theme.CENTER_Y)
-    # Dark backing so the label reads over any basemap or precipitation.
-    pad = max(2, theme.s(3))
-    back = pygame.Surface((rect.width + pad * 2, rect.height + pad * 2), pygame.SRCALPHA)
-    pygame.draw.rect(back, (6, 10, 16, 150), back.get_rect(), border_radius=pad * 2)
-    surface.blit(back, (rect.x - pad, rect.y - pad))
-    surface.blit(shadow, rect.move(1, 1))
     surface.blit(img, rect)
     return rect
 
@@ -1807,11 +1805,13 @@ def _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, color, avoid=N
     pygame.draw.polygon(surface, color, [tip, left, right])
     if font is None:
         return
-    text = f"Santa {format_distance(dist_km)}"
-    img = font.render(text, True, color)
+    text = f"Santa · {format_distance(dist_km)}"
+    img = _label_image(text)
+    if img is None:
+        return
     lx = px - math.cos(ang) * (size + img.get_width() / 2 + theme.s(4))
     ly = py - math.sin(ang) * (size + img.get_height() / 2 + theme.s(4))
-    label = img.get_rect(center=(int(lx), int(ly))).inflate(theme.s(8), theme.s(8))
+    label = img.get_rect(center=(int(lx), int(ly))).inflate(theme.s(6), theme.s(6))
     if avoid is not None and label.colliderect(avoid):
         return  # the banner already says how far away he is
     _blit_label(surface, font, text, color, lx, ly, avoid_hud=True)
