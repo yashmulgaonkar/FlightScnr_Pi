@@ -1238,7 +1238,7 @@
   "portal.radar.santa.kids.hint": "Optional, e.g. “Emma & Leo”. The radar then says “Santa reaches Emma & Leo's house in 2 h” instead of “your house”.",
   "portal.radar.santa.kids.placeholder": "Emma & Leo",
   "portal.radar.santa.sounds.label": "Sleigh bells and “Ho ho ho”",
-  "portal.radar.santa.sounds.hint": "Sleigh bells as Santa flies onto the radar and “Ho ho ho, Merry Christmas” when he lands at its centre. Follows the device volume and stays quiet during off hours.",
+  "portal.radar.santa.sounds.hint": "Sleigh bells as Santa flies onto the radar, then “Ho ho ho, Merry Christmas” and the bells again when he lands at its centre. Follows the device volume and stays quiet during off hours.",
   "portal.radar.santa.snow.label": "Gentle snowfall",
   "portal.radar.santa.snow.hint": "A few slow snowflakes drift over the radar on Christmas Eve from 4:00 PM until 6:00 AM.",
   "portal.radar.santa.festive.label": "Festive radar",

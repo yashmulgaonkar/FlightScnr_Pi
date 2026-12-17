@@ -1568,6 +1568,8 @@ SLEIGHBELLS_PATH = os.path.join(
 HOHOHO_PATH = os.path.join(
     os.path.dirname(__file__), "..", "..", "assets", "ho-ho-ho-merry-christmas.mp3")
 _sound_phase: Any = "unset"
+# ho-ho-ho-merry-christmas.mp3 runs 4.34 s; the bells ring again just after.
+HOHOHO_LEN_S = 4.5
 
 
 def _visit_phase(ctx: dict[str, Any] | None) -> str | None:
@@ -1578,7 +1580,8 @@ def _visit_phase(ctx: dict[str, Any] | None) -> str | None:
 
 
 def poll_sounds() -> str | None:
-    """Sleigh bells as he flies in over the rim, 'Ho ho ho' as he lands.
+    """Sleigh bells as he flies in over the rim; 'Ho ho ho' as he lands,
+    followed by the sleigh bells again.
 
     Called every couple of seconds. It plays on a change of phase only, so
     a restart in the middle of the visit stays quiet. Returns the sound it
@@ -1604,7 +1607,16 @@ def poll_sounds() -> str | None:
     except Exception:
         return None
     _play_sound(os.path.normpath(path), sound)
+    if sound == "hohoho":
+        _play_later(HOHOHO_LEN_S, os.path.normpath(SLEIGHBELLS_PATH), "bells")
     return sound
+
+
+def _play_later(delay_s: float, path: str, name: str) -> None:
+    """Play a sound after ``delay_s`` without blocking the display loop."""
+    timer = threading.Timer(delay_s, _play_sound, args=(path, name))
+    timer.daemon = True
+    timer.start()
 
 
 def _sound_volume(name: str) -> int:

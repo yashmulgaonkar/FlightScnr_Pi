@@ -1243,7 +1243,8 @@ class TestHolidayFlair(unittest.TestCase):
     def _phases(self, phases):
         played = []
         so._sound_phase = "unset"
-        with mock.patch.object(so, "_play_sound", side_effect=lambda p, n: played.append(n)):
+        with mock.patch.object(so, "_play_sound", side_effect=lambda p, n: played.append(n)), \
+                mock.patch.object(so.threading, "Timer"):
             out = []
             for ph in phases:
                 with mock.patch.object(so, "_visit_phase", return_value=ph), \
@@ -1255,6 +1256,24 @@ class TestHolidayFlair(unittest.TestCase):
         out, played = self._phases([None, None, "arriving", "arriving", "home", "leaving", None])
         self.assertEqual(played, ["bells", "hohoho"])
         self.assertEqual(out, [None, None, "bells", None, "hohoho", None, None])
+
+    def test_sleigh_bells_ring_again_after_ho_ho_ho(self):
+        later = []
+        with mock.patch.object(so, "_play_later", side_effect=lambda d, p, n: later.append((d, p, n))):
+            _, played = self._phases([None, "arriving", "home"])
+        self.assertEqual(played, ["bells", "hohoho"])
+        self.assertEqual(len(later), 1)
+        delay, path, name = later[0]
+        self.assertEqual(name, "bells")
+        self.assertTrue(path.endswith("sleighbells.mp3"))
+        self.assertGreaterEqual(delay, 4.34)  # after the 4.34 s clip ends
+
+    def test_play_later_uses_a_background_timer(self):
+        with mock.patch.object(so.threading, "Timer") as timer:
+            so._play_later(4.5, "/x/bells.mp3", "bells")
+        timer.assert_called_once_with(4.5, so._play_sound, args=("/x/bells.mp3", "bells"))
+        self.assertTrue(timer.return_value.daemon)
+        timer.return_value.start.assert_called_once()
 
     def test_quiet_after_a_restart_mid_visit(self):
         _, played = self._phases(["arriving", "arriving"])
