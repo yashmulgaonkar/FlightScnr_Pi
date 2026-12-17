@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1111,6 +1111,30 @@ class TestRehearsal(unittest.TestCase):
             dt.side_effect = lambda *a, **k: datetime(*a, **k)
             when = so.now_utc()
         self.assertEqual(when.astimezone().replace(tzinfo=None), datetime(YEAR, 12, 24, 20, 15))
+
+    def test_started_in_the_small_hours_it_means_last_night(self):
+        # Switched on at 01:29: the night already under way is Christmas Eve.
+        self.assertEqual(so.rehearsal_eve(datetime(YEAR, 12, 17, 1, 29)), date(YEAR, 12, 16))
+        self.assertEqual(so.rehearsal_eve(datetime(YEAR, 12, 17, 5, 59)), date(YEAR, 12, 16))
+        # From 06:00 it is today.
+        self.assertEqual(so.rehearsal_eve(datetime(YEAR, 12, 17, 6, 0)), date(YEAR, 12, 17))
+        self.assertEqual(so.rehearsal_eve(datetime(YEAR, 12, 17, 21, 0)), date(YEAR, 12, 17))
+        with mock.patch.object(so, "rehearsal_eve", return_value=date(YEAR, 12, 16)):
+            so.write_rehearsal()
+        # 01:31 on the 17th is then the small hours of Christmas Day.
+        self.assertEqual(so.rehearsal_days(datetime(YEAR, 12, 17, 1, 31)), 8)
+
+    def test_festive_radar_before_the_start_time(self):
+        # Christmas Eve, Santa hidden until a late start: the radar is festive.
+        with mock.patch.object(so, "_context", return_value=None), \
+                mock.patch.object(so, "_enabled", return_value=True), \
+                mock.patch.object(settings, "santa_festive", return_value=True), \
+                mock.patch.object(settings, "santa_snow", return_value=True), \
+                mock.patch.object(so, "now_utc", return_value=utc(YEAR, 12, 25, 6, 30)):
+            self.assertTrue(so.festive_now())
+            self.assertTrue(so.snowing_now())  # 01:30 local, Dec 25
+            with mock.patch.object(so, "_enabled", return_value=False):
+                self.assertFalse(so.festive_now())
 
     def test_tomorrow_is_christmas_then_it_ends(self):
         so.write_rehearsal(self.day)

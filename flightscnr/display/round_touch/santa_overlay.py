@@ -183,12 +183,23 @@ def rehearsal_until(day=None) -> datetime | None:
     return datetime(day.year, day.month, day.day) + timedelta(days=REHEARSAL_DAYS)
 
 
-def write_rehearsal(day=None) -> None:
-    """Make ``day`` (default: today, local) Christmas Eve. Atomic."""
-    global _rehearsal_cache
-    from datetime import date
+# Santa's night runs until 06:00 at the latest (the last arrival time), so a
+# rehearsal started in the small hours means the night already under way.
+REHEARSAL_NIGHT_ENDS_HOUR = 6
 
-    day = day or date.today()
+
+def rehearsal_eve(local_now: datetime | None = None):
+    """The date a rehearsal started now makes Christmas Eve: today, or
+    yesterday when it is still the small hours of last night."""
+    local_now = local_now or datetime.now()
+    return (local_now - timedelta(hours=REHEARSAL_NIGHT_ENDS_HOUR)).date()
+
+
+def write_rehearsal(day=None) -> None:
+    """Make ``day`` (default: ``rehearsal_eve()``) Christmas Eve. Atomic."""
+    global _rehearsal_cache
+
+    day = day or rehearsal_eve()
     path = _rehearsal_file()
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
@@ -1662,13 +1673,30 @@ def festive_now() -> bool:
             return False
     except Exception:
         return False
-    ctx = _context()
-    if ctx is None or ctx.get("sleeps"):
+    clock = _festive_clock()
+    if clock is None:
         return False
-    if ctx["preview"]:
+    when, preview = clock
+    if preview:
         return True
-    local = ctx["when"].astimezone()
+    local = when.astimezone()
     return (local.month, local.day) in ((12, 24), (12, 25))
+
+
+def _festive_clock():
+    """(when, preview) for the festive radar and snow, or None.
+
+    They follow Follow Santa (or a rehearsal), not his start time: on
+    Christmas Eve they show while Santa himself is still hidden.
+    """
+    ctx = _context()
+    if ctx is not None:
+        if ctx.get("sleeps"):
+            return None
+        return ctx["when"], bool(ctx["preview"])
+    if not _enabled():
+        return None
+    return now_utc(), False
 
 
 def sweep_color(base, angle_deg: float):
@@ -1785,12 +1813,13 @@ def snowing_now() -> bool:
             return False
     except Exception:
         return False
-    ctx = _context()
-    if ctx is None or ctx.get("sleeps"):
+    clock = _festive_clock()
+    if clock is None:
         return False
-    if ctx["preview"]:
+    when, preview = clock
+    if preview:
         return True
-    local = ctx["when"].astimezone()
+    local = when.astimezone()
     if (local.month, local.day) == (12, 24):
         return local.hour >= SNOW_FROM_HOUR
     return (local.month, local.day) == (12, 25) and local.hour < SNOW_UNTIL_HOUR
