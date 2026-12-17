@@ -1133,6 +1133,24 @@ _tilt_cache: dict[tuple[int, bool, int], pygame.Surface] = {}
 _top_cache: dict[tuple[int, int], pygame.Surface] = {}
 
 
+def _with_halo(img: pygame.Surface) -> pygame.Surface:
+    """``img`` on a soft light glow, so the thin top-down sleigh reads on a
+    dark map (the reindeer are brown on dark grey otherwise)."""
+    pad = max(3, theme.s(4))
+    w, h = img.get_width() + pad * 2, img.get_height() + pad * 2
+    mask = pygame.mask.from_surface(img, 40)
+    glow = pygame.Surface((w, h), pygame.SRCALPHA)
+    glow.blit(mask.to_surface(setcolor=(255, 244, 214, 150), unsetcolor=(0, 0, 0, 0)), (pad, pad))
+    # Blur: shrink and grow back.
+    small = pygame.transform.smoothscale(glow, (max(1, w // 4), max(1, h // 4)))
+    glow = pygame.transform.smoothscale(small, (w, h))
+    out = pygame.Surface((w, h), pygame.SRCALPHA)
+    out.blit(glow, (0, 0))
+    out.blit(img, (pad, pad))
+    return out
+
+
+
 def _top_image(width: int, screen_heading_deg: float) -> pygame.Surface | None:
     """The top-down sleigh turned to a screen heading (0 = up), or None."""
     art = _sleigh_art("top")
@@ -1147,7 +1165,7 @@ def _top_image(width: int, screen_heading_deg: float) -> pygame.Surface | None:
         base = _top_cache.get(base_key)
         if base is None:
             h = max(1, int(art.get_height() * length / art.get_width()))
-            base = pygame.transform.smoothscale(art, (length, h))
+            base = _with_halo(pygame.transform.smoothscale(art, (length, h)))
             _top_cache[base_key] = base
         # The art heads right (screen heading 90); pygame turns counter-clockwise.
         img = pygame.transform.rotozoom(base, 90 - angle, 1.0)
