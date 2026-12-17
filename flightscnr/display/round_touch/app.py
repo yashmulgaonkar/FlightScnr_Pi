@@ -1339,8 +1339,6 @@ class RoundTouchDisplay:
             tracked.draw_tracking_cleared_popup(self.surface)
         else:
             tracked.clear_tracking_cleared_popup()
-        from display.round_touch import santa_overlay
-
         if self._santa_joke_popup and self.screen != SCREEN_DISCLAIMER:
             santa_overlay.draw_joke_popup(self.surface)
         else:
@@ -2168,8 +2166,6 @@ class RoundTouchDisplay:
                 cyclone_overlay.request_refresh(force=True)
             radar.invalidate_frame_layer()
         elif action == "santa":
-            from display.round_touch import santa_overlay
-
             settings.toggle_show_santa()
             santa_overlay.invalidate()
             radar.invalidate_frame_layer()
@@ -5298,8 +5294,6 @@ class RoundTouchDisplay:
                 self._note_activity()
             return
         if tap and self._santa_joke_popup and self.screen != SCREEN_DISCLAIMER:
-            from display.round_touch import santa_overlay
-
             if santa_overlay.joke_popup_ok_hit(tap[0], tap[1]):
                 self._santa_joke_popup = False
                 santa_overlay.clear_joke_popup()
@@ -6490,8 +6484,6 @@ class RoundTouchDisplay:
     def _maybe_start_santa_preview(self) -> None:
         """Portal asked for a Santa preview: show the radar so it can be seen."""
         try:
-            from display.round_touch import santa_overlay
-
             if not santa_overlay.poll_preview():
                 return
         except Exception:
@@ -6811,8 +6803,6 @@ class RoundTouchDisplay:
             radar.invalidate_frame_layer()
             self._note_activity()
             return True
-        from display.round_touch import santa_overlay
-
         if santa_overlay.handle_tap(x, y, alt_x, alt_y):
             # Santa (sleigh, rim pointer or banner) opens his card; a tap on
             # the card closes it. Checked before aircraft: kids tap Santa.

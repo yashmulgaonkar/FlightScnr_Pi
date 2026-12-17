@@ -972,6 +972,23 @@ class TestCardOnTop(unittest.TestCase):
             items = so.top_items()
             self.assertEqual(items[0][2][0], "card")  # the card replaces the banner
 
+    def test_distance_pill_is_stamped_on_top(self):
+        from display.round_touch import theme
+
+        ctx = self._ctx()
+        ctx = dict(ctx, santa={"lat": 48.86, "lon": 2.35, "phase": "flying",
+                               "heading_deg": 90.0, "near": "Paris", "label": "x"})
+        with mock.patch.object(so, "_context", return_value=ctx), \
+                mock.patch.object(so.geo, "LOCATION_HOME", RALEIGH), \
+                mock.patch.object(settings, "santa_bedtime", return_value=""):
+            layer = self.pygame.Surface((theme.SIZE, theme.SIZE), self.pygame.SRCALPHA)
+            so.draw_santa(layer)
+            keys = [item[2][0] for item in so.top_items()]
+        self.assertIn("label", keys)
+        label = next(item for item in so.top_items() if item[2][0] == "label")
+        self.assertTrue(label[2][1].startswith("Santa · "))
+        self.assertEqual(layer.get_at(label[1].center).a, 0)  # not baked in
+
     def test_artwork_has_no_dark_border(self):
         img = so._build_sleigh(140, facing_right=True)
         self.assertEqual(img.get_width(), 140)

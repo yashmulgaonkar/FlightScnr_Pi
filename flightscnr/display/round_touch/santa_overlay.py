@@ -1281,9 +1281,9 @@ def draw_santa(
 ) -> None:
     """Draw Santa (or his rim pointer), the countdown / 'visited' banner, the
     morning trail of his visit, and his card when it is open."""
-    global _last_offset, _pointer_xy, _banner_rect, _card_rect, _sleigh_rect, _banner_top
+    global _last_offset, _pointer_xy, _banner_rect, _card_rect, _sleigh_rect, _banner_top, _label_top
     _pointer_xy = _banner_rect = _card_rect = None
-    _banner_top = None
+    _banner_top = _label_top = None
     ctx = _context()
     if ctx is None:
         _sleigh_rect = None
@@ -1340,8 +1340,7 @@ def _draw_far_santa(surface, santa, ox, oy, avoid: pygame.Rect | None = None) ->
             _sleigh_rect = pygame.Rect(0, 0, _sleigh_width(), height)
             _sleigh_rect.center = (x, y)
             if font is not None:
-                _blit_label(surface, font, f"Santa · {santa['near']}", _LABEL_COLOR,
-                            x, y + height // 2 + theme.s(8), avoid_hud=True)
+                _stamp_label(f"Santa · {santa['near']}", x, y + height // 2 + theme.s(8))
             return
         ang = _rim_angle(santa, x, y, cx, cy, dist_km)
     else:
@@ -1569,6 +1568,8 @@ def format_presents(count: int) -> str:
 _card_cache: tuple[Any, Any] = (None, None)
 # The banner panel from the last radar layer build: (surface, rect, key).
 _banner_top: tuple[pygame.Surface, pygame.Rect, Any] | None = None
+# Santa's distance / overhead pill from the last build, same shape.
+_label_top: tuple[pygame.Surface, pygame.Rect, Any] | None = None
 
 
 def _card_item() -> tuple[pygame.Surface, pygame.Rect, Any] | None:
@@ -1595,10 +1596,11 @@ def top_items() -> list:
     Stamped every frame by the radar presenter after aircraft, tags, the
     sweep and the HUD: the card when it is open, else the banner.
     """
+    items = [_label_top] if _label_top is not None else []
     card = _card_item()
     if card is not None:
-        return [card]
-    return [_banner_top] if _banner_top is not None else []
+        return items + [card]  # the card hides the banner and sits on top
+    return items + ([_banner_top] if _banner_top is not None else [])
 
 
 def draw_card_top(surface: pygame.Surface) -> pygame.Rect | None:
@@ -1781,16 +1783,15 @@ def clear_of_hud(rect: pygame.Rect, cx: int, cy: int) -> pygame.Rect:
     return rect
 
 
-def _blit_label(surface, font, text, color, x, y, *, center=True, avoid_hud=False) -> pygame.Rect:
-    """Draw ``text`` as a Santa pill (``font`` and ``color`` are not used)."""
+def _stamp_label(text: str, x: float, y: float) -> None:
+    """Queue a Santa pill centred near (x, y) for the top layer (top_items),
+    so aircraft tags drawn every frame cannot cover it."""
+    global _label_top
     img = _label_image(text)
     if img is None:
-        return pygame.Rect(int(x), int(y), 0, 0)
-    rect = img.get_rect(center=(int(x), int(y))) if center else img.get_rect(topleft=(int(x), int(y)))
-    if avoid_hud:
-        rect = clear_of_hud(rect, theme.CENTER_X, theme.CENTER_Y)
-    surface.blit(img, rect)
-    return rect
+        return
+    rect = clear_of_hud(img.get_rect(center=(int(x), int(y))), theme.CENTER_X, theme.CENTER_Y)
+    _label_top = (img, rect, ("label", text))
 
 
 def _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, color, avoid=None) -> None:
@@ -1814,4 +1815,4 @@ def _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, color, avoid=N
     label = img.get_rect(center=(int(lx), int(ly))).inflate(theme.s(6), theme.s(6))
     if avoid is not None and label.colliderect(avoid):
         return  # the banner already says how far away he is
-    _blit_label(surface, font, text, color, lx, ly, avoid_hud=True)
+    _stamp_label(text, lx, ly)
