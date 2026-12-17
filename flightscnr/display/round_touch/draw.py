@@ -239,8 +239,12 @@ def draw_center_line(
     return y + h + theme.s(4)
 
 
-def draw_dashed_circle(surface, center, radius, color, width=2):
-    """Draw a smooth dashed ring by sampling the arc every ~2 px."""
+def draw_dashed_circle(surface, center, radius, color, width=2, *, colors=None):
+    """Draw a smooth dashed ring by sampling the arc every ~2 px.
+
+    ``colors`` (optional) cycles the dashes through several colours, e.g.
+    red and white for a candy-cane ring.
+    """
     if radius <= 0:
         return
 
@@ -256,10 +260,13 @@ def draw_dashed_circle(surface, center, radius, color, width=2):
 
     run = []
     arc_pos = 0.0
+    dash_no = [0]
 
     def flush():
         if len(run) >= 2:
-            pygame.draw.lines(surface, color, False, run, width)
+            c = colors[dash_no[0] % len(colors)] if colors else color
+            pygame.draw.lines(surface, c, False, run, width)
+            dash_no[0] += 1
         run.clear()
 
     for i in range(steps + 1):
@@ -275,8 +282,11 @@ def draw_dashed_circle(surface, center, radius, color, width=2):
     flush()
 
 
-def draw_dashed_line(surface, start, end, color, width=2):
-    """Draw a dashed line between two points using the grid dash pattern."""
+def draw_dashed_line(surface, start, end, color, width=2, *, colors=None):
+    """Draw a dashed line between two points using the grid dash pattern.
+
+    ``colors`` (optional) cycles the dashes through several colours.
+    """
     x0, y0 = start
     x1, y1 = end
     length = math.hypot(x1 - x0, y1 - y0)
@@ -290,17 +300,132 @@ def draw_dashed_line(surface, start, end, color, width=2):
     dy = (y1 - y0) / length
 
     pos = 0.0
+    n = 0
     while pos < length:
         seg_end = min(pos + dash, length)
         if seg_end > pos:
             pygame.draw.line(
                 surface,
-                color,
+                colors[n % len(colors)] if colors else color,
                 (int(x0 + dx * pos), int(y0 + dy * pos)),
                 (int(x0 + dx * seg_end), int(y0 + dy * seg_end)),
                 width,
             )
+        n += 1
         pos += pattern
+
+
+class CandyColor(tuple):
+    """An RGB sweep colour that also asks for a candy-cane leading edge
+    (red and white stripes) instead of the plain bright spine."""
+
+    candy = True
+
+
+CANDY_RED = (214, 30, 38)
+CANDY_WHITE = (250, 250, 250)
+
+
+_cane_cache: dict[tuple, list] = {}
+
+
+def _cane_strips(radius: float, start: float, half: float, hook_r: float,
+                 stripe: float, lanes: int = 6) -> list:
+    """The candy cane in beam coordinates (along, side): a straight shaft
+    from near the centre, curling over at the rim back toward the trail.
+
+    Returns ``[(is_red, [(along, side), ...]), ...]`` polygons: the cane is
+    cut into lanes across its width, and each lane into red and white runs
+    whose phase shifts lane by lane, so the stripes slant like a real cane.
+    Cached: only the beam angle changes from frame to frame.
+    """
+    key = (round(radius, 1), round(start, 1), round(half, 2), round(hook_r, 1), round(stripe, 1), lanes)
+    cached = _cane_cache.get(key)
+    if cached is not None:
+        return cached
+    shaft_end = radius - hook_r - half
+    step = 2.0
+    # Centre line: shaft, a half-turn hook (toward negative side = the
+    # trailing side of the beam), then a short drop back toward the centre.
+    pts = []
+    n = max(2, int((shaft_end - start) / step))
+    for i in range(n + 1):
+        pts.append((start + (shaft_end - start) * i / n, 0.0))
+    arc_n = max(8, int(math.pi * hook_r / step))
+    for i in range(1, arc_n + 1):
+        phi = math.pi / 2 - math.pi * i / arc_n  # 90 deg .. -90 deg
+        pts.append((shaft_end + hook_r * math.cos(phi), -hook_r + hook_r * math.sin(phi)))
+    drop = hook_r * 0.8
+    drop_n = max(2, int(drop / step))
+    for i in range(1, drop_n + 1):
+        pts.append((shaft_end - drop * i / drop_n, -2.0 * hook_r))
+    # Arc length and unit normal at each sample.
+    dist = [0.0]
+    for (a0, b0), (a1, b1) in zip(pts, pts[1:]):
+        dist.append(dist[-1] + math.hypot(a1 - a0, b1 - b0))
+    normals = []
+    for i in range(len(pts)):
+        a0, b0 = pts[max(0, i - 1)]
+        a1, b1 = pts[min(len(pts) - 1, i + 1)]
+        ta, tb = a1 - a0, b1 - b0
+        ln = math.hypot(ta, tb) or 1.0
+        normals.append((-tb / ln, ta / ln))
+    out = []
+    skew = half * 1.6
+    for j in range(lanes):
+        o0 = -half + 2 * half * j / lanes
+        o1 = -half + 2 * half * (j + 1) / lanes
+        phase_shift = skew * ((o0 + o1) / 2.0) / half
+        run_red = None
+        left: list = []
+        right: list = []
+        for i, ((pa, pb), (na, nb), d) in enumerate(zip(pts, normals, dist)):
+            red = int((d + phase_shift) // stripe) % 2 == 0
+            p0 = (pa + na * o0, pb + nb * o0)
+            p1 = (pa + na * o1, pb + nb * o1)
+            if run_red is None:
+                run_red = red
+            if red != run_red:
+                left.append(p0)
+                right.append(p1)
+                out.append((run_red, left + right[::-1]))
+                left, right, run_red = [p0], [p1], red
+            else:
+                left.append(p0)
+                right.append(p1)
+        if len(left) >= 2:
+            out.append((run_red, left + right[::-1]))
+    centre = pts
+    result = [centre, out]
+    if len(_cane_cache) > 16:
+        _cane_cache.clear()
+    _cane_cache[key] = result
+    return result
+
+
+def _draw_candy_spine(overlay, lc, angle_deg: float, radius: float) -> None:
+    """A red-and-white striped candy cane along the beam, its hook at the rim
+    curling back over the trail."""
+    lcx, lcy = lc
+    rad = math.radians(angle_deg - 90.0)
+    ux, uy = math.cos(rad), math.sin(rad)  # along the beam
+    nx, ny = -uy, ux  # across it, toward where the beam is heading
+    half = max(2.0, theme.s(6) / 2.0)
+    stripe = max(4.0, float(theme.s(9)))
+    hook_r = max(6.0, float(theme.s(15)))
+    start = max(0.0, float(theme.s(10)))
+    centre, strips = _cane_strips(radius, start, half, hook_r, stripe)
+
+    def pt(p):
+        return (lcx + ux * p[0] + nx * p[1], lcy + uy * p[0] + ny * p[1])
+
+    # Dark edge first so the cane reads on light and dark maps alike.
+    edge = [pt(p) for p in centre]
+    ew = int(half * 2 + 3)
+    pygame.draw.lines(overlay, (40, 10, 12, 210), False, edge, ew)
+    for red, poly in strips:
+        color = CANDY_RED if red else CANDY_WHITE
+        pygame.draw.polygon(overlay, (*color, 255), [pt(p) for p in poly])
 
 
 def _sweep_overlay_surface(width: int, height: int) -> pygame.Surface:
@@ -362,7 +487,8 @@ def draw_sweep_line(
         pts.append(_endpoint(angle_deg - trail_deg * (i / sample_n)))
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
-    pad = 5
+    candy = bool(getattr(color, "candy", False))
+    pad = 5 + (theme.s(10) if candy else 0)
     x0 = int(math.floor(min(xs))) - pad
     y0 = int(math.floor(min(ys))) - pad
     x1 = int(math.ceil(max(xs))) + pad
@@ -414,6 +540,11 @@ def draw_sweep_line(
             (*accent, alpha),
             [(lcx, lcy), _local(angle_deg - trail_deg * t0), _local(angle_deg - trail_deg * t1)],
         )
+
+    if candy:
+        _draw_candy_spine(overlay, (lcx, lcy), angle_deg, radius)
+        surface.blit(overlay, (x0, y0), area=pygame.Rect(0, 0, box_w, box_h))
+        return pygame.Rect(x0, y0, box_w, box_h)
 
     # Bright leading edge (narrow wedge + AA spine).
     tip_rgb = tuple(min(255, int(c) + 40) for c in accent)

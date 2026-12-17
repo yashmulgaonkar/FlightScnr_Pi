@@ -125,6 +125,20 @@
         .btn-danger:hover{background:#5c1a1a}
         .irreversible-card{background:#161010;border-color:#7a2222}
         .irreversible-card>summary .ico{background:#2a1212;border-color:#7a2222;color:#f08888}
+        #santa-joke-dialog{max-width:22rem;border:2px solid #c8282e;border-radius:16px;background:#0b0f16;
+        color:#eee;padding:1.2rem 1.3rem 1rem;text-align:center;}
+        #santa-joke-dialog::backdrop{background:rgba(0,0,0,.6);}
+        #santa-joke-dialog .face{font-size:2.6rem;line-height:1;}
+        #santa-joke-dialog h3{margin:.5rem 0 .4rem;font-size:1.1rem;}
+        #santa-joke-dialog p{margin:0 0 1rem;line-height:1.4;color:#d8d8d8;}
+        .santa-icons{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin:.2rem 0 .3rem;}
+        .santa-icon-opt{display:block;position:relative;margin:0;cursor:pointer;border:2px solid var(--line);border-radius:12px;
+        padding:.5rem;background:#5a5e62;text-align:center;color:#eee;font-size:.82rem;}
+        .santa-icon-opt input{position:absolute;opacity:0;pointer-events:none;}
+        .santa-icon-opt img{display:block;width:100%;height:4.2rem;object-fit:contain;margin-bottom:.35rem;}
+        .santa-icon-opt:has(input:checked){border-color:#d6242a;box-shadow:0 0 0 2px rgba(214,36,42,.35);}
+        .santa-icon-opt:has(input:focus-visible){outline:2px solid #fff;outline-offset:2px;}
+        .santa-card>summary .ico{background:#2a1212;border-color:#8a2a2a;font-size:1.05rem}
         .irreversible-card .body{padding-top:.75rem;border-top-color:#5a2020}
         .irreversible-row{display:flex;gap:.75rem;align-items:center;
         justify-content:space-between;flex-wrap:wrap;padding:.2rem 0 .15rem}
@@ -519,6 +533,86 @@
             <div id="radar-status" class="status"></div>
         </div>
     </details>
+
+    <details class="card santa-card" id="santa-card">
+        <summary><span class="ico">&#127877;</span><span data-i18n="portal.section.santa.title">Santa Tracker</span><span class="sum" data-i18n="portal.section.santa.summary">Christmas Eve, Dec 24-25</span><span class="chev">&#9656;</span></summary>
+        <div class="body">
+            <div class="chk">
+                <label for="show_santa" data-i18n="portal.radar.santa.label">Follow Santa (Dec 24-25)</label>
+                <span class="switch"><input id="show_santa" type="checkbox"><span class="track"></span></span>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.hint">Christmas Eve novelty. On Dec 24-25 Santa flies around the world and the radar counts down until he reaches your radar's location. At the arrival time you set below (12:30 AM by default) he wanders around the radar, stops at its centre for 6 minutes and wanders off again. On Christmas morning the radar shows when he visited. Tap Santa for his card. His position is simulated from the clock, not a live feed. Nothing is fetched from the internet. Entertainment only.</p>
+            <label data-i18n="portal.radar.santa.icon.label">Santa's sleigh</label>
+            <div class="santa-icons" role="radiogroup">
+                <label class="santa-icon-opt"><input type="radio" name="santa_icon" value="side" checked>
+                    <img src="/santa/icon/side.png" alt="" loading="lazy" width="320" height="129">
+                    <span data-i18n="portal.radar.santa.icon.side">Side view</span></label>
+                <label class="santa-icon-opt"><input type="radio" name="santa_icon" value="top">
+                    <img src="/santa/icon/top.png" alt="" loading="lazy" width="320" height="80">
+                    <span data-i18n="portal.radar.santa.icon.top">Top-down view</span></label>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.icon.hint">Side view: Santa waves and the sleigh tilts as he turns. Top-down: the sleigh turns to point where he is flying, like the aircraft.</p>
+            <label for="santa_arrival" data-i18n="portal.radar.santa.arrival.label">Santa arrives at</label>
+            <input id="santa_arrival" type="time" value="00:30">
+            <p class="hint" data-i18n="portal.radar.santa.arrival.hint">When Santa lands at the centre of your radar, between 4:00 PM on Dec 24 and 6:00 AM on Dec 25. Pick an evening time so the kids can watch before bed. The countdown, bedtime reminder and “Santa visited” banner follow it.</p>
+            <label for="santa_start" data-i18n="portal.radar.santa.start.label">Start showing Santa at</label>
+            <input id="santa_start" type="time" value="">
+            <p class="hint" data-i18n="portal.radar.santa.start.hint">When Santa first appears on the radar: the last time it comes round before his arrival, so 1:25 AM before a 1:30 AM arrival is in the small hours of Dec 25. Leave it empty to follow him all day.</p>
+            <p class="hint" id="santa-schedule"></p>
+            <label for="santa_bedtime" data-i18n="portal.radar.santa.bedtime.label">Christmas Eve bedtime reminder</label>
+            <input id="santa_bedtime" type="time" value="19:30">
+            <p class="hint" data-i18n="portal.radar.santa.bedtime.hint">For an hour from this time on Dec 24 the radar says “Santa is getting close, time for bed!” and reminds the kids about milk and cookies. Clear it to turn the reminder off.</p>
+            <label for="santa_kids" data-i18n="portal.radar.santa.kids.label">Kids' names</label>
+            <input id="santa_kids" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="portal.radar.santa.kids.placeholder" placeholder="Emma &amp; Leo">
+            <p class="hint" data-i18n="portal.radar.santa.kids.hint">Optional, e.g. “Emma &amp; Leo”. The radar then says “Santa reaches Emma &amp; Leo's house in 2 h” instead of “your house”.</p>
+            <div class="chk">
+                <label for="santa_sounds" data-i18n="portal.radar.santa.sounds.label">Sleigh bells and “Ho ho ho”</label>
+                <span class="switch"><input id="santa_sounds" type="checkbox" checked><span class="track"></span></span>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.sounds.hint">Sleigh bells as Santa flies onto the radar, then “Ho ho ho, Merry Christmas” and the bells again when he lands at its centre. Follows the device volume and stays quiet during off hours.</p>
+            <div class="chk">
+                <label for="santa_bells_volume"><span data-i18n="portal.radar.santa.bells.label">Sleigh bells volume</span> <span id="santa_bells_volume_label">80%</span></label>
+                <button class="btn btn-sm" id="btn-santa-bells-preview" type="button" data-i18n="portal.radar.santa.sound.preview">Preview</button>
+            </div>
+            <input id="santa_bells_volume" type="range" min="0" max="100" step="1" value="80">
+            <div class="chk">
+                <label for="santa_hohoho_volume"><span data-i18n="portal.radar.santa.hohoho.label">“Ho ho ho” volume</span> <span id="santa_hohoho_volume_label">80%</span></label>
+                <button class="btn btn-sm" id="btn-santa-hohoho-preview" type="button" data-i18n="portal.radar.santa.sound.preview">Preview</button>
+            </div>
+            <input id="santa_hohoho_volume" type="range" min="0" max="100" step="1" value="80">
+            <div id="santa-sound-status" class="status"></div>
+            <div class="chk">
+                <label for="santa_snow" data-i18n="portal.radar.santa.snow.label">Gentle snowfall</label>
+                <span class="switch"><input id="santa_snow" type="checkbox" checked><span class="track"></span></span>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.snow.hint">A few slow snowflakes drift over the radar on Christmas Eve from 4:00 PM until 6:00 AM.</p>
+            <div class="chk">
+                <label for="santa_festive" data-i18n="portal.radar.santa.festive.label">Festive radar</label>
+                <span class="switch"><input id="santa_festive" type="checkbox" checked><span class="track"></span></span>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.festive.hint">On Dec 24-25 the sweep turns red and green and the range rings become candy canes.</p>
+            <button class="btn btn-primary" id="btn-santa" style="margin-top:.7rem" type="button" data-i18n="portal.radar.santa.save">Save Santa settings</button>
+            <div id="santa-status" class="status"></div>
+            <label data-i18n="portal.radar.santa.preview.title">Try it now</label>
+            <div class="chk">
+                <label for="santa_rehearsal" data-i18n="portal.radar.santa.rehearsal.label">Rehearsal: treat today as Christmas Eve</label>
+                <span class="switch"><input id="santa_rehearsal" type="checkbox"><span class="track"></span></span>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.rehearsal.hint">Runs the whole night on today's real clock: the countdown, the bedtime reminder, Santa arriving at your time above, and “Santa visited” tomorrow morning. Shows Santa even when Follow Santa is off and marks the banner “Rehearsal”. Turns itself off at midnight after tomorrow.</p>
+            <div id="santa-rehearsal-status" class="status"></div>
+            <button class="btn btn-sm" id="btn-santa-preview" type="button" data-i18n="portal.radar.santa.preview.quick">Preview Santa's visit (3 min)</button>
+            <button class="btn btn-sm" id="btn-santa-full" type="button" data-i18n="portal.radar.santa.preview.full">Full-length visit (20 min)</button>
+            <button class="btn btn-sm" id="btn-santa-stop" type="button" data-i18n="portal.radar.santa.preview.stop">Stop preview</button>
+            <p class="hint" data-i18n="portal.radar.santa.preview.hint">Try it before Christmas: plays Santa's visit to your radar now, even when Follow Santa is off. The display switches to the radar. Quick takes about 3 minutes; full length runs at real speed (about 20 minutes).</p>
+            <div id="santa-preview-status" class="status"></div>
+        </div>
+    </details>
+    <dialog id="santa-joke-dialog">
+        <div class="face" aria-hidden="true">&#127877;</div>
+        <h3 data-i18n="portal.radar.santa.joke.title">Follow Santa is on!</h3>
+        <p data-i18n="portal.radar.santa.joke.body">We cannot be held responsible for any difficult questions that arise around the existence of Santa as a result of this mod.</p>
+        <form method="dialog"><button class="btn btn-primary" type="submit" data-i18n="portal.radar.santa.joke.ok">OK</button></form>
+    </dialog>
 
     <details class="card">
         <summary><span class="ico">&#9873;</span><span data-i18n="portal.section.favorites.title">Favorite Locations</span><span class="sum" data-i18n="portal.section.favorites.summary">saved centers, up to 10</span><span class="chev">&#9656;</span></summary>
@@ -1976,6 +2070,24 @@ async function loadAll() {
         if ($("show_wildfires")) $("show_wildfires").checked = !!r.show_wildfires;
         if ($("show_earthquakes")) $("show_earthquakes").checked = !!r.show_earthquakes;
         if ($("show_cyclones")) $("show_cyclones").checked = !!r.show_cyclones;
+        if ($("show_santa")) $("show_santa").checked = !!r.show_santa;
+        if ($("santa_bedtime")) $("santa_bedtime").value = r.santa_bedtime || "";
+        if ($("santa_arrival")) $("santa_arrival").value = r.santa_arrival || "00:30";
+        if ($("santa_start")) $("santa_start").value = r.santa_start || "";
+        if ($("santa_kids")) $("santa_kids").value = r.santa_kids || "";
+        ["santa_sounds", "santa_snow", "santa_festive"].forEach((k) => {
+            if ($(k)) $(k).checked = r[k] !== false;
+        });
+        ["bells", "hohoho"].forEach((snd) => {
+            const el = $(`santa_${snd}_volume`);
+            if (!el) return;
+            el.value = String(r[`santa_${snd}_volume`] ?? 80);
+            syncSantaVolumeLabel(snd);
+        });
+        document.querySelectorAll('input[name="santa_icon"]').forEach((el) => {
+            el.checked = el.value === (r.santa_icon || "side");
+        });
+        refreshSantaSchedule();
         if ($("show_restricted_airspace")) $("show_restricted_airspace").checked = !!r.show_restricted_airspace;
         if ($("show_tfrs")) $("show_tfrs").checked = !!r.show_tfrs;
         if ($("show_airport_centerlines")) $("show_airport_centerlines").checked = !!r.show_airport_centerlines;
@@ -4162,6 +4274,141 @@ if ($("btn-map-refetch")) $("btn-map-refetch").addEventListener("click", async (
         showStatus("radar-status", i18nText("portal.radar.map_refetch.failed", "Could not request the basemap download."), true);
     }
 });
+async function santaPreview(mode) {
+    clearStatus("santa-preview-status");
+    const failed = i18nText("portal.radar.santa.preview.failed", "Could not start Santa's visit.");
+    try {
+        const res = await fetch("/santa/preview", {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+            showStatus("santa-preview-status", data.message || failed, true);
+        } else if (mode === "stop") {
+            showStatus("santa-preview-status", i18nText("portal.radar.santa.preview.stopped", "Preview stopped."));
+        } else {
+            const minutes = String(Math.max(1, Math.round((data.seconds || 0) / 60)));
+            showStatus("santa-preview-status", i18nText(
+                "portal.radar.santa.preview.started",
+                "Santa is on his way! Watch the radar for the next {minutes} minutes."
+            ).replace("{minutes}", minutes));
+        }
+    } catch (err) {
+        showStatus("santa-preview-status", failed, true);
+    }
+}
+async function loadSantaRehearsal() {
+    if (!$("santa_rehearsal")) return;
+    try {
+        const res = await fetch("/santa/rehearsal", { cache: "no-store" });
+        const data = await res.json();
+        $("santa_rehearsal").checked = !!data.on;
+        if (data.on && data.text) showStatus("santa-rehearsal-status", data.text);
+    } catch (err) { /* leave it as it is */ }
+}
+async function setSantaRehearsal(on) {
+    clearStatus("santa-rehearsal-status");
+    try {
+        const data = await jsonFetch("/santa/rehearsal", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ on }),
+        });
+        $("santa_rehearsal").checked = !!data.on;
+        showStatus("santa-rehearsal-status", data.on
+            ? (data.text || "")
+            : i18nText("portal.radar.santa.rehearsal.off", "Rehearsal off."));
+        refreshSantaSchedule();
+    } catch (e) {
+        $("santa_rehearsal").checked = !on;
+        showStatus("santa-rehearsal-status", e.message, true);
+    }
+}
+if ($("santa_rehearsal")) {
+    $("santa_rehearsal").addEventListener("change", (ev) => setSantaRehearsal(ev.target.checked));
+    loadSantaRehearsal();
+}
+
+// Shows this year's times for the arrival/start inputs, saved or not.
+async function refreshSantaSchedule() {
+    const box = $("santa-schedule");
+    if (!box) return;
+    const q = new URLSearchParams();
+    if ($("santa_arrival") && $("santa_arrival").value) q.set("arrival", $("santa_arrival").value);
+    if ($("santa_start")) q.set("start", $("santa_start").value);
+    try {
+        const res = await fetch("/santa/schedule?" + q.toString(), { cache: "no-store" });
+        const data = await res.json().catch(() => ({}));
+        box.textContent = data.ok ? data.text : (data.message || "");
+        box.style.color = data.ok ? "" : "var(--danger, #e5534b)";
+    } catch (err) {
+        box.textContent = "";
+    }
+}
+["santa_arrival", "santa_start"].forEach((id) => {
+    if ($(id)) $(id).addEventListener("change", refreshSantaSchedule);
+});
+async function saveSanta() {
+    clearStatus("santa-status");
+    try {
+        await jsonFetch("/radar", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                show_santa: $("show_santa").checked,
+                santa_arrival: $("santa_arrival").value,
+                santa_start: $("santa_start").value,
+                santa_bedtime: $("santa_bedtime").value,
+                santa_icon: (document.querySelector('input[name="santa_icon"]:checked') || {}).value || "side",
+                santa_kids: $("santa_kids").value,
+                santa_sounds: $("santa_sounds").checked,
+                santa_snow: $("santa_snow").checked,
+                santa_festive: $("santa_festive").checked,
+                santa_bells_volume: Number($("santa_bells_volume").value),
+                santa_hohoho_volume: Number($("santa_hohoho_volume").value),
+            }),
+        });
+        showStatus("santa-status", i18nText("portal.radar.santa.saved", "Santa settings saved."));
+        refreshSantaSchedule();
+    } catch (e) {
+        showStatus("santa-status", e.message, true);
+    }
+}
+if ($("btn-santa")) $("btn-santa").addEventListener("click", saveSanta);
+function syncSantaVolumeLabel(snd) {
+    const el = $(`santa_${snd}_volume`);
+    const lab = $(`santa_${snd}_volume_label`);
+    if (el && lab) lab.textContent = `${el.value}%`;
+}
+["bells", "hohoho"].forEach((snd) => {
+    const el = $(`santa_${snd}_volume`);
+    if (el) el.addEventListener("input", () => syncSantaVolumeLabel(snd));
+    const btn = $(`btn-santa-${snd}-preview`);
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+        clearStatus("santa-sound-status");
+        try {
+            await jsonFetch("/santa/sound-preview", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sound: snd, volume: Number(el ? el.value : 80) }),
+            });
+            showStatus("santa-sound-status", i18nText("portal.radar.santa.sound.playing", "Playing on the display's speaker."));
+        } catch (e) {
+            showStatus("santa-sound-status", e.message, true);
+        }
+    });
+});
+if ($("show_santa")) $("show_santa").addEventListener("change", (ev) => {
+    const dlg = $("santa-joke-dialog");
+    if (ev.target.checked && dlg && typeof dlg.showModal === "function") dlg.showModal();
+});
+if ($("btn-santa-preview")) $("btn-santa-preview").addEventListener("click", () => santaPreview("quick"));
+if ($("btn-santa-full")) $("btn-santa-full").addEventListener("click", () => santaPreview("full"));
+if ($("btn-santa-stop")) $("btn-santa-stop").addEventListener("click", () => santaPreview("stop"));
 if ($("dist_units")) $("dist_units").addEventListener("change", onDistanceUnitsChanged);
 if ($("live_tracking_min_radius")) {
     $("live_tracking_min_radius").addEventListener("change", readFollowRadiusKmFromInputs);

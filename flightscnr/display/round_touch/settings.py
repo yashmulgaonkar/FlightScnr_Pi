@@ -112,6 +112,9 @@ FLIP_BOARD_ID_LABELS = {
 }
 # Out-of-range aircraft on the radar rim (PR118).
 RIM_TARGET_STYLES = ("glide", "plane", "dot")
+# Santa's sleigh picture: "side" view (waving, tilts with turns) or "top"-down
+# (turns to point where he flies, like the aircraft icons).
+SANTA_ICONS = ("side", "top")
 RIM_TARGET_STYLE_LABELS = {
     "glide": "settings.opt.rim.glide",
     "plane": "settings.opt.rim.plane",
@@ -452,6 +455,18 @@ _defaults = {
     "earthquake_voice_enabled": False,
     # NOAA NHC active cyclones; FAA prohibited/restricted airspace (US).
     "show_cyclones": False,
+    # Christmas Eve novelty: follow Santa around the world (local model, no network).
+    "show_santa": False,
+    "santa_bedtime": "19:30",
+    "santa_arrival": "00:30",
+    "santa_icon": "side",
+    "santa_start": "",
+    "santa_sounds": True,
+    "santa_kids": "",
+    "santa_snow": True,
+    "santa_festive": True,
+    "santa_bells_volume": 80,
+    "santa_hohoho_volume": 80,
     "show_restricted_airspace": False,
     # FAA temporary flight restrictions (US).
     "show_tfrs": False,
@@ -1528,6 +1543,17 @@ def _settings_snapshot(state: dict) -> tuple:
         state.get("show_earthquakes"),
         state.get("earthquake_voice_enabled"),
         bool(state.get("show_cyclones")),
+        bool(state.get("show_santa")),
+        str(state.get("santa_bedtime", "19:30")),
+        str(state.get("santa_arrival", "00:30")),
+        str(state.get("santa_start", "")),
+        str(state.get("santa_icon", "side")),
+        bool(state.get("santa_sounds", True)),
+        str(state.get("santa_kids", "")),
+        bool(state.get("santa_snow", True)),
+        bool(state.get("santa_festive", True)),
+        clamp_sfx_volume(state.get("santa_bells_volume", 80)),
+        clamp_sfx_volume(state.get("santa_hohoho_volume", 80)),
         bool(state.get("show_restricted_airspace")),
         bool(state.get("show_tfrs")),
         state.get("show_airport_centerlines"),
@@ -2470,6 +2496,195 @@ def toggle_show_cyclones():
 
 def set_show_cyclones(enabled: bool):
     _state["show_cyclones"] = bool(enabled)
+    _save(_state)
+
+
+def show_santa() -> bool:
+    return bool(_state.get("show_santa", False))
+
+
+def toggle_show_santa():
+    _state["show_santa"] = not show_santa()
+    _save(_state)
+
+
+def set_show_santa(enabled: bool):
+    _state["show_santa"] = bool(enabled)
+    _save(_state)
+
+
+def normalise_santa_bedtime(value) -> str:
+    """'HH:MM' (24 h), or '' for no bedtime reminder. Raises ValueError."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parts = text.split(":")
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise ValueError("Bedtime must be HH:MM")
+    hh, mm = int(parts[0]), int(parts[1])
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ValueError("Bedtime must be HH:MM")
+    return f"{hh:02d}:{mm:02d}"
+
+
+def santa_bedtime() -> str:
+    """Christmas Eve bedtime for the 'time for bed' reminder; '' = off."""
+    try:
+        return normalise_santa_bedtime(_state.get("santa_bedtime", "19:30"))
+    except ValueError:
+        return "19:30"
+
+
+def set_santa_bedtime(value) -> None:
+    _state["santa_bedtime"] = normalise_santa_bedtime(value)
+    _save(_state)
+
+
+# Santa's arrival at the radar: a night-time clock reading. 16:00-23:59 is on
+# Dec 24, 00:00-06:00 is the small hours of Dec 25.
+SANTA_ARRIVAL_DEFAULT = "00:30"
+
+
+def santa_arrival_minutes(hhmm: str) -> int:
+    """Minutes from Dec 24 00:00 local to an arrival 'HH:MM' (24 h)."""
+    hh, mm = (int(p) for p in hhmm.split(":", 1))
+    return (hh + (24 if hh < 12 else 0)) * 60 + mm
+
+
+def normalise_santa_arrival(value) -> str:
+    """'HH:MM' between 16:00 and 06:00. Raises ValueError."""
+    text = normalise_santa_bedtime(value)
+    if not text:
+        raise ValueError("Arrival must be HH:MM")
+    mins = santa_arrival_minutes(text)
+    if not (16 * 60 <= mins <= 30 * 60):
+        raise ValueError("Arrival must be between 16:00 and 06:00")
+    return text
+
+
+def santa_night_minutes(hhmm: str, arrival: str) -> int:
+    """Minutes from Dec 24 00:00 local to the last 'HH:MM' at or before the
+    arrival: a start or bedtime of 01:20 with a 01:30 arrival is 01:20 on
+    Dec 25, while 19:30 with a 00:30 arrival is 19:30 on Dec 24."""
+    hh, mm = (int(p) for p in hhmm.split(":", 1))
+    arr = santa_arrival_minutes(arrival)
+    return arr - ((arr - (hh * 60 + mm)) % (24 * 60))
+
+
+def normalise_santa_start(value, arrival: str | None = None) -> str:
+    """'HH:MM' when Santa appears, '' = all day. Raises ValueError.
+
+    It is the last such time before his arrival, and must fall on Dec 24 or
+    later (a start just after the arrival time would be the day before).
+    """
+    text = normalise_santa_bedtime(value)
+    if text and arrival:
+        start = santa_night_minutes(text, arrival)
+        if start >= santa_arrival_minutes(arrival) or start < 0:
+            raise ValueError("Start must be before Santa's arrival")
+    return text
+
+
+def santa_icon() -> str:
+    raw = str(_state.get("santa_icon") or "").strip().lower()
+    return raw if raw in SANTA_ICONS else "side"
+
+
+def set_santa_icon(value) -> None:
+    raw = str(value or "").strip().lower()
+    if raw not in SANTA_ICONS:
+        raise ValueError(f"Santa icon must be one of: {', '.join(SANTA_ICONS)}")
+    _state["santa_icon"] = raw
+    _save(_state)
+
+
+def santa_arrival() -> str:
+    """When Santa reaches the radar's location ('HH:MM', night of Dec 24)."""
+    try:
+        return normalise_santa_arrival(_state.get("santa_arrival", SANTA_ARRIVAL_DEFAULT))
+    except ValueError:
+        return SANTA_ARRIVAL_DEFAULT
+
+
+def santa_start() -> str:
+    """From when on Dec 24 Santa shows on the radar ('HH:MM'); '' = all day."""
+    try:
+        return normalise_santa_start(_state.get("santa_start", ""), santa_arrival())
+    except ValueError:
+        return ""
+
+
+def set_santa_schedule(start=None, arrival=None) -> None:
+    """Save the start and/or arrival together, validated against each other."""
+    new_arrival = santa_arrival() if arrival is None else normalise_santa_arrival(arrival)
+    new_start = _state.get("santa_start", "") if start is None else start
+    new_start = normalise_santa_start(new_start, new_arrival)
+    _state["santa_arrival"] = new_arrival
+    _state["santa_start"] = new_start
+    _save(_state)
+
+
+SANTA_KIDS_MAX = 40
+
+
+def santa_sounds() -> bool:
+    """Sleigh bells and 'Ho ho ho' when Santa arrives."""
+    return bool(_state.get("santa_sounds", True))
+
+
+def santa_snow() -> bool:
+    """Gentle snowfall on Christmas Eve evening."""
+    return bool(_state.get("santa_snow", True))
+
+
+def santa_festive() -> bool:
+    """Red/green sweep and candy-cane range rings on Christmas Eve."""
+    return bool(_state.get("santa_festive", True))
+
+
+def set_santa_flag(key: str, enabled: bool) -> None:
+    if key not in ("santa_sounds", "santa_snow", "santa_festive"):
+        raise ValueError(f"Unknown Santa option: {key}")
+    _state[key] = bool(enabled)
+    _save(_state)
+
+
+SANTA_SOUNDS = ("bells", "hohoho")
+
+
+def santa_sound_volume(sound: str) -> int:
+    """Volume (%) for Santa's sleigh bells or 'Ho ho ho'."""
+    if sound not in SANTA_SOUNDS:
+        raise ValueError(f"Santa sound must be one of: {', '.join(SANTA_SOUNDS)}")
+    return clamp_sfx_volume(_state.get(f"santa_{sound}_volume", 80))
+
+
+def set_santa_sound_volume(sound: str, value) -> int:
+    if sound not in SANTA_SOUNDS:
+        raise ValueError(f"Santa sound must be one of: {', '.join(SANTA_SOUNDS)}")
+    try:
+        float(value)
+    except (TypeError, ValueError):
+        raise ValueError("Volume must be a number") from None
+    vol = clamp_sfx_volume(value)
+    _state[f"santa_{sound}_volume"] = vol
+    _save(_state)
+    return vol
+
+
+def normalise_santa_kids(value) -> str:
+    """Kids' names for the banner ('Emma & Leo'); '' = 'your house'."""
+    text = " ".join(str(value or "").split())
+    text = "".join(ch for ch in text if ch.isprintable())
+    return text[:SANTA_KIDS_MAX].strip()
+
+
+def santa_kids() -> str:
+    return normalise_santa_kids(_state.get("santa_kids", ""))
+
+
+def set_santa_kids(value) -> None:
+    _state["santa_kids"] = normalise_santa_kids(value)
     _save(_state)
 
 

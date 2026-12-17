@@ -41,6 +41,7 @@ _lofi_tile_stamp = None
 _lofi_tile_stamp_key = None
 _prev_radial_rect: pygame.Rect | None = None
 _prev_location_toast_rect: pygame.Rect | None = None
+_prev_santa_rect: pygame.Rect | None = None
 # Rects of the live aircraft icons drawn last frame (erased from the base).
 _prev_icon_rects: list = []
 # Alert rim drawn straight onto the display each frame (Smooth motion). The
@@ -264,7 +265,7 @@ def present_radar_sweep(
         return
     global _rot_base, _rot_base_key, _prev_sweep_rect, _pending_key, _needs_full
     global _next_base, _next_base_key, _prev_hud_rect, _prev_bubble_rect
-    global _prev_airport_callout_rect, _prev_location_toast_rect
+    global _prev_airport_callout_rect, _prev_location_toast_rect, _prev_santa_rect
     global _prev_airport_tile_rect, _prev_lofi_rect, _prev_radial_rect
     global _prev_lofi_tile_rect, _prev_favourite_tile_rect, _prev_icon_rects
     global _upload_y, _rim_prev_spec, _rim_prev_rects, _held_base, _held_stage
@@ -397,6 +398,7 @@ def present_radar_sweep(
             _prev_favourite_tile_rect = None
             _prev_radial_rect = None
             _prev_location_toast_rect = None
+            _prev_santa_rect = None
             _prev_icon_rects = []
             _upload_y = None
             full_refresh = True
@@ -500,6 +502,15 @@ def present_radar_sweep(
                 r.h,
             )
             display.blit(erase_src, r.topleft, src)
+        if _prev_santa_rect is not None:
+            r = _prev_santa_rect
+            src = pygame.Rect(
+                r.x - origin_off[0],
+                r.y - origin_off[1],
+                r.w,
+                r.h,
+            )
+            display.blit(erase_src, r.topleft, src)
 
     if frame_debug.ENABLED:
         if not swap_in and not full_refresh:
@@ -523,6 +534,7 @@ def present_radar_sweep(
     old_lofi = _prev_lofi_rect
     old_radial = _prev_radial_rect
     old_location = _prev_location_toast_rect
+    old_santa = _prev_santa_rect
     # Trail tips, then icons, then the sweep, so the beam still passes over
     # the targets. Tips are short lines — a per-frame sprite here was a
     # dirty rectangle big enough to chop the wedge on X11.
@@ -590,6 +602,9 @@ def present_radar_sweep(
     _prev_airport_callout_rect = airport_dirty
     location_dirty = _blit_location_toast(display, origin_off, rotation)
     _prev_location_toast_rect = location_dirty
+    # Santa's banner / card: above every target, below the modal pickers.
+    santa_dirty = _blit_santa_top(display, origin_off, rotation)
+    _prev_santa_rect = santa_dirty
     # Lofi track pill (marquee title animates, so it stamps every frame).
     lofi_dirty = _blit_lofi_controls(display, origin_off, rotation)
     _prev_lofi_rect = lofi_dirty
@@ -627,6 +642,8 @@ def present_radar_sweep(
                 airport_dirty,
                 old_location,
                 location_dirty,
+                old_santa,
+                santa_dirty,
                 old_lofi,
                 lofi_dirty,
                 old_lofi_tile,
@@ -1584,6 +1601,62 @@ def _blit_location_toast(
     dst = pygame.Rect(src.x + rot_off[0], src.y + rot_off[1], src.w, src.h)
     display.blit(rotated, dst.topleft, src)
     return dst
+
+
+_santa_rot_cache: dict = {}
+
+
+def _blit_santa_top(
+    display: pygame.Surface,
+    origin_off: tuple[int, int],
+    rotation: int,
+) -> pygame.Rect | None:
+    """Stamp Santa's banner / card above every target (logical → display).
+
+    They stay up for hours on Christmas Eve, so only their own small panels
+    are rotated (cached per content), never a full-screen surface.
+    """
+    try:
+        from display.round_touch import radar_hud, santa_overlay
+    except ImportError:
+        return None
+    if radar_hud.volume_popover_open():
+        return None
+    try:
+        items = santa_overlay.top_items()
+    except Exception:
+        return None
+    dirty = None
+    rot = rotation % 360
+    for surf, rect, key in items:
+        if rot == 0:
+            dst = pygame.Rect(rect).move(origin_off)
+            display.blit(surf, dst.topleft)
+        elif rot % 90 == 0:
+            ckey = (key, rot)
+            rotated = _santa_rot_cache.get(ckey)
+            if rotated is None:
+                rotated = pygame.transform.rotate(surf, -rot)
+                if len(_santa_rot_cache) > 8:
+                    _santa_rot_cache.clear()
+                _santa_rot_cache[ckey] = rotated
+            dst = _rotate_rect_aabb(pygame.Rect(rect), rot, theme.SIZE).move(origin_off)
+            display.blit(rotated, dst.topleft)
+            dst = pygame.Rect(dst.topleft, rotated.get_size())
+        else:
+            logical = pygame.Surface((theme.SIZE, theme.SIZE), pygame.SRCALPHA)
+            logical.blit(surf, rect)
+            rotated = pygame.transform.rotate(logical, -rot)
+            off = (origin_off[0] + (theme.SIZE - rotated.get_width()) // 2,
+                   origin_off[1] + (theme.SIZE - rotated.get_height()) // 2)
+            src = _rotate_rect_aabb(pygame.Rect(rect).inflate(2, 2), rot, theme.SIZE)
+            src = src.move((rotated.get_width() - theme.SIZE) // 2,
+                           (rotated.get_height() - theme.SIZE) // 2)
+            src = src.clip(rotated.get_rect())
+            dst = pygame.Rect(src.x + off[0], src.y + off[1], src.w, src.h)
+            display.blit(rotated, dst.topleft, src)
+        dirty = dst if dirty is None else dirty.union(dst)
+    return dirty
 
 
 def _center_offset(dst: pygame.Surface, src: pygame.Surface) -> tuple[int, int]:

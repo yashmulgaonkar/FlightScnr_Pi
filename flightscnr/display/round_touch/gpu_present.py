@@ -237,7 +237,7 @@ def _draw_sweep(ren, angle_disp: float, color, centre) -> None:
     global _sweep_tex, _sweep_key
     radius = float(theme.SWEEP_RADIUS)
     width = max(2, theme.s(2))
-    key = (tuple(int(c) for c in color[:3]), width, radius)
+    key = (tuple(int(c) for c in color[:3]), bool(getattr(color, "candy", False)), width, radius)
     side = int(math.ceil(radius)) * 2 + 16
     if _sweep_tex is None or _sweep_key != key:
         wedge = pygame.Surface((side, side), pygame.SRCALPHA)
@@ -310,6 +310,7 @@ def _draw_overlays(ren, display: pygame.Surface, origin_off, rotation: int) -> N
         rot._blit_update_bubble,
         rot._blit_airport_callout,
         rot._blit_location_toast,
+        rot._blit_santa_top,
         rot._blit_lofi_controls,
         rot._blit_lofi_tile,
         rot._blit_airport_tile,

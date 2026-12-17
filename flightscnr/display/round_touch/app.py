@@ -51,6 +51,7 @@ from display.round_touch import (
     rainviewer_overlay,
     rotation,
     route_map,
+    santa_overlay,
     scale,
     settings,
     theme,
@@ -266,6 +267,10 @@ class RoundTouchDisplay:
         self._follow_confirm = None
         # Auto-clear notice after Follow/Tracked loses the flight.
         self._tracking_cleared_popup = False
+        # "Follow Santa" joke notice: shown when the option is switched on
+        # (device or portal), never at boot.
+        self._santa_joke_popup = False
+        self._santa_seen_enabled = settings.show_santa()
         # RAM card: "board" (2 GB or less, remembered) or "pressure" (this boot).
         from utilities.ram_notice import PressureMonitor
 
@@ -1070,6 +1075,7 @@ class RoundTouchDisplay:
             and not self._pan_commit_choice
             and not radar_hud.volume_popover_open()
             and not self._power_menu_open
+            and not self._santa_joke_popup
         ):
             layer, layer_gen = radar.frame_layer_snapshot()
             if layer is not None:
@@ -1085,6 +1091,8 @@ class RoundTouchDisplay:
                 if FRAME_DEBUG:
                     self._stage("4L_live_frame", time.perf_counter() - _t)
                 sweep_angle = radar.current_sweep_angle()
+                # Christmas Eve: the beam turns red and green, lap by lap.
+                sweep_rgb = santa_overlay.sweep_color(theme.SWEEP, sweep_angle)
                 if FRAME_DEBUG:
                     _t = time.perf_counter()
                     rotation.present_radar_sweep(
@@ -1092,7 +1100,7 @@ class RoundTouchDisplay:
                         layer,
                         layer_gen,
                         sweep_angle,
-                        theme.SWEEP,
+                        sweep_rgb,
                         draw_sweep=show_sweep,
                         live_icons=live_icons,
                         live_connectors=live_connectors,
@@ -1108,7 +1116,7 @@ class RoundTouchDisplay:
                         layer,
                         layer_gen,
                         sweep_angle,
-                        theme.SWEEP,
+                        sweep_rgb,
                         draw_sweep=show_sweep,
                         live_icons=live_icons,
                         live_connectors=live_connectors,
@@ -1346,6 +1354,10 @@ class RoundTouchDisplay:
             tracked.draw_tracking_cleared_popup(self.surface)
         else:
             tracked.clear_tracking_cleared_popup()
+        if self._santa_joke_popup and self.screen != SCREEN_DISCLAIMER:
+            santa_overlay.draw_joke_popup(self.surface)
+        else:
+            santa_overlay.clear_joke_popup()
         self._draw_reboot_progress_overlay()
         _t = time.perf_counter()
         if not bezel_applied:
@@ -2170,6 +2182,11 @@ class RoundTouchDisplay:
             if settings.show_cyclones():
                 cyclone_overlay.request_refresh(force=True)
             radar.invalidate_frame_layer()
+        elif action == "santa":
+            settings.toggle_show_santa()
+            santa_overlay.invalidate()
+            radar.invalidate_frame_layer()
+            self._maybe_santa_joke()
         elif action == "restricted_airspace":
             from display.round_touch import airspace_overlay
 
@@ -5311,6 +5328,14 @@ class RoundTouchDisplay:
             else:
                 self._note_activity()
             return
+        if tap and self._santa_joke_popup and self.screen != SCREEN_DISCLAIMER:
+            if santa_overlay.joke_popup_ok_hit(tap[0], tap[1]):
+                self._santa_joke_popup = False
+                santa_overlay.clear_joke_popup()
+                radar.invalidate_frame_layer()
+                self._safe_draw()
+            self._note_activity()
+            return
         if tap and self._breadcrumb_tapped(tap[0], tap[1]) and self.screen != SCREEN_RADAR:
             if self.screen in (SCREEN_TRACKED, SCREEN_LIVE):
                 self._return_to_radar()
@@ -5381,6 +5406,12 @@ class RoundTouchDisplay:
                                 "dismiss",
                             ):
                                 radar.invalidate_frame_layer()
+                            self._safe_draw()
+                        elif santa_overlay.handle_tap(tap[0], tap[1]):
+                            # Santa (sleigh, rim pointer, banner, card) wins
+                            # over the zoom buttons he may be flying past.
+                            radar.invalidate_frame_layer()
+                            self._note_activity()
                             self._safe_draw()
                         elif (
                             zoom_action := zoom_buttons.hit_button(tap[0], tap[1])
@@ -5974,7 +6005,7 @@ class RoundTouchDisplay:
             return False
         if self.screen in (SCREEN_DISCLAIMER, SCREEN_WIFI_SETUP):
             return False
-        if self._alarm_overlay_active() or self._tracking_cleared_popup:
+        if self._alarm_overlay_active() or self._tracking_cleared_popup or self._santa_joke_popup:
             return False
         from utilities import system_control
 
@@ -6479,6 +6510,30 @@ class RoundTouchDisplay:
         radar.invalidate_frame_layer()
         self._safe_draw()
 
+    def _maybe_santa_joke(self) -> None:
+        """Show the Santa notice when Follow Santa has just been switched on."""
+        enabled = settings.show_santa()
+        if self.screen == SCREEN_DISCLAIMER:
+            return  # never over the boot safety disclaimer; check again later
+        if enabled and not self._santa_seen_enabled:
+            self._santa_joke_popup = True
+            self._note_activity()
+            self._safe_draw()
+        self._santa_seen_enabled = enabled
+
+    def _maybe_start_santa_preview(self) -> None:
+        """Portal asked for a Santa preview: show the radar so it can be seen."""
+        try:
+            if not santa_overlay.poll_preview():
+                return
+        except Exception:
+            logger.exception("Santa preview request failed")
+            return
+        self._note_activity()
+        if self.screen != SCREEN_RADAR:
+            self._return_to_radar()
+        radar.invalidate_frame_layer()
+
     def _maybe_reload_location(self):
         if self.screen == SCREEN_WIFI_SETUP or self._radar_modal_active():
             return
@@ -6789,6 +6844,12 @@ class RoundTouchDisplay:
         if airport_tile.hit(x, y):
             # Tap on the METAR tile itself dismisses it.
             airport_tile.dismiss()
+            radar.invalidate_frame_layer()
+            self._note_activity()
+            return True
+        if santa_overlay.handle_tap(x, y, alt_x, alt_y):
+            # Santa (sleigh, rim pointer or banner) opens his card; a tap on
+            # the card closes it. Checked before aircraft: kids tap Santa.
             radar.invalidate_frame_layer()
             self._note_activity()
             return True
@@ -7326,6 +7387,9 @@ class RoundTouchDisplay:
                     _lt = time.perf_counter()
                     if self._session_unlocked:
                         self._maybe_reload_location()
+                        self._maybe_start_santa_preview()
+                        self._maybe_santa_joke()
+                        santa_overlay.poll_sounds()
                     self._loop_stage("loop_location", _lt)
                     last_location_check = now
 

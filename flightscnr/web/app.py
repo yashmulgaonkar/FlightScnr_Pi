@@ -1713,6 +1713,17 @@ def radar_json():
             "show_earthquakes": settings.show_earthquakes(),
             "earthquake_voice_enabled": settings.earthquake_voice_enabled(),
             "show_cyclones": settings.show_cyclones(),
+            "show_santa": settings.show_santa(),
+            "santa_bedtime": settings.santa_bedtime(),
+            "santa_arrival": settings.santa_arrival(),
+            "santa_icon": settings.santa_icon(),
+            "santa_start": settings.santa_start(),
+            "santa_kids": settings.santa_kids(),
+            "santa_sounds": settings.santa_sounds(),
+            "santa_snow": settings.santa_snow(),
+            "santa_festive": settings.santa_festive(),
+            "santa_bells_volume": settings.santa_sound_volume("bells"),
+            "santa_hohoho_volume": settings.santa_sound_volume("hohoho"),
             "show_restricted_airspace": settings.show_restricted_airspace(),
             "show_tfrs": settings.show_tfrs(),
             "show_airport_centerlines": settings.show_airport_centerlines(),
@@ -1969,6 +1980,49 @@ def radar_save():
         cyclone_overlay.invalidate()
         if settings.show_cyclones():
             cyclone_overlay.request_refresh(force=True)
+    if "show_santa" in data:
+        from display.round_touch import santa_overlay
+
+        settings.set_show_santa(bool(data.get("show_santa")))
+        santa_overlay.invalidate()
+    if "santa_bedtime" in data:
+        from display.round_touch import santa_overlay
+
+        try:
+            settings.set_santa_bedtime(data.get("santa_bedtime"))
+        except ValueError:
+            return jsonify({"ok": False, "message": "Bedtime must be HH:MM, or empty for none."}), 400
+        santa_overlay.invalidate()
+    if "santa_icon" in data:
+        from display.round_touch import santa_overlay
+
+        try:
+            settings.set_santa_icon(data.get("santa_icon"))
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": f"{exc}."}), 400
+        santa_overlay.invalidate()
+    if "santa_kids" in data:
+        from display.round_touch import santa_overlay
+
+        settings.set_santa_kids(data.get("santa_kids"))
+        santa_overlay.invalidate()
+    for santa_flag in ("santa_sounds", "santa_snow", "santa_festive"):
+        if santa_flag in data:
+            settings.set_santa_flag(santa_flag, bool(data.get(santa_flag)))
+    for santa_sound in settings.SANTA_SOUNDS:
+        if f"santa_{santa_sound}_volume" in data:
+            try:
+                settings.set_santa_sound_volume(santa_sound, data.get(f"santa_{santa_sound}_volume"))
+            except ValueError as exc:
+                return jsonify({"message": str(exc)}), 400
+    if "santa_arrival" in data or "santa_start" in data:
+        from display.round_touch import santa_overlay
+
+        try:
+            settings.set_santa_schedule(start=data.get("santa_start"), arrival=data.get("santa_arrival"))
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": f"Santa's times: {exc}."}), 400
+        santa_overlay.invalidate()
     if "show_restricted_airspace" in data:
         from display.round_touch import airspace_overlay
 
@@ -2078,6 +2132,130 @@ def off_hours_json():
     from display.round_touch import off_hours
 
     return jsonify(off_hours.prefs())
+
+
+_santa_icon_pngs: dict = {}
+
+
+@app.get("/santa/icon/<kind>.png")
+def santa_icon_preview(kind: str):
+    """Small preview of a sleigh picture for the portal's chooser."""
+    from display.round_touch import santa_overlay
+
+    if kind not in santa_overlay.SLEIGH_ARTS:
+        return jsonify({"ok": False, "message": "Unknown sleigh picture."}), 404
+    png = _santa_icon_pngs.get(kind)
+    if png is None:
+        png = santa_overlay.icon_preview_png(kind)
+        if png is None:
+            return jsonify({"ok": False, "message": "Sleigh picture is missing."}), 404
+        _santa_icon_pngs[kind] = png
+    resp = app.response_class(png, mimetype="image/png")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+def _santa_rehearsal_state():
+    from datetime import timedelta
+
+    from display.round_touch import santa_overlay
+
+    on = santa_overlay.rehearsal_days() is not None
+    until = santa_overlay.rehearsal_until() if on else None
+    text = ""
+    if until is not None:
+        last = until - timedelta(minutes=1)
+        text = f"On until the end of {last.strftime('%a %b')} {last.day}."
+    return {"ok": True, "on": on, "until": until.isoformat() if until else None, "text": text}
+
+
+@app.post("/santa/sound-preview")
+def santa_sound_preview():
+    """Play Santa's sleigh bells or 'Ho ho ho' once, saving the volume sent."""
+    from display.round_touch import santa_overlay, settings
+
+    data = request.get_json(silent=True) or {}
+    sound = str(data.get("sound") or "")
+    if sound not in settings.SANTA_SOUNDS:
+        return jsonify({"message": "sound must be bells or hohoho"}), 400
+    if "volume" in data:
+        try:
+            settings.set_santa_sound_volume(sound, data.get("volume"))
+        except ValueError as exc:
+            return jsonify({"message": str(exc)}), 400
+    santa_overlay.play_sound_preview(sound)
+    return jsonify({"ok": True, "sound": sound, "volume": settings.santa_sound_volume(sound)})
+
+
+@app.get("/santa/rehearsal")
+def santa_rehearsal_get():
+    return jsonify(_santa_rehearsal_state())
+
+
+@app.post("/santa/rehearsal")
+def santa_rehearsal_set():
+    """Rehearsal: treat today as Christmas Eve (and tomorrow as Christmas)."""
+    from config import location_configured
+    from display.round_touch import santa_overlay
+
+    data = request.get_json(silent=True) or {}
+    if not data.get("on"):
+        santa_overlay.clear_rehearsal()
+        return jsonify(_santa_rehearsal_state())
+    if not location_configured():
+        return jsonify({"ok": False, "message": "Set the radar location first: Santa visits it."}), 400
+    try:
+        santa_overlay.write_rehearsal()
+    except OSError as exc:
+        return jsonify({"ok": False, "message": f"Could not start the rehearsal: {exc}"}), 500
+    return jsonify(_santa_rehearsal_state())
+
+
+@app.get("/santa/schedule")
+def santa_schedule():
+    """This year's Santa times for the portal, optionally for unsaved inputs."""
+    from display.round_touch import santa_overlay, settings
+
+    arrival = request.args.get("arrival")
+    start = request.args.get("start")
+    saved = (settings.santa_arrival(), settings.santa_start())
+    try:
+        if arrival is not None:
+            arrival = settings.normalise_santa_arrival(arrival)
+        if start is not None:
+            start = settings.normalise_santa_start(start, arrival or saved[0])
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": f"{exc}."}), 400
+    text = santa_overlay.schedule_text(
+        santa_overlay._home(),
+        arrival=arrival or saved[0],
+        start=saved[1] if start is None else start,
+    )
+    return jsonify({"ok": True, "text": text})
+
+
+@app.post("/santa/preview")
+def santa_preview():
+    """Run Santa's home visit now: quick (sped up), full (real speed) or stop."""
+    from config import location_configured
+    from display.round_touch import santa_overlay
+
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("mode") or "quick")
+    if mode == "stop":
+        santa_overlay.clear_preview_request()
+        return jsonify({"ok": True, "seconds": 0})
+    if mode not in ("quick", "full"):
+        return jsonify({"ok": False, "message": "mode must be quick, full or stop"}), 400
+    if not location_configured():
+        return jsonify({"ok": False, "message": "Set the radar location first: Santa visits it."}), 400
+    speed = santa_overlay.PREVIEW_QUICK_SPEED if mode == "quick" else 1.0
+    try:
+        santa_overlay.write_preview_request(speed)
+    except OSError as exc:
+        return jsonify({"ok": False, "message": f"Could not start the preview: {exc}"}), 500
+    seconds = santa_overlay.preview_length_s(speed) + santa_overlay.PREVIEW_PROOF_S
+    return jsonify({"ok": True, "seconds": int(round(seconds))})
 
 
 @app.post("/off-hours")

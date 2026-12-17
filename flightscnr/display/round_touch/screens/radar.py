@@ -32,7 +32,7 @@ from display.round_touch import (
     wildfire_overlay,
     earthquake_overlay,
 )
-from display.round_touch import airspace_overlay, cyclone_overlay, tfr_overlay
+from display.round_touch import airspace_overlay, cyclone_overlay, santa_overlay, tfr_overlay
 from display.round_touch import alert_prefs, frame_debug, gpu
 from display.round_touch import radar_classic
 from display.round_touch import vessel_declutter
@@ -343,6 +343,7 @@ def _build_frame_layer(build: pygame.Surface, backdrop, flights, offset) -> bool
     wildfire_overlay.draw_fires(build, pan_offset=offset)
     earthquake_overlay.draw_quakes(build, pan_offset=offset)
     cyclone_overlay.draw_cyclones(build, pan_offset=offset)
+    santa_overlay.draw_santa(build, pan_offset=offset)
     _t = _rebuild_stage("2r_fires", _t)
     _building_icons = [] if live_icons_enabled() else None
     _building_labels = [] if live_icons_enabled() else None
@@ -470,6 +471,7 @@ def _backdrop_cache_key(*, pan_mode: bool, calibrate: bool):
         rainviewer_overlay.cache_token(),
         settings.show_compass_rose(),
         settings.show_range_rings(),
+        santa_overlay.festive_now(),
         settings.traffic_labels(),
         settings.theme_index(),
         settings.theme_custom(),
@@ -594,6 +596,7 @@ def draw_radar(
     airspace_overlay.request_refresh()
     tfr_overlay.request_refresh()
     cyclone_overlay.request_refresh()
+    santa_overlay.request_refresh()
 
     if pan_mode:
         _draw_map_pan_overlay(
@@ -651,6 +654,7 @@ def draw_radar(
             wildfire_overlay.draw_fires(surface, pan_offset=offset)
             earthquake_overlay.draw_quakes(surface, pan_offset=offset)
             cyclone_overlay.draw_cyclones(surface, pan_offset=offset)
+            santa_overlay.draw_santa(surface, pan_offset=offset)
             _draw_flights(surface, flights)
             _draw_status(surface, flights)
             _draw_map_attribution(surface)
@@ -699,9 +703,13 @@ def _draw_grid(surface, *, calibrate: bool = False):
         # Rings sit at round distances (scale.ring_values), not exact thirds.
         ring_vals = scale.ring_values(scale.active_index())
         outer_val = float(ring_vals[-1])
+        # Christmas Eve: candy-cane rings (Follow Santa's festive radar).
+        candy = santa_overlay.RING_COLORS if santa_overlay.festive_now() else None
         for d in ring_vals:
             r = int(round(theme.GRID_OUTER_RADIUS * float(d) / outer_val))
-            draw.draw_dashed_circle(surface, center, r, theme.GRID, width=line_w)
+            draw.draw_dashed_circle(
+                surface, center, r, theme.GRID, width=line_w, colors=candy
+            )
 
         cx, cy = theme.CENTER_X, theme.CENTER_Y
         r = theme.GRID_OUTER_RADIUS
@@ -716,9 +724,11 @@ def _draw_grid(surface, *, calibrate: bool = False):
                 (cx + dx, cy + dy),
                 theme.CROSSHAIR,
                 width=line_w,
+                colors=candy,
             )
 
     cx, cy = theme.CENTER_X, theme.CENTER_Y
+    festive = santa_overlay.festive_now()
     if settings.show_compass_rose():
         # Targets page: custom rose color / opacity / label mode.
         rose_rgb = settings.compass_color() or theme.GRID
@@ -739,7 +749,9 @@ def _draw_grid(surface, *, calibrate: bool = False):
                 rad = math.radians(bearing - facing - 90)
                 x = cx + int(card_r * math.cos(rad))
                 y = cy + int(card_r * math.sin(rad))
-                _blit_rose(font.render(text, True, rose_rgb), (x, y))
+                letter = (santa_overlay.candy_text(font, text) if festive
+                          else font.render(text, True, rose_rgb))
+                _blit_rose(letter, (x, y))
 
         diag_r = theme.GRID_OUTER_RADIUS - theme.CARDINAL_DIAGONAL_INSET
         diag_font = draw.load_font(theme.FONT_CARDINAL_DIAG, bold=True)
@@ -748,7 +760,9 @@ def _draw_grid(surface, *, calibrate: bool = False):
                 rad = math.radians(angle - facing - 90)
                 x = theme.CENTER_X + int(diag_r * math.cos(rad))
                 y = theme.CENTER_Y + int(diag_r * math.sin(rad))
-                _blit_rose(diag_font.render(label, True, rose_rgb), (x, y))
+                letter = (santa_overlay.candy_text(diag_font, label) if festive
+                          else diag_font.render(label, True, rose_rgb))
+                _blit_rose(letter, (x, y))
         if mode in ("degrees", "both"):
             # Three-digit headings at 30° ticks; in "both" the cardinals
             # keep their letters and degrees fill the gaps.
@@ -1984,7 +1998,8 @@ def live_icon_frame(now: float | None = None) -> list:
         _label_hits.clear()
         _live_frame_cache.clear()
         _live_label_frame_cache.clear()
-        return []
+        # Santa's home visit glides on the live layer too.
+        return santa_overlay.live_items()
     from display.round_touch import position_smooth
 
     _phase_left = _PHASE_BUDGET
@@ -2205,7 +2220,7 @@ def live_icon_frame(now: float | None = None) -> list:
             + held["g"] + held["i"] + held["l"]
         )
         _held_alpha = dict(_held_alpha_next)
-    return out
+    return out + santa_overlay.live_items()
 
 
 def draw_live_icons(surface) -> None:
@@ -3148,6 +3163,7 @@ def _draw_map_attribution(surface):
         airspace_overlay.attribution_text(),
         tfr_overlay.attribution_text(),
         cyclone_overlay.attribution_text(),
+        santa_overlay.attribution_text(),
     ):
         if extra:
             parts.append(extra)
