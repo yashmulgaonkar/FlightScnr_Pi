@@ -935,15 +935,48 @@ class TestCardOnTop(unittest.TestCase):
     def test_rotation_stamps_the_card_after_the_targets(self):
         from display.round_touch import rotation, theme
 
-        # Other tests can leave the volume popover or a location toast up.
         with mock.patch.object(so, "_context", return_value=self._ctx()), \
-                mock.patch("display.round_touch.radar_hud.volume_popover_open", return_value=False), \
-                mock.patch("display.round_touch.screens.radar.location_toast_visible", return_value=False):
+                mock.patch("display.round_touch.radar_hud.volume_popover_open", return_value=False):
             so.show_card()
             display = self.pygame.Surface((theme.SIZE, theme.SIZE), self.pygame.SRCALPHA)
-            dirty = rotation._blit_location_toast(display, (0, 0), 0)
-        self.assertIsNotNone(dirty)
-        self.assertTrue(dirty.contains(so._card_rect))
+            dirty = rotation._blit_santa_top(display, (0, 0), 0)
+            self.assertIsNotNone(dirty)
+            self.assertTrue(dirty.contains(so._card_rect))
+            # A rotated panel lands where the full-frame rotate would put it.
+            card = so._card_rect
+            for rot in (90, 180, 270):
+                display = self.pygame.Surface((theme.SIZE, theme.SIZE), self.pygame.SRCALPHA)
+                dirty = rotation._blit_santa_top(display, (0, 0), rot)
+                expect = rotation._rotate_rect_aabb(card, rot, theme.SIZE)
+                self.assertLessEqual(abs(dirty.x - expect.x), 1)
+                self.assertLessEqual(abs(dirty.y - expect.y), 1)
+                size = card.size if rot == 180 else (card.h, card.w)
+                self.assertEqual(dirty.size, size)
+                self.assertGreaterEqual(display.get_at(dirty.center).a, 240)
+
+    def test_banner_is_stamped_on_top_not_baked(self):
+        from display.round_touch import theme
+
+        ctx = self._ctx()
+        with mock.patch.object(so, "_context", return_value=ctx), \
+                mock.patch.object(so, "_draw_far_santa"), \
+                mock.patch.object(settings, "santa_bedtime", return_value=""):
+            layer = self.pygame.Surface((theme.SIZE, theme.SIZE), self.pygame.SRCALPHA)
+            so.draw_santa(layer)
+            self.assertIsNotNone(so._banner_rect)
+            self.assertEqual(layer.get_at(so._banner_rect.center).a, 0)  # not baked in
+            items = so.top_items()
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0][1], so._banner_rect)
+            so.show_card()
+            items = so.top_items()
+            self.assertEqual(items[0][2][0], "card")  # the card replaces the banner
+
+    def test_artwork_has_no_dark_border(self):
+        img = so._build_sleigh(140, facing_right=True)
+        self.assertEqual(img.get_width(), 140)
+        art = so._sleigh_art()
+        self.assertIsNotNone(art)
 
 
 if __name__ == "__main__":

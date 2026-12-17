@@ -1053,7 +1053,8 @@ def _build_sleigh(width: int, facing_right: bool) -> pygame.Surface:
     art = _sleigh_art()
     if art is not None:
         height = max(1, int(width * art.get_height() / art.get_width()))
-        out = _outlined(pygame.transform.smoothscale(art, (width, height)))
+        # The artwork has clean edges of its own: no dark outline around it.
+        out = pygame.transform.smoothscale(art, (width, height))
         return pygame.transform.flip(out, True, False) if facing_right else out
     return _build_drawn_sleigh(width, facing_right)
 
@@ -1278,8 +1279,9 @@ def draw_santa(
 ) -> None:
     """Draw Santa (or his rim pointer), the countdown / 'visited' banner, the
     morning trail of his visit, and his card when it is open."""
-    global _last_offset, _pointer_xy, _banner_rect, _card_rect, _sleigh_rect
+    global _last_offset, _pointer_xy, _banner_rect, _card_rect, _sleigh_rect, _banner_top
     _pointer_xy = _banner_rect = _card_rect = None
+    _banner_top = None
     ctx = _context()
     if ctx is None:
         _sleigh_rect = None
@@ -1308,11 +1310,11 @@ def draw_santa(
     else:
         _sleigh_rect = None
     if banner is not None:
-        surface.blit(banner[0], banner[1])
+        # Not baked in here: aircraft, tags, the sweep and the sleigh are
+        # drawn over this cached layer every frame. The banner and the card
+        # are stamped on top of all of them (top_items, rotation's stamp).
         _banner_rect = banner[1]
-    # The card is not baked in here: aircraft, tags, the sweep and the sleigh
-    # are drawn over the cached layer every frame. It is stamped on top of
-    # all of them by draw_card_top (rotation's top overlay stamp).
+        _banner_top = (banner[0], banner[1], ("banner", id(banner[0])))
 
 
 def _draw_far_santa(surface, santa, ox, oy, avoid: pygame.Rect | None = None) -> None:
@@ -1563,23 +1565,17 @@ def format_presents(count: int) -> str:
 
 
 _card_cache: tuple[Any, Any] = (None, None)
+# The banner panel from the last radar layer build: (surface, rect, key).
+_banner_top: tuple[pygame.Surface, pygame.Rect, Any] | None = None
 
 
-def draw_card_top(surface: pygame.Surface) -> pygame.Rect | None:
-    """Stamp Santa's card onto ``surface`` (logical px) above everything else.
-
-    Called every frame by the radar's top overlay stamp, so the card sits over
-    aircraft, tags, the sweep and the sleigh. Returns the rect drawn, or None.
-    """
+def _card_item() -> tuple[pygame.Surface, pygame.Rect, Any] | None:
     global _card_rect, _card_cache
     if not card_visible():
         _card_rect = None
         return None
     ctx = _context()
-    if ctx is None:
-        _card_rect = None
-        return None
-    lines = card_lines(ctx)
+    lines = card_lines(ctx) if ctx is not None else []
     if not lines:
         _card_rect = None
         return None
@@ -1587,9 +1583,29 @@ def draw_card_top(surface: pygame.Surface) -> pygame.Rect | None:
     if _card_cache[0] != key:
         _card_cache = (key, _build_card(lines))
     panel, rect = _card_cache[1]
-    surface.blit(panel, rect)
     _card_rect = rect
-    return rect
+    return panel, rect, ("card", key)
+
+
+def top_items() -> list:
+    """(surface, logical rect, cache key) to draw above every radar target.
+
+    Stamped every frame by the radar presenter after aircraft, tags, the
+    sweep and the HUD: the card when it is open, else the banner.
+    """
+    card = _card_item()
+    if card is not None:
+        return [card]
+    return [_banner_top] if _banner_top is not None else []
+
+
+def draw_card_top(surface: pygame.Surface) -> pygame.Rect | None:
+    """Draw the card onto ``surface`` (logical px); its rect, or None."""
+    item = _card_item()
+    if item is None:
+        return None
+    surface.blit(item[0], item[1])
+    return item[1]
 
 
 def _build_card(lines: list[str]) -> tuple[pygame.Surface, pygame.Rect]:

@@ -286,6 +286,7 @@ def _draw_overlays(ren, display: pygame.Surface, origin_off, rotation: int) -> N
         rot._blit_update_bubble,
         rot._blit_airport_callout,
         rot._blit_location_toast,
+        rot._blit_santa_top,
         rot._blit_lofi_controls,
         rot._blit_lofi_tile,
         rot._blit_airport_tile,

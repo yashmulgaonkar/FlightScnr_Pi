@@ -51,6 +51,7 @@ from display.round_touch import (
     rainviewer_overlay,
     rotation,
     route_map,
+    santa_overlay,
     scale,
     settings,
     theme,
@@ -5376,6 +5377,12 @@ class RoundTouchDisplay:
                                 "dismiss",
                             ):
                                 radar.invalidate_frame_layer()
+                            self._safe_draw()
+                        elif santa_overlay.handle_tap(tap[0], tap[1]):
+                            # Santa (sleigh, rim pointer, banner, card) wins
+                            # over the zoom buttons he may be flying past.
+                            radar.invalidate_frame_layer()
+                            self._note_activity()
                             self._safe_draw()
                         elif (
                             zoom_action := zoom_buttons.hit_button(tap[0], tap[1])
