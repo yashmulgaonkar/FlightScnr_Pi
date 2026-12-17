@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -1123,6 +1124,29 @@ class TestRehearsal(unittest.TestCase):
             so.write_rehearsal()
         # 01:31 on the 17th is then the small hours of Christmas Day.
         self.assertEqual(so.rehearsal_days(datetime(YEAR, 12, 17, 1, 31)), 8)
+
+    def test_old_portal_file_saved_in_the_small_hours(self):
+        # {"date": today} with no version, saved at 01:29: last night is the Eve.
+        path = so._rehearsal_file()
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"date": "%d-12-17" % YEAR}, fh)
+        saved = datetime(YEAR, 12, 17, 1, 29).timestamp()
+        os.utime(path, (saved, saved))
+        so._rehearsal_cache = (0.0, -1.0, None)
+        self.assertEqual(so._read_rehearsal(), date(YEAR, 12, 16))
+        # Saved in the evening, the same file means today.
+        saved = datetime(YEAR, 12, 17, 20, 0).timestamp()
+        os.utime(path, (saved, saved))
+        so._rehearsal_cache = (0.0, -1.0, None)
+        self.assertEqual(so._read_rehearsal(), date(YEAR, 12, 17))
+
+    def test_new_files_are_taken_as_written(self):
+        so.write_rehearsal(date(YEAR, 12, 17))
+        path = so._rehearsal_file()
+        saved = datetime(YEAR, 12, 17, 1, 29).timestamp()
+        os.utime(path, (saved, saved))
+        so._rehearsal_cache = (0.0, -1.0, None)
+        self.assertEqual(so._read_rehearsal(), date(YEAR, 12, 17))
 
     def test_festive_radar_before_the_start_time(self):
         # Christmas Eve, Santa hidden until a late start: the radar is festive.

@@ -157,8 +157,15 @@ def _read_rehearsal():
     value = None
     try:
         with open(path, encoding="utf-8") as fh:
-            value = date.fromisoformat(str(json.load(fh)["date"]))
-    except (OSError, ValueError, TypeError, KeyError):
+            data = json.load(fh)
+        value = date.fromisoformat(str(data["date"]))
+        if data.get("v") != 2:
+            # Older portals saved the day the switch was pressed. Pressed in
+            # the small hours, it meant the night already under way.
+            saved = datetime.fromtimestamp(mtime)
+            if value == saved.date():
+                value = rehearsal_eve(saved)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         value = None
     _rehearsal_cache = (now, mtime, value)
     return value
@@ -203,7 +210,7 @@ def write_rehearsal(day=None) -> None:
     path = _rehearsal_file()
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"date": day.isoformat()}, fh)
+        json.dump({"date": day.isoformat(), "v": 2}, fh)
     os.replace(tmp, path)
     _rehearsal_cache = (0.0, -1.0, None)
 
