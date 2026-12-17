@@ -36,6 +36,12 @@
         .social-btn svg{width:1.35rem;height:1.35rem;}
         .social-btn.ig{background:radial-gradient(circle at 30% 107%,#fdf497 0%,#fd5949 45%,#d6249f 60%,#285aeb 90%);border-color:transparent;}
         .social-btn.x{background:#000;border-color:#444;}
+        .bmac-wrap{display:flex;justify-content:center;margin:.75rem 0 .3rem;}
+        .bmac{display:inline-flex;align-items:center;gap:.5rem;height:2.6rem;padding:0 1.1rem;border-radius:.6rem;
+        background:#ffdd00;color:#000;text-decoration:none;font:600 1.05rem/1 "Cookie","Comic Sans MS","Segoe Print","Bradley Hand",cursive;
+        border:2px solid #000;box-shadow:0 2px 6px rgba(0,0,0,.35);}
+        .bmac:hover{filter:brightness(1.05);transform:translateY(-1px);}
+        .bmac svg{width:1.25rem;height:1.45rem;flex:none;}
         .card>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:.6rem;
         padding:.85rem 1rem;font-weight:600;font-size:.98rem;user-select:none;}
         .card>summary::-webkit-details-marker{display:none;}
@@ -1382,6 +1388,12 @@
         </a>
         <a class="social-btn x" id="social-x" data-app="x" href="https://x.com/" aria-label="Share on X (Twitter)" title="Share on X (Twitter)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+        </a>
+    </div>
+    <div class="bmac-wrap">
+        <a class="bmac" id="bmac" href="https://buymeacoffee.com/yashmulgaonkar" target="_blank" rel="noopener" title="Buy me a coffee" aria-label="Buy me a coffee">
+            <svg viewBox="0 0 20 24" aria-hidden="true"><path d="M2 5h16l-2 17.2a1.6 1.6 0 0 1-1.6 1.3H5.6A1.6 1.6 0 0 1 4 22.2z" fill="#fff" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/><path d="M4.4 9h11.2l-1.1 9.5H5.5z" fill="#ff813f"/><rect x="1" y="2.2" width="18" height="2.8" rx="1" fill="#fff" stroke="#000" stroke-width="1.4"/><path d="M4 2.2 5 .8h10l1 1.4" fill="none" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            <span>Buy me a coffee</span>
         </a>
     </div>
     <p class="foot">
