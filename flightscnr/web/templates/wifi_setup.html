@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>FlightScnr — Wi-Fi setup</title>
+    <link rel="stylesheet" href="/static/wifi_picker.css">
     <style>
         :root {
             --bg: #0b1a0e;
@@ -124,21 +125,13 @@
     <h1>Connect FlightScnr to Wi-Fi</h1>
     <p class="lead">Choose your home network. The setup hotspot will turn off after a successful connection.</p>
     <div class="card">
-        <label for="ssid-select">Network</label>
-        <div class="row">
-            <select id="ssid-select"></select>
-            <button type="button" class="btn-ghost" id="btn-rescan">Scan</button>
-        </div>
-        <label for="ssid-manual">Or type SSID</label>
-        <input id="ssid-manual" type="text" autocomplete="off" placeholder="Optional if listed above">
-        <label for="password">Password</label>
-        <input id="password" type="password" autocomplete="current-password" placeholder="Leave blank if open">
-        <button type="button" class="btn-primary" id="btn-connect">Connect</button>
+        <div class="wifi-picker" id="wifi-picker"></div>
         <button type="button" class="btn-secondary hidden" id="btn-try-saved">Try saved Wi‑Fi</button>
         <div class="status" id="status"></div>
-        <p class="hint">Stay on this page until you see success. The round display will leave setup mode automatically. If your home network is already saved, use Try saved Wi‑Fi instead.</p>
+        <p class="hint">Tap your network and type its password. The setup hotspot turns off while the display joins, so this page may stop responding: the round display shows when it is connected. If your home network is already saved, tap it under Known Networks or use Try saved Wi‑Fi.</p>
     </div>
 </main>
+<script src="/static/wifi_picker.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -159,65 +152,7 @@ async function refreshStatus() {
     } catch (e) { /* ignore */ }
 }
 
-async function loadNetworks(rescan) {
-    setStatus(rescan ? "Scanning…" : "Loading networks…");
-    try {
-        const r = await fetch("/wifi/networks.json?rescan=" + (rescan ? "1" : "0"));
-        const data = await r.json();
-        const sel = $("ssid-select");
-        sel.innerHTML = "";
-        const networks = data.networks || [];
-        if (!networks.length) {
-            const opt = document.createElement("option");
-            opt.value = "";
-            opt.textContent = "(none found — type SSID below)";
-            sel.appendChild(opt);
-        } else {
-            networks.forEach((n) => {
-                const opt = document.createElement("option");
-                opt.value = n.ssid;
-                opt.textContent = `${n.ssid}  (${n.signal}%)`;
-                sel.appendChild(opt);
-            });
-        }
-        setStatus(networks.length ? `${networks.length} networks` : "No networks found", "");
-        refreshStatus();
-    } catch (e) {
-        setStatus(e.message || "Scan failed", "err");
-    }
-}
-
-async function connect() {
-    const ssid = ($("ssid-manual").value || $("ssid-select").value || "").trim();
-    const password = $("password").value || "";
-    if (!ssid) {
-        setStatus("Choose or type a network name", "err");
-        return;
-    }
-    $("btn-connect").disabled = true;
-    $("btn-try-saved").disabled = true;
-    setStatus("Connecting — this may take up to a minute…");
-    try {
-        const r = await fetch("/wifi/connect", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ssid, password }),
-        });
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok || !data.ok) {
-            throw new Error(data.message || "Connection failed");
-        }
-        setStatus(data.message || "Connected!", "ok");
-    } catch (e) {
-        setStatus(e.message || "Connection failed", "err");
-    } finally {
-        $("btn-connect").disabled = false;
-        $("btn-try-saved").disabled = false;
-    }
-}
-
 async function trySaved() {
-    $("btn-connect").disabled = true;
     $("btn-try-saved").disabled = true;
     setStatus("Leaving setup hotspot and trying saved Wi‑Fi…");
     try {
@@ -229,19 +164,21 @@ async function trySaved() {
         setStatus(data.message || "Connected!", "ok");
     } catch (e) {
         setStatus(e.message || "Saved Wi‑Fi not available", "err");
-        loadNetworks(true);
+        picker.reload(true);
     } finally {
-        $("btn-connect").disabled = false;
         $("btn-try-saved").disabled = false;
         refreshStatus();
     }
 }
 
-$("btn-rescan").addEventListener("click", () => loadNetworks(true));
-$("btn-connect").addEventListener("click", connect);
+const pickerEl = $("wifi-picker");
+pickerEl.style.setProperty("--wp-row", "#0d1f12");
+pickerEl.style.setProperty("--wp-line", "#1e3a28");
+pickerEl.style.setProperty("--wp-accent", "#2fb46a");
+pickerEl.style.setProperty("--wp-field", "#0b1a0e");
+const picker = WifiPicker.mount(pickerEl, {});
 $("btn-try-saved").addEventListener("click", trySaved);
 refreshStatus();
-loadNetworks(true);
 </script>
 </body>
 </html>

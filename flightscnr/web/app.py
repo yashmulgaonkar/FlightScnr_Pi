@@ -328,6 +328,49 @@ def wifi_connect():
     return jsonify({"ok": ok, "message": message}), code
 
 
+@app.get("/wifi/overview.json")
+def wifi_overview_json():
+    """Current network, Known Networks and Other Networks for the picker."""
+    from utilities import wifi_setup
+
+    rescan = request.args.get("rescan", "0").lower() in ("1", "true", "yes")
+    return jsonify(wifi_setup.wifi_overview(rescan=rescan))
+
+
+@app.post("/wifi/join")
+def wifi_join():
+    """Join a new network (ssid + password) or a saved one (profile), in the
+    background. Poll /wifi/overview.json for ``job``."""
+    from utilities import wifi_setup
+
+    data = request.get_json(silent=True) or {}
+    ssid = str(data.get("ssid") or "").strip()
+    password = str(data.get("password") or "")
+    profile = str(data.get("profile") or "").strip() or None
+    if profile:
+        known = {p["name"] for p in wifi_setup.known_wifi_profiles()}
+        if profile not in known:
+            return jsonify({"ok": False, "message": "That network is not saved"}), 400
+    else:
+        problem = wifi_setup.validate_wifi_join(ssid, password)
+        if problem:
+            return jsonify({"ok": False, "message": problem}), 400
+    ok, message = wifi_setup.start_join(ssid, password, profile=profile)
+    return jsonify({"ok": ok, "pending": ok, "message": message}), (202 if ok else 409)
+
+
+@app.post("/wifi/forget")
+def wifi_forget():
+    from utilities import wifi_setup
+
+    data = request.get_json(silent=True) or {}
+    ssid = str(data.get("ssid") or "").strip()
+    if not ssid:
+        return jsonify({"ok": False, "message": "Network name is required"}), 400
+    ok, message = wifi_setup.forget_wifi(ssid)
+    return jsonify({"ok": ok, "message": message}), (200 if ok else 400)
+
+
 @app.post("/wifi/try-saved")
 def wifi_try_saved():
     """Stop the setup AP and retry NetworkManager saved client profiles."""
