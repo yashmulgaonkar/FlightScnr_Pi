@@ -2474,15 +2474,25 @@ def normalise_santa_arrival(value) -> str:
     return text
 
 
-def normalise_santa_start(value, arrival: str | None = None) -> str:
-    """'HH:MM' on Dec 24 when Santa appears, '' = all day. Raises ValueError.
+def santa_night_minutes(hhmm: str, arrival: str) -> int:
+    """Minutes from Dec 24 00:00 local to the last 'HH:MM' at or before the
+    arrival: a start or bedtime of 01:20 with a 01:30 arrival is 01:20 on
+    Dec 25, while 19:30 with a 00:30 arrival is 19:30 on Dec 24."""
+    hh, mm = (int(p) for p in hhmm.split(":", 1))
+    arr = santa_arrival_minutes(arrival)
+    return arr - ((arr - (hh * 60 + mm)) % (24 * 60))
 
-    It must come before the arrival (when the arrival is on Dec 24 too).
+
+def normalise_santa_start(value, arrival: str | None = None) -> str:
+    """'HH:MM' when Santa appears, '' = all day. Raises ValueError.
+
+    It is the last such time before his arrival, and must fall on Dec 24 or
+    later (a start just after the arrival time would be the day before).
     """
     text = normalise_santa_bedtime(value)
     if text and arrival:
-        start = int(text[:2]) * 60 + int(text[3:])  # always on Dec 24
-        if start >= santa_arrival_minutes(arrival):
+        start = santa_night_minutes(text, arrival)
+        if start >= santa_arrival_minutes(arrival) or start < 0:
             raise ValueError("Start must be before Santa's arrival")
     return text
 

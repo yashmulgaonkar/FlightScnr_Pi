@@ -1482,5 +1482,61 @@ class TestHolidaySettings(unittest.TestCase):
             settings.set_santa_flag("show_santa", True)
 
 
+
+@unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset")
+class TestAfterMidnightTimes(unittest.TestCase):
+    """Start and bedtime in the small hours of Dec 25, before a late arrival."""
+
+    def setUp(self):
+        self._old_tz = _set_tz("America/New_York")
+        patches = [
+            mock.patch.object(settings, "santa_arrival", return_value="01:30"),
+            mock.patch.object(settings, "santa_start", return_value="01:25"),
+            mock.patch.object(settings, "santa_bedtime", return_value="01:20"),
+            mock.patch.object(so, "_read_preview", return_value=None),
+            mock.patch.object(so, "rehearsal_days", return_value=None),
+            mock.patch.object(so, "_home", return_value=RALEIGH),
+            mock.patch.object(so.geo, "LOCATION_HOME", RALEIGH),
+            mock.patch.object(so, "cookies_turn", return_value=False),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        so.invalidate()
+        self.addCleanup(so.invalidate)
+
+    def tearDown(self):
+        _restore_tz(self._old_tz)
+
+    def test_night_minutes(self):
+        self.assertEqual(settings.santa_night_minutes("01:20", "01:30"), 25 * 60 + 20)
+        self.assertEqual(settings.santa_night_minutes("19:30", "00:30"), 19 * 60 + 30)
+        self.assertEqual(settings.santa_night_minutes("08:00", "01:30"), 8 * 60)
+        self.assertEqual(settings.santa_night_minutes("23:00", "00:30"), 23 * 60)
+
+    def test_start_validation(self):
+        self.assertEqual(settings.normalise_santa_start("01:25", "01:30"), "01:25")
+        self.assertEqual(settings.normalise_santa_start("08:00", "01:30"), "08:00")
+        with self.assertRaises(ValueError):
+            settings.normalise_santa_start("01:30", "01:30")
+        with self.assertRaises(ValueError):
+            settings.normalise_santa_start("21:00", "20:00")
+
+    def test_start_is_in_the_small_hours_of_dec_25(self):
+        # 01:25 EST on Dec 25 = 06:25 UTC.
+        self.assertEqual(so.show_from_utc(YEAR), utc(YEAR, 12, 25, 6, 25))
+
+    def test_bedtime_reminder_shows_after_midnight(self):
+        when = utc(YEAR, 12, 25, 6, 21)  # 01:21 EST on Dec 25
+        self.assertTrue(so._bedtime_now(when))
+        self.assertFalse(so._bedtime_now(utc(YEAR, 12, 24, 6, 21)))  # a day early
+        with mock.patch.object(so, "_enabled", return_value=True), \
+                mock.patch.dict(os.environ, {so.FAKE_UTC_ENV: when.isoformat()}):
+            ctx = so._context()
+            self.assertTrue(ctx["hidden"])  # before the 01:25 start
+            title, _sub = so.banner_lines(ctx)
+        self.assertEqual(title, "Santa is getting close, time for bed!")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -266,14 +266,16 @@ def home_arrival_utc(year: int, hhmm: str | None = None) -> datetime | None:
         return None
 
 
-def show_from_utc(year: int, hhmm: str | None = None) -> datetime | None:
-    """From when on Dec 24 Santa shows on the radar (portal setting), or None."""
+def show_from_utc(year: int, hhmm: str | None = None, arrival: str | None = None) -> datetime | None:
+    """From when Santa shows on the radar (portal setting), or None: the last
+    such clock time before his arrival, so 01:25 before a 01:30 arrival is in
+    the small hours of Dec 25."""
     try:
         raw = settings.santa_start() if hhmm is None else hhmm
         if not raw:
             return None
-        hh, mm = (int(p) for p in raw.split(":", 1))
-        return _local_dec24(year, hh * 60 + mm)
+        arrival = settings.santa_arrival() if arrival is None else arrival
+        return _local_dec24(year, settings.santa_night_minutes(raw, arrival))
     except Exception:
         return None
 
@@ -962,7 +964,7 @@ def schedule(
     route = build_route(year, home, arrival_hhmm=arrival)
     out = {
         "depart": route[0]["arrive"] - timedelta(minutes=DEPART_LEAD_MIN),
-        "show_from": show_from_utc(year, start),
+        "show_from": show_from_utc(year, start, arrival),
         "arrive": home_arrival_utc(year, arrival),
         "wander_in": None,
         "wander_out": None,
@@ -1011,14 +1013,13 @@ def _bedtime_now(when: datetime) -> bool:
     if not raw:
         return False
     try:
-        hh, mm = (int(p) for p in raw.split(":", 1))
-    except ValueError:
+        # The last bedtime before Santa's arrival: 19:30 is Christmas Eve
+        # evening, 01:20 (before a 01:30 arrival) the small hours of Dec 25.
+        start = _local_dec24(when.astimezone().year,
+                             settings.santa_night_minutes(raw, settings.santa_arrival()))
+    except Exception:
         return False
-    local = when.astimezone()
-    if (local.month, local.day) != (12, 24):
-        return False
-    start = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
-    return start <= local < start + timedelta(minutes=BEDTIME_WINDOW_MIN)
+    return start <= when < start + timedelta(minutes=BEDTIME_WINDOW_MIN)
 
 
 def banner_lines(ctx: dict[str, Any] | None) -> tuple[str, str] | None:

@@ -1208,7 +1208,7 @@
   "portal.radar.santa.arrival.label": "Santa arrives at",
   "portal.radar.santa.arrival.hint": "When Santa lands at the centre of your radar, between 4:00 PM on Dec 24 and 6:00 AM on Dec 25. Pick an evening time so the kids can watch before bed. The countdown, bedtime reminder and “Santa visited” banner follow it.",
   "portal.radar.santa.start.label": "Start showing Santa at",
-  "portal.radar.santa.start.hint": "Time on Dec 24 when Santa first appears on the radar. Leave it empty to follow him all day. It must be before his arrival.",
+  "portal.radar.santa.start.hint": "When Santa first appears on the radar: the last time it comes round before his arrival, so 1:25 AM before a 1:30 AM arrival is in the small hours of Dec 25. Leave it empty to follow him all day.",
   "portal.section.santa.title": "Santa Tracker",
   "portal.section.santa.summary": "Christmas Eve, Dec 24-25",
   "portal.radar.santa.save": "Save Santa settings",
