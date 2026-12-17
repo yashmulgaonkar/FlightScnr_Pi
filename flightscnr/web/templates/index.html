@@ -28,7 +28,8 @@
         .save-bar>.btn,.save-bar>.track-row>.btn{margin-top:0 !important;}
         .save-bar>.track-row{margin-top:0 !important;}
         .save-bar .status{margin-top:.45rem;}
-        .social{display:flex;justify-content:center;gap:.9rem;margin:1rem 0 .3rem;}
+        .social-title{text-align:center;margin:1.1rem 0 0;font-size:.85rem;font-weight:600;letter-spacing:.04em;color:var(--muted,#9aa4b2);}
+        .social{display:flex;justify-content:center;gap:.9rem;margin:.5rem 0 .3rem;}
         .social-btn{width:2.9rem;height:2.9rem;border-radius:50%;display:grid;place-items:center;
         background:var(--card2);border:1px solid var(--fline);color:#fff;text-decoration:none;}
         .social-btn:hover{border-color:var(--accent2);}
@@ -1299,7 +1300,7 @@
         <summary><span class="ico">&#128246;</span><span data-i18n="portal.section.wifi.title">Wi-Fi</span><span class="sum" id="wifi-card-sum"></span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <div class="wifi-picker" id="wifi-picker"></div>
-            <p class="hint" data-i18n="portal.wifi.hint">Switching networks moves the display. If your phone is on a different network, connect it to the same Wi-Fi to reach this page again. If the display cannot join, it goes back to the network it was on.</p>
+            <p class="hint" data-i18n="portal.wifi.hint">The display can only be on one Wi-Fi network at a time. Once it switches, this page only opens from phones and computers on the new network, so join that network too. If the display can't connect, it goes back to the network it was on.</p>
         </div>
     </details>
 
@@ -1374,11 +1375,12 @@
 
 
     <p class="wifi-note" data-i18n="portal.footer.wifi">First-time Wi-Fi uses the on-device QR setup hotspot when no network is configured. Automatic hotspot after a lost link can be changed under System.</p>
+    <p class="social-title" data-i18n="portal.social.title">Share FlightScnr Pi</p>
     <div class="social">
-        <a class="social-btn ig" id="social-instagram" data-app="instagram" href="https://www.instagram.com/" aria-label="Open Instagram" title="Instagram">
+        <a class="social-btn ig" id="social-instagram" data-app="instagram" href="https://www.instagram.com/" aria-label="Share on Instagram" title="Share on Instagram">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.3" cy="6.7" r="1.3" fill="currentColor"/></svg>
         </a>
-        <a class="social-btn x" id="social-x" data-app="x" href="https://x.com/" aria-label="Open X (Twitter)" title="X (Twitter)">
+        <a class="social-btn x" id="social-x" data-app="x" href="https://x.com/" aria-label="Share on X (Twitter)" title="Share on X (Twitter)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
         </a>
     </div>
