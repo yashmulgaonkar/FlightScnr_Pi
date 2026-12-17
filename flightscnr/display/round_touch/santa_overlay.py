@@ -605,14 +605,14 @@ def position_at(
                 s_in = (when - (arrive - w_in)).total_seconds() / w_in.total_seconds()
                 x, y, hdg, lat, lon = _local_state(
                     s_in, visit["in_angle"], visit["spin"], True, h, fc, rk)
-                phase, label, at_home = "arriving", "On the way to our house", False
+                phase, label, at_home = "arriving", "On the way to your house", False
             elif when < arrive + dwell:
                 # Pit stop: pinned to the exact radar centre, keeping the
                 # heading he landed with.
                 _x, _y, hdg, _la, _lo = _local_state(
                     0.999, visit["in_angle"], visit["spin"], True, h, fc, rk)
                 x, y, lat, lon = 0.0, 0.0, h[0], h[1]
-                phase, label, at_home = "delivering", "Delivering presents at our house", True
+                phase, label, at_home = "delivering", "Delivering presents at your house", True
             else:
                 s_out = 1.0 - (when - (arrive + dwell)).total_seconds() / w_out.total_seconds()
                 x, y, hdg, lat, lon = _local_state(
@@ -643,7 +643,7 @@ def position_at(
             if b_pole:
                 label = "Heading back to the North Pole"
             elif b_home:
-                label = "On the way to our house"
+                label = "On the way to your house"
             else:
                 label = f"On the way to {b_name}"
             return {
@@ -1014,7 +1014,7 @@ def _bedtime_now(when: datetime) -> bool:
 def banner_lines(ctx: dict[str, Any] | None) -> tuple[str, str] | None:
     """(title, subtitle) for the radar banner, or None when there is none.
 
-    Before the visit: the countdown to our house (or the bedtime reminder).
+    Before the visit: the countdown to your house (or the bedtime reminder).
     During the visit: nothing (the sleigh is on the screen). After it, until
     the end of Christmas Day: 'Santa visited at 12:30 AM'.
     """
@@ -1062,7 +1062,7 @@ def _banner_tag(ctx: dict[str, Any]) -> str:
 
 
 def status_text() -> str | None:
-    """One line for HUDs/portal, e.g. 'Santa reaches our house in 4 h 50 min'."""
+    """One line for HUDs/portal, e.g. 'Santa reaches your house in 4 h 50 min'."""
     lines = banner_lines(_context())
     if lines is not None:
         return lines[0]
@@ -1726,7 +1726,7 @@ def card_lines(ctx: dict[str, Any] | None) -> list[str]:
         lines.append(santa.get("label", ""))
     if times is not None:
         # times = (wander in, lands at the centre, wander out ends). He is
-        # only "at our house" during the pit stop itself.
+        # only "at your house" during the pit stop itself.
         arrive = times[1]
         if when < arrive:
             left = (arrive - when).total_seconds()
