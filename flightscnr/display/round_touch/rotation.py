@@ -1526,19 +1526,29 @@ def _blit_location_toast(
     origin_off: tuple[int, int],
     rotation: int,
 ) -> pygame.Rect | None:
-    """Stamp the favorite-location name pill after the HUD (logical → display)."""
+    """Stamp the top notices after the HUD (logical → display): the
+    favorite-location name pill and Santa's card, both above every target."""
     try:
-        from display.round_touch import radar_hud
+        from display.round_touch import radar_hud, santa_overlay
         from display.round_touch.screens import radar
     except ImportError:
         return None
-    if not radar.location_toast_visible():
+    toast = radar.location_toast_visible()
+    card = santa_overlay.card_visible()
+    if not toast and not card:
         return None
     if radar_hud.volume_popover_open():
         return None
 
     logical = pygame.Surface((theme.SIZE, theme.SIZE), pygame.SRCALPHA)
-    dirty = radar.draw_location_toast(logical)
+    dirty = radar.draw_location_toast(logical) if toast else None
+    if card:
+        try:
+            card_rect = santa_overlay.draw_card_top(logical)
+        except Exception:
+            card_rect = None
+        if card_rect is not None:
+            dirty = card_rect if dirty is None else dirty.union(card_rect)
     if dirty is None or dirty.width <= 0 or dirty.height <= 0:
         return None
 

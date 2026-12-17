@@ -895,5 +895,56 @@ class TestSleighArtAndJoke(unittest.TestCase):
         self.assertIn("existence of Santa", so.tr("santa.joke.body"))
 
 
+
+class TestCardOnTop(unittest.TestCase):
+    """The card is stamped above live targets, not baked into the radar layer."""
+
+    def setUp(self):
+        import pygame
+
+        pygame.init()
+        self.pygame = pygame
+        so.hide_card()
+        self.addCleanup(so.hide_card)
+
+    def _ctx(self):
+        return _ctx(so.visit_times(YEAR, RALEIGH)[1] - timedelta(hours=2))
+
+    def test_not_in_the_cached_layer(self):
+        from display.round_touch import theme
+
+        with mock.patch.object(so, "_context", return_value=self._ctx()), \
+                mock.patch.object(so, "_draw_far_santa"):
+            so.show_card()
+            layer = self.pygame.Surface((theme.SIZE, theme.SIZE), self.pygame.SRCALPHA)
+            so.draw_santa(layer)
+            self.assertIsNone(so._card_rect)
+
+    def test_top_stamp_draws_it_opaque(self):
+        from display.round_touch import theme
+
+        with mock.patch.object(so, "_context", return_value=self._ctx()):
+            surface = self.pygame.Surface((theme.SIZE, theme.SIZE), self.pygame.SRCALPHA)
+            self.assertIsNone(so.draw_card_top(surface))
+            so.show_card()
+            rect = so.draw_card_top(surface)
+            self.assertIsNotNone(rect)
+            self.assertEqual(so._card_rect, rect)
+            self.assertGreaterEqual(surface.get_at(rect.center).a, 240)
+
+    def test_rotation_stamps_the_card_after_the_targets(self):
+        from display.round_touch import rotation, theme
+
+        # Other tests can leave the volume popover or a location toast up.
+        with mock.patch.object(so, "_context", return_value=self._ctx()), \
+                mock.patch("display.round_touch.radar_hud.volume_popover_open", return_value=False), \
+                mock.patch("display.round_touch.screens.radar.location_toast_visible", return_value=False):
+            so.show_card()
+            display = self.pygame.Surface((theme.SIZE, theme.SIZE), self.pygame.SRCALPHA)
+            dirty = rotation._blit_location_toast(display, (0, 0), 0)
+        self.assertIsNotNone(dirty)
+        self.assertTrue(dirty.contains(so._card_rect))
+
+
 if __name__ == "__main__":
     unittest.main()

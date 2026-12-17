@@ -768,8 +768,6 @@ def request_refresh(*, force: bool = False) -> None:
             every = 1.0  # the countdown runs fast during a preview
         if santa is not None and "local" in santa and not _live_drawing():
             every = WANDER_REPAINT_S  # wandering, and no live layer to glide on
-        if card_visible():
-            every = min(every, 5.0)  # keep the card's countdown fresh
     if card_expired:
         _card_until = 0.0
         every = 0.0
@@ -1312,8 +1310,9 @@ def draw_santa(
     if banner is not None:
         surface.blit(banner[0], banner[1])
         _banner_rect = banner[1]
-    if card_visible():
-        _draw_card(surface, ctx)
+    # The card is not baked in here: aircraft, tags, the sweep and the sleigh
+    # are drawn over the cached layer every frame. It is stamped on top of
+    # all of them by draw_card_top (rotation's top overlay stamp).
 
 
 def _draw_far_santa(surface, santa, ox, oy, avoid: pygame.Rect | None = None) -> None:
@@ -1379,10 +1378,10 @@ def santa_face(size: int) -> pygame.Surface:
     return img
 
 
-def _panel(width: int, height: int) -> pygame.Surface:
+def _panel(width: int, height: int, alpha: int = 205) -> pygame.Surface:
     panel = pygame.Surface((width, height), pygame.SRCALPHA)
     rad = max(8, theme.s(12))
-    pygame.draw.rect(panel, (8, 12, 20, 205), panel.get_rect(), border_radius=rad)
+    pygame.draw.rect(panel, (8, 12, 20, alpha), panel.get_rect(), border_radius=rad)
     pygame.draw.rect(panel, (214, 36, 40, 230), panel.get_rect(), max(1, theme.s(2)), border_radius=rad)
     return panel
 
@@ -1563,11 +1562,37 @@ def format_presents(count: int) -> str:
     return f"{count:,}"
 
 
-def _draw_card(surface: pygame.Surface, ctx: dict[str, Any]) -> None:
-    global _card_rect
+_card_cache: tuple[Any, Any] = (None, None)
+
+
+def draw_card_top(surface: pygame.Surface) -> pygame.Rect | None:
+    """Stamp Santa's card onto ``surface`` (logical px) above everything else.
+
+    Called every frame by the radar's top overlay stamp, so the card sits over
+    aircraft, tags, the sweep and the sleigh. Returns the rect drawn, or None.
+    """
+    global _card_rect, _card_cache
+    if not card_visible():
+        _card_rect = None
+        return None
+    ctx = _context()
+    if ctx is None:
+        _card_rect = None
+        return None
     lines = card_lines(ctx)
     if not lines:
-        return
+        _card_rect = None
+        return None
+    key = (tuple(lines), _card_near_top, _sleigh_rect is None, theme.SIZE)
+    if _card_cache[0] != key:
+        _card_cache = (key, _build_card(lines))
+    panel, rect = _card_cache[1]
+    surface.blit(panel, rect)
+    _card_rect = rect
+    return rect
+
+
+def _build_card(lines: list[str]) -> tuple[pygame.Surface, pygame.Rect]:
     from display.round_touch import draw as draw_mod
 
     f_title = draw_mod.load_font(max(14, theme.s(19)), bold=True)
@@ -1589,7 +1614,7 @@ def _draw_card(surface: pygame.Surface, ctx: dict[str, Any]) -> None:
         dy = -int(theme.VISIBLE_RADIUS * 0.30) if _card_near_top else int(theme.VISIBLE_RADIUS * 0.22)
     rect.center = (theme.CENTER_X, theme.CENTER_Y + dy)
     rect = clear_of_hud(_fit_in_dial(rect), theme.CENTER_X, theme.CENTER_Y)
-    panel = _panel(w, h)
+    panel = _panel(w, h, alpha=248)
     panel.blit(icon, (pad, pad + (head_h - icon.get_height()) // 2))
     panel.blit(title, (pad + icon.get_width() + theme.s(8), pad + (head_h - title.get_height()) // 2))
     y = pad + head_h + gap
@@ -1597,8 +1622,7 @@ def _draw_card(surface: pygame.Surface, ctx: dict[str, Any]) -> None:
         panel.blit(b, ((w - b.get_width()) // 2, y))
         y += b.get_height() + gap
     panel.blit(hint, ((w - hint.get_width()) // 2, y + gap))
-    surface.blit(panel, rect)
-    _card_rect = rect
+    return panel, rect
 
 
 # --- The tongue-in-cheek notice shown when Follow Santa is turned on.
