@@ -1016,9 +1016,8 @@ SLEIGH_ART = SLEIGH_ARTS["side"]
 # Keep trimmed copies this wide (the originals are 2688 px).
 _ART_MAX_W = 640
 _art_cache: dict[str, pygame.Surface | None] = {}
-# The top-down picture is long and thin: draw it this much longer than the
-# side view so Santa in it stays as big.
-TOP_LENGTH_SCALE = 1.45
+# Length of the top-down picture relative to the side view's width.
+TOP_LENGTH_SCALE = 1.0
 # Turn the top-down sprite in steps this size (degrees), cached.
 _TOP_STEP_DEG = 3
 
