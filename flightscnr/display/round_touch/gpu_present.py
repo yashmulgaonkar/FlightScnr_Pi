@@ -213,7 +213,7 @@ def _draw_sweep(ren, angle_disp: float, color, centre) -> None:
     global _sweep_tex, _sweep_key
     radius = float(theme.SWEEP_RADIUS)
     width = max(2, theme.s(2))
-    key = (tuple(int(c) for c in color[:3]), width, radius)
+    key = (tuple(int(c) for c in color[:3]), bool(getattr(color, "candy", False)), width, radius)
     side = int(math.ceil(radius)) * 2 + 16
     if _sweep_tex is None or _sweep_key != key:
         wedge = pygame.Surface((side, side), pygame.SRCALPHA)

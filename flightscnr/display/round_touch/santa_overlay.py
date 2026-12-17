@@ -1641,7 +1641,8 @@ def festive_now() -> bool:
 
 
 def sweep_color(base, angle_deg: float):
-    """The beam colour: red and green on alternate laps when festive."""
+    """The beam colour when festive: a candy-cane leading edge with a red
+    and a green glow behind it on alternate laps."""
     if not festive_now():
         return base
     lap, last = _sweep_lap
@@ -1649,7 +1650,42 @@ def sweep_color(base, angle_deg: float):
     if angle + 180.0 < last:
         lap ^= 1  # wrapped past north: next lap
     _sweep_lap[0], _sweep_lap[1] = lap, angle
-    return SWEEP_GREEN if lap else SWEEP_RED
+    from display.round_touch import draw as draw_mod
+
+    return draw_mod.CandyColor(SWEEP_GREEN if lap else SWEEP_RED)
+
+
+_candy_text_cache: dict[tuple, pygame.Surface] = {}
+
+
+def candy_text(font, text: str) -> pygame.Surface:
+    """``text`` in candy-cane letters: white with red diagonal stripes and a
+    thin dark edge so it reads on any map."""
+    key = (id(font), font.get_height(), text)
+    img = _candy_text_cache.get(key)
+    if img is not None:
+        return img
+    from display.round_touch import draw as draw_mod
+
+    base = font.render(text, True, (255, 255, 255))
+    w, h = base.get_size()
+    stripes = pygame.Surface((w, h), pygame.SRCALPHA)
+    stripes.fill((*draw_mod.CANDY_WHITE, 255))
+    band = max(3, h // 6)
+    for x in range(-h, w + h, band * 2):
+        pygame.draw.polygon(stripes, (*draw_mod.CANDY_RED, 255),
+                            [(x, h), (x + band, h), (x + band + h, 0), (x + h, 0)])
+    stripes.blit(base, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    edge = font.render(text, True, (40, 8, 10))
+    o = max(1, theme.s(1))
+    img = pygame.Surface((w + 2 * o, h + 2 * o), pygame.SRCALPHA)
+    for dx, dy in ((-o, 0), (o, 0), (0, -o), (0, o), (-o, -o), (o, o), (-o, o), (o, -o)):
+        img.blit(edge, (o + dx, o + dy))
+    img.blit(stripes, (o, o))
+    if len(_candy_text_cache) > 64:
+        _candy_text_cache.clear()
+    _candy_text_cache[key] = img
+    return img
 
 
 # A short trail of twinkling gold sparkles behind the wandering sleigh.
@@ -1985,16 +2021,22 @@ def _draw_visit_trail(surface: pygame.Surface, ctx: dict[str, Any], offset) -> N
     pts = _visit_trail_points(ctx, offset)
     if len(pts) < 2:
         return
+    from display.round_touch import draw as draw_mod
+
     gold = (238, 196, 70)
     dot_r = max(1, theme.s(2))
     spacing = max(6.0, float(theme.s(11)))
+    # A soft warm glow under each crumb so the path shines on the map.
+    glow = draw_mod.soft_glow_surface(max(5, theme.s(9)), (255, 214, 110), 160)
     carry = 0.0
     for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
         seg = math.hypot(x1 - x0, y1 - y0)
         d = carry
         while d < seg:
             f = d / seg if seg else 0.0
-            pygame.draw.circle(surface, gold, (int(x0 + (x1 - x0) * f), int(y0 + (y1 - y0) * f)), dot_r)
+            p = (int(x0 + (x1 - x0) * f), int(y0 + (y1 - y0) * f))
+            surface.blit(glow, glow.get_rect(center=p))
+            pygame.draw.circle(surface, gold, p, dot_r)
             d += spacing
         carry = d - seg
     face = santa_face(theme.s(26))

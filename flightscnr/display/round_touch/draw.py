@@ -282,8 +282,11 @@ def draw_dashed_circle(surface, center, radius, color, width=2, *, colors=None):
     flush()
 
 
-def draw_dashed_line(surface, start, end, color, width=2):
-    """Draw a dashed line between two points using the grid dash pattern."""
+def draw_dashed_line(surface, start, end, color, width=2, *, colors=None):
+    """Draw a dashed line between two points using the grid dash pattern.
+
+    ``colors`` (optional) cycles the dashes through several colours.
+    """
     x0, y0 = start
     x1, y1 = end
     length = math.hypot(x1 - x0, y1 - y0)
@@ -297,17 +300,60 @@ def draw_dashed_line(surface, start, end, color, width=2):
     dy = (y1 - y0) / length
 
     pos = 0.0
+    n = 0
     while pos < length:
         seg_end = min(pos + dash, length)
         if seg_end > pos:
             pygame.draw.line(
                 surface,
-                color,
+                colors[n % len(colors)] if colors else color,
                 (int(x0 + dx * pos), int(y0 + dy * pos)),
                 (int(x0 + dx * seg_end), int(y0 + dy * seg_end)),
                 width,
             )
+        n += 1
         pos += pattern
+
+
+class CandyColor(tuple):
+    """An RGB sweep colour that also asks for a candy-cane leading edge
+    (red and white stripes) instead of the plain bright spine."""
+
+    candy = True
+
+
+CANDY_RED = (214, 30, 38)
+CANDY_WHITE = (250, 250, 250)
+
+
+def _draw_candy_spine(overlay, lc, angle_deg: float, radius: float) -> None:
+    """A thick red-and-white diagonally striped bar from the centre to the tip."""
+    lcx, lcy = lc
+    rad = math.radians(angle_deg - 90.0)
+    ux, uy = math.cos(rad), math.sin(rad)  # along the beam
+    nx, ny = -uy, ux  # across it
+    half = max(2.0, theme.s(5) / 2.0)
+    stripe = max(4.0, float(theme.s(9)))
+    skew = half * 1.6  # how far the stripe slants across the bar
+    start = max(0.0, float(theme.s(10)))
+
+    def pt(along: float, side: float):
+        return (lcx + ux * along + nx * side, lcy + uy * along + ny * side)
+
+    # Dark edge first so the cane reads on light and dark maps alike.
+    pygame.draw.line(overlay, (40, 10, 12, 200), pt(start, 0), pt(radius, 0), int(half * 2 + 2))
+    pygame.draw.polygon(overlay, (*CANDY_WHITE, 255), [
+        pt(start, -half), pt(radius, -half), pt(radius, half), pt(start, half)])
+    a = start - skew
+    i = 0
+    while a < radius:
+        if i % 2 == 0:
+            a0, a1 = a, a + stripe
+            quad = [pt(max(start, a0), -half), pt(min(radius, a1), -half),
+                    pt(min(radius, a1 + skew), half), pt(max(start, a0 + skew), half)]
+            pygame.draw.polygon(overlay, (*CANDY_RED, 255), quad)
+        a += stripe
+        i += 1
 
 
 def _sweep_overlay_surface(width: int, height: int) -> pygame.Surface:
@@ -369,7 +415,8 @@ def draw_sweep_line(
         pts.append(_endpoint(angle_deg - trail_deg * (i / sample_n)))
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
-    pad = 5
+    candy = bool(getattr(color, "candy", False))
+    pad = 5 + (theme.s(8) if candy else 0)
     x0 = int(math.floor(min(xs))) - pad
     y0 = int(math.floor(min(ys))) - pad
     x1 = int(math.ceil(max(xs))) + pad
@@ -421,6 +468,11 @@ def draw_sweep_line(
             (*accent, alpha),
             [(lcx, lcy), _local(angle_deg - trail_deg * t0), _local(angle_deg - trail_deg * t1)],
         )
+
+    if candy:
+        _draw_candy_spine(overlay, (lcx, lcy), angle_deg, radius)
+        surface.blit(overlay, (x0, y0), area=pygame.Rect(0, 0, box_w, box_h))
+        return pygame.Rect(x0, y0, box_w, box_h)
 
     # Bright leading edge (narrow wedge + AA spine).
     tip_rgb = tuple(min(255, int(c) + 40) for c in accent)

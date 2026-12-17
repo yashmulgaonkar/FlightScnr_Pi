@@ -1314,6 +1314,54 @@ class TestHolidayFlair(unittest.TestCase):
         self.assertIn(so.RING_COLORS[1], found)
         self.assertNotIn((0, 255, 0), found)
 
+    def test_sweep_is_a_candy_cane(self):
+        import pygame
+
+        from display.round_touch import draw
+
+        eve = _ctx(utc(YEAR, 12, 24, 17))
+        with mock.patch.object(so, "_context", return_value=eve):
+            col = so.sweep_color((0, 255, 0), 10.0)
+        self.assertTrue(getattr(col, "candy", False))
+        surf = pygame.Surface((400, 400), pygame.SRCALPHA)
+        draw.draw_sweep_line(surf, 90.0, col, width=2, origin=(200, 200), radius=180)
+        found = {tuple(surf.get_at((x, y)))[:3] for x in range(200, 390) for y in range(190, 211)}
+        self.assertIn(draw.CANDY_RED, found)
+        self.assertIn(draw.CANDY_WHITE, found)
+        # A plain colour keeps the normal beam.
+        plain = pygame.Surface((400, 400), pygame.SRCALPHA)
+        draw.draw_sweep_line(plain, 90.0, (0, 255, 0), width=2, origin=(200, 200), radius=180)
+        found = {tuple(plain.get_at((x, 200)))[:3] for x in range(200, 390)}
+        self.assertNotIn(draw.CANDY_WHITE, found)
+
+    def test_candy_cane_letters_and_crosshairs(self):
+        import pygame
+
+        from display.round_touch import draw
+
+        font = draw.load_font(40, bold=True)
+        img = so.candy_text(font, "N")
+        px = {tuple(img.get_at((x, y)))[:3] for x in range(img.get_width())
+              for y in range(img.get_height()) if img.get_at((x, y))[3] == 255}
+        self.assertIn(draw.CANDY_RED, px)
+        self.assertIn(draw.CANDY_WHITE, px)
+        line = pygame.Surface((300, 20))
+        draw.draw_dashed_line(line, (0, 10), (300, 10), (0, 255, 0), width=3, colors=so.RING_COLORS)
+        found = {tuple(line.get_at((x, 10)))[:3] for x in range(300)}
+        self.assertIn(so.RING_COLORS[0], found)
+        self.assertIn(so.RING_COLORS[1], found)
+
+    def test_morning_breadcrumbs_glow(self):
+        import pygame
+
+        surf = pygame.Surface((so.theme.SIZE, so.theme.SIZE))
+        pts = [(200, 300), (600, 300)]
+        with mock.patch.object(so, "_visit_trail_points", return_value=pts):
+            so._draw_visit_trail(surf, {}, (0, 0))
+        # Between two crumbs the map is lit by their glow, not left black.
+        lit = [surf.get_at((x, 300 + so.theme.s(4)))[:3] for x in range(210, 590)]
+        self.assertTrue(any(c != (0, 0, 0) and c[0] > c[2] for c in lit))
+
     # --- Snow ----------------------------------------------------------------
     def test_snow_on_christmas_eve_night(self):
         night = _ctx(utc(YEAR, 12, 25, 1))  # 20:00 EST Dec 24
