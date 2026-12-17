@@ -1078,6 +1078,8 @@ class RoundTouchDisplay:
                 if FRAME_DEBUG:
                     self._stage("4L_live_frame", time.perf_counter() - _t)
                 sweep_angle = radar.current_sweep_angle()
+                # Christmas Eve: the beam turns red and green, lap by lap.
+                sweep_rgb = santa_overlay.sweep_color(theme.SWEEP, sweep_angle)
                 if FRAME_DEBUG:
                     _t = time.perf_counter()
                     rotation.present_radar_sweep(
@@ -1085,7 +1087,7 @@ class RoundTouchDisplay:
                         layer,
                         layer_gen,
                         sweep_angle,
-                        theme.SWEEP,
+                        sweep_rgb,
                         draw_sweep=show_sweep,
                         live_icons=live_icons,
                         live_connectors=live_connectors,
@@ -1101,7 +1103,7 @@ class RoundTouchDisplay:
                         layer,
                         layer_gen,
                         sweep_angle,
-                        theme.SWEEP,
+                        sweep_rgb,
                         draw_sweep=show_sweep,
                         live_icons=live_icons,
                         live_connectors=live_connectors,
@@ -7345,6 +7347,7 @@ class RoundTouchDisplay:
                         self._maybe_reload_location()
                         self._maybe_start_santa_preview()
                         self._maybe_santa_joke()
+                        santa_overlay.poll_sounds()
                     self._loop_stage("loop_location", _lt)
                     last_location_check = now
 

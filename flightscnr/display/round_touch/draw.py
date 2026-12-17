@@ -239,8 +239,12 @@ def draw_center_line(
     return y + h + theme.s(4)
 
 
-def draw_dashed_circle(surface, center, radius, color, width=2):
-    """Draw a smooth dashed ring by sampling the arc every ~2 px."""
+def draw_dashed_circle(surface, center, radius, color, width=2, *, colors=None):
+    """Draw a smooth dashed ring by sampling the arc every ~2 px.
+
+    ``colors`` (optional) cycles the dashes through several colours, e.g.
+    red and white for a candy-cane ring.
+    """
     if radius <= 0:
         return
 
@@ -256,10 +260,13 @@ def draw_dashed_circle(surface, center, radius, color, width=2):
 
     run = []
     arc_pos = 0.0
+    dash_no = [0]
 
     def flush():
         if len(run) >= 2:
-            pygame.draw.lines(surface, color, False, run, width)
+            c = colors[dash_no[0] % len(colors)] if colors else color
+            pygame.draw.lines(surface, c, False, run, width)
+            dash_no[0] += 1
         run.clear()
 
     for i in range(steps + 1):

@@ -1675,6 +1675,10 @@ def radar_json():
             "santa_arrival": settings.santa_arrival(),
             "santa_icon": settings.santa_icon(),
             "santa_start": settings.santa_start(),
+            "santa_kids": settings.santa_kids(),
+            "santa_sounds": settings.santa_sounds(),
+            "santa_snow": settings.santa_snow(),
+            "santa_festive": settings.santa_festive(),
             "show_restricted_airspace": settings.show_restricted_airspace(),
             "show_tfrs": settings.show_tfrs(),
             "show_airport_centerlines": settings.show_airport_centerlines(),
@@ -1952,6 +1956,14 @@ def radar_save():
         except ValueError as exc:
             return jsonify({"ok": False, "message": f"{exc}."}), 400
         santa_overlay.invalidate()
+    if "santa_kids" in data:
+        from display.round_touch import santa_overlay
+
+        settings.set_santa_kids(data.get("santa_kids"))
+        santa_overlay.invalidate()
+    for santa_flag in ("santa_sounds", "santa_snow", "santa_festive"):
+        if santa_flag in data:
+            settings.set_santa_flag(santa_flag, bool(data.get(santa_flag)))
     if "santa_arrival" in data or "santa_start" in data:
         from display.round_touch import santa_overlay
 

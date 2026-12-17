@@ -552,7 +552,25 @@
             <p class="hint" id="santa-schedule"></p>
             <label for="santa_bedtime" data-i18n="portal.radar.santa.bedtime.label">Christmas Eve bedtime reminder</label>
             <input id="santa_bedtime" type="time" value="19:30">
-            <p class="hint" data-i18n="portal.radar.santa.bedtime.hint">For an hour from this time on Dec 24 the radar says “Santa is getting close, time for bed!”. Clear it to turn the reminder off.</p>
+            <p class="hint" data-i18n="portal.radar.santa.bedtime.hint">For an hour from this time on Dec 24 the radar says “Santa is getting close, time for bed!” and reminds the kids about milk and cookies. Clear it to turn the reminder off.</p>
+            <label for="santa_kids" data-i18n="portal.radar.santa.kids.label">Kids' names</label>
+            <input id="santa_kids" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="portal.radar.santa.kids.placeholder" placeholder="Emma &amp; Leo">
+            <p class="hint" data-i18n="portal.radar.santa.kids.hint">Optional, e.g. “Emma &amp; Leo”. The radar then says “Santa reaches Emma &amp; Leo's house in 2 h” instead of “your house”.</p>
+            <div class="chk">
+                <label for="santa_sounds" data-i18n="portal.radar.santa.sounds.label">Sleigh bells and “Ho ho ho”</label>
+                <span class="switch"><input id="santa_sounds" type="checkbox" checked><span class="track"></span></span>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.sounds.hint">Sleigh bells as Santa flies onto the radar and “Ho ho ho, Merry Christmas” when he lands at its centre. Follows the device volume and stays quiet during off hours.</p>
+            <div class="chk">
+                <label for="santa_snow" data-i18n="portal.radar.santa.snow.label">Gentle snowfall</label>
+                <span class="switch"><input id="santa_snow" type="checkbox" checked><span class="track"></span></span>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.snow.hint">A few slow snowflakes drift over the radar on Christmas Eve from 4:00 PM until 6:00 AM.</p>
+            <div class="chk">
+                <label for="santa_festive" data-i18n="portal.radar.santa.festive.label">Festive radar</label>
+                <span class="switch"><input id="santa_festive" type="checkbox" checked><span class="track"></span></span>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.festive.hint">On Dec 24-25 the sweep turns red and green and the range rings become candy canes.</p>
             <button class="btn btn-primary" id="btn-santa" style="margin-top:.7rem" type="button" data-i18n="portal.radar.santa.save">Save Santa settings</button>
             <div id="santa-status" class="status"></div>
             <label data-i18n="portal.radar.santa.preview.title">Try it now</label>
@@ -1994,6 +2012,10 @@ async function loadAll() {
         if ($("santa_bedtime")) $("santa_bedtime").value = r.santa_bedtime || "";
         if ($("santa_arrival")) $("santa_arrival").value = r.santa_arrival || "00:30";
         if ($("santa_start")) $("santa_start").value = r.santa_start || "";
+        if ($("santa_kids")) $("santa_kids").value = r.santa_kids || "";
+        ["santa_sounds", "santa_snow", "santa_festive"].forEach((k) => {
+            if ($(k)) $(k).checked = r[k] !== false;
+        });
         document.querySelectorAll('input[name="santa_icon"]').forEach((el) => {
             el.checked = el.value === (r.santa_icon || "side");
         });
@@ -4268,6 +4290,10 @@ async function saveSanta() {
                 santa_start: $("santa_start").value,
                 santa_bedtime: $("santa_bedtime").value,
                 santa_icon: (document.querySelector('input[name="santa_icon"]:checked') || {}).value || "side",
+                santa_kids: $("santa_kids").value,
+                santa_sounds: $("santa_sounds").checked,
+                santa_snow: $("santa_snow").checked,
+                santa_festive: $("santa_festive").checked,
             }),
         });
         showStatus("santa-status", i18nText("portal.radar.santa.saved", "Santa settings saved."));

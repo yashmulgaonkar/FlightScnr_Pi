@@ -154,3 +154,27 @@ def test_rehearsal_on_and_off(portal):
     assert body["on"] is False
     with mock.patch("config.location_configured", return_value=False):
         assert client.post("/santa/rehearsal", json={"on": True}).status_code == 400
+
+
+def test_holiday_options_round_trip(portal):
+    client, settings, _so = portal
+    body = client.get("/radar/json").get_json()
+    assert body["santa_kids"] == ""
+    assert body["santa_sounds"] is True
+    assert body["santa_snow"] is True
+    assert body["santa_festive"] is True
+    resp = client.post("/radar", json={
+        "santa_kids": "  Emma  & Leo ", "santa_sounds": False,
+        "santa_snow": False, "santa_festive": False,
+    })
+    assert resp.status_code == 200
+    body = client.get("/radar/json").get_json()
+    assert body["santa_kids"] == "Emma & Leo"
+    assert (body["santa_sounds"], body["santa_snow"], body["santa_festive"]) == (False, False, False)
+    assert settings.santa_kids() == "Emma & Leo"
+
+
+def test_portal_has_the_holiday_controls():
+    html = (ROOT / "web" / "templates" / "index.html").read_text(encoding="utf-8")
+    for el in ('id="santa_kids"', 'id="santa_sounds"', 'id="santa_snow"', 'id="santa_festive"'):
+        assert el in html

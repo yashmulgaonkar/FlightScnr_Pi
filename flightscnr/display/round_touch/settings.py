@@ -460,6 +460,10 @@ _defaults = {
     "santa_arrival": "00:30",
     "santa_icon": "side",
     "santa_start": "",
+    "santa_sounds": True,
+    "santa_kids": "",
+    "santa_snow": True,
+    "santa_festive": True,
     "show_restricted_airspace": False,
     # FAA temporary flight restrictions (US).
     "show_tfrs": False,
@@ -1492,6 +1496,10 @@ def _settings_snapshot(state: dict) -> tuple:
         str(state.get("santa_arrival", "00:30")),
         str(state.get("santa_start", "")),
         str(state.get("santa_icon", "side")),
+        bool(state.get("santa_sounds", True)),
+        str(state.get("santa_kids", "")),
+        bool(state.get("santa_snow", True)),
+        bool(state.get("santa_festive", True)),
         bool(state.get("show_restricted_airspace")),
         bool(state.get("show_tfrs")),
         state.get("show_airport_centerlines"),
@@ -2511,6 +2519,47 @@ def set_santa_schedule(start=None, arrival=None) -> None:
     new_start = normalise_santa_start(new_start, new_arrival)
     _state["santa_arrival"] = new_arrival
     _state["santa_start"] = new_start
+    _save(_state)
+
+
+SANTA_KIDS_MAX = 40
+
+
+def santa_sounds() -> bool:
+    """Sleigh bells and 'Ho ho ho' when Santa arrives."""
+    return bool(_state.get("santa_sounds", True))
+
+
+def santa_snow() -> bool:
+    """Gentle snowfall on Christmas Eve evening."""
+    return bool(_state.get("santa_snow", True))
+
+
+def santa_festive() -> bool:
+    """Red/green sweep and candy-cane range rings on Christmas Eve."""
+    return bool(_state.get("santa_festive", True))
+
+
+def set_santa_flag(key: str, enabled: bool) -> None:
+    if key not in ("santa_sounds", "santa_snow", "santa_festive"):
+        raise ValueError(f"Unknown Santa option: {key}")
+    _state[key] = bool(enabled)
+    _save(_state)
+
+
+def normalise_santa_kids(value) -> str:
+    """Kids' names for the banner ('Emma & Leo'); '' = 'your house'."""
+    text = " ".join(str(value or "").split())
+    text = "".join(ch for ch in text if ch.isprintable())
+    return text[:SANTA_KIDS_MAX].strip()
+
+
+def santa_kids() -> str:
+    return normalise_santa_kids(_state.get("santa_kids", ""))
+
+
+def set_santa_kids(value) -> None:
+    _state["santa_kids"] = normalise_santa_kids(value)
     _save(_state)
 
 

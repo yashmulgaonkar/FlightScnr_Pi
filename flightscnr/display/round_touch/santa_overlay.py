@@ -799,7 +799,7 @@ def _context() -> dict[str, Any] | None:
         schedule = None
     rehearsal = rehearsal_days()
     key = (enabled, home, None if req is None else tuple(req.values()),
-           os.environ.get(FAKE_UTC_ENV, ""), schedule, rehearsal)
+           os.environ.get(FAKE_UTC_ENV, ""), schedule, rehearsal, _kids())
     stamp, cached = _ctx_cache
     if stamp and now - stamp < 0.05 and cached is not None and cached[0] == key:
         return cached[1]
@@ -810,6 +810,14 @@ def _context() -> dict[str, Any] | None:
     elif enabled:
         when = now_utc()
         start = show_from_utc(when.year)
+        sleeps = sleeps_until(when)
+        if sleeps is not None:
+            # Dec 1-23: just the sleeps countdown, no Santa yet.
+            ctx = {"when": when, "home": home, "preview": False,
+                   "hidden": True, "sleeps": sleeps, "santa": None,
+                   "times": None, "proof": False, "rehearsal": False}
+            _ctx_cache = (now, (key, ctx))
+            return ctx
         if start is None or when >= start:
             ctx = {"when": when, "home": home, "preview": False}
         elif _bedtime_now(when):
@@ -862,7 +870,9 @@ def request_refresh(*, force: bool = False) -> None:
     every = REPAINT_EVERY_S
     if ctx is not None:
         santa = ctx["santa"]
-        if ctx["preview"]:
+        if ctx.get("sleeps"):
+            every = 60.0  # the count only changes at midnight
+        elif ctx["preview"]:
             every = 1.0  # the countdown runs fast during a preview
         if santa is not None and "local" in santa and not _live_drawing():
             every = WANDER_REPAINT_S  # wandering, and no live layer to glide on
@@ -1020,6 +1030,10 @@ def banner_lines(ctx: dict[str, Any] | None) -> tuple[str, str] | None:
     """
     if ctx is None:
         return None
+    if ctx.get("sleeps"):
+        n = ctx["sleeps"]
+        title = tr("santa.sleeps.one") if n == 1 else tr("santa.sleeps.many", n=n)
+        return title, tr("santa.sleeps.sub")
     when, times, santa = ctx["when"], ctx["times"], ctx["santa"]
     if ctx["proof"] and times is not None:
         title = tr("santa.banner.visited", time=format_clock(times[1]))
@@ -1033,23 +1047,70 @@ def banner_lines(ctx: dict[str, Any] | None) -> tuple[str, str] | None:
     if times is not None and times[0] <= when < times[2]:
         return None  # visiting right now
     km = _distance_from_home_km(santa)
-    where = santa.get("label", "")
+    where = _named(santa.get("label", ""))
     if km is not None and santa.get("phase") not in ("pole", "home"):
         where = f"{where}  ·  " + tr("santa.distance_away", distance=format_distance(km))
     if times is None or when >= times[2]:
-        return santa.get("label", ""), _banner_tag(ctx)
+        return _named(santa.get("label", "")), _banner_tag(ctx)
     left = (times[1] - when).total_seconds()
     if left < 60:
         title = tr("santa.banner.almost")
     else:
-        title = tr("santa.banner.countdown", time=format_duration(left))
+        title = tr("santa.banner.countdown", time=format_duration(left), house=house_phrase())
     tag = _banner_tag(ctx)
     if not ctx["preview"] and _bedtime_now(when):
-        sub = tr("santa.banner.bedtime_sub", time=format_duration(left))
+        if cookies_turn(when):
+            sub = tr("santa.banner.cookies")
+        else:
+            sub = tr("santa.banner.bedtime_sub", time=format_duration(left), house=house_phrase())
         return tr("santa.banner.bedtime"), (tag + "  ·  " + sub) if tag else sub
     if tag:
         where = tag + "  ·  " + where
     return title, where
+
+
+COOKIES_EVERY_S = 7  # the bedtime subtitle swaps to milk and cookies
+
+
+def cookies_turn(when: datetime) -> bool:
+    """Every other COOKIES_EVERY_S during bedtime: the cookies reminder."""
+    return int(when.timestamp() // COOKIES_EVERY_S) % 2 == 1
+
+
+def sleeps_until(when: datetime) -> int | None:
+    """Sleeps until Christmas from Dec 1 to Dec 23 (local), else None."""
+    local = when.astimezone()
+    if local.month != 12 or not (1 <= local.day <= 23):
+        return None
+    return 25 - local.day
+
+
+def _kids() -> str:
+    try:
+        return settings.santa_kids()
+    except Exception:
+        return ""
+
+
+def possessive(names: str) -> str:
+    """'Emma & Leo' -> "Emma & Leo's", 'James' -> "James'"."""
+    names = names.strip()
+    return names + ("'" if names.lower().endswith("s") else "'s")
+
+
+def house_phrase() -> str:
+    """'your house', or "Emma & Leo's house" when the parent named the kids."""
+    kids = _kids()
+    if not kids:
+        return tr("santa.house.yours")
+    return tr("santa.house.named", names=possessive(kids))
+
+
+def _named(text: str) -> str:
+    """A position label with 'your house' swapped for the kids' names."""
+    if text and "your house" in text and _kids():
+        return text.replace("your house", house_phrase())
+    return text
 
 
 def _banner_tag(ctx: dict[str, Any]) -> str:
@@ -1067,7 +1128,7 @@ def status_text() -> str | None:
     if lines is not None:
         return lines[0]
     santa = get_santa()
-    return santa["label"] if santa else None
+    return _named(santa["label"]) if santa else None
 
 
 def _screen_xy(lat: float, lon: float) -> tuple[int, int] | None:
@@ -1080,7 +1141,7 @@ def _screen_xy(lat: float, lon: float) -> tuple[int, int] | None:
 
 _SLEIGH_W, _SLEIGH_H = 200, 80
 _SS = 4  # supersample factor; the sprite is drawn big then smooth-scaled down
-_sprite_cache: dict[tuple[int, bool], pygame.Surface] = {}
+_sprite_cache: dict[tuple, pygame.Surface] = {}
 
 
 def _draw_reindeer(g: pygame.Surface, ox: float, nose: tuple[int, int, int]) -> None:
@@ -1190,14 +1251,45 @@ def _outlined(img: pygame.Surface) -> pygame.Surface:
     return out
 
 
-def _build_sleigh(width: int, facing_right: bool) -> pygame.Surface:
+# Where the lead reindeer's nose is on each (trimmed) artwork, as a share of
+# its width and height: it glows red, blinking about once a second.
+NOSE_POINTS = {
+    "side": ((0.027, 0.417),),
+    "top": ((0.99, 0.224), (0.99, 0.752)),
+}
+NOSE_BLINK_HZ = 1.0
+
+
+def nose_lit(now: float | None = None) -> bool:
+    now = time.monotonic() if now is None else now
+    return int(now * NOSE_BLINK_HZ * 2) % 2 == 0
+
+
+def _paint_nose(out: pygame.Surface, pad: int, w: int, h: int, kind: str) -> None:
+    """A glowing red nose on the lead reindeer of art ``w`` x ``h`` that sits
+    ``pad`` px inside ``out`` (the haloed sprite)."""
+    r = max(3, int(round(w * 0.022)))
+    glow = pygame.Surface((r * 8, r * 8), pygame.SRCALPHA)
+    c = r * 4
+    for rr, a in ((r * 4, 60), (r * 3, 100), (r * 2, 160)):
+        pygame.draw.circle(glow, (255, 40, 30, a), (c, c), rr)
+    pygame.draw.circle(glow, (235, 20, 20, 255), (c, c), r)
+    pygame.draw.circle(glow, (255, 170, 160, 255), (c - r // 3, c - r // 3), max(1, r // 3))
+    for u, v in NOSE_POINTS.get(kind, ()):
+        out.blit(glow, (pad + int(u * w) - c, pad + int(v * h) - c))
+
+
+def _build_sleigh(width: int, facing_right: bool, lit: bool = False) -> pygame.Surface:
     """Santa in his sleigh with his reindeer, as a sprite facing left or right."""
     art = _sleigh_art("side")
     if art is not None:
         height = max(1, int(width * art.get_height() / art.get_width()))
         # The artwork has clean edges of its own: no dark outline, but the
         # same soft light glow as the top-down sleigh so it reads on dark maps.
-        out = _with_halo(pygame.transform.smoothscale(art, (width, height)))
+        scaled = pygame.transform.smoothscale(art, (width, height))
+        out = _with_halo(scaled)
+        if lit:
+            _paint_nose(out, (out.get_width() - width) // 2, width, height, "side")
         return pygame.transform.flip(out, True, False) if facing_right else out
     return _build_drawn_sleigh(width, facing_right)
 
@@ -1238,10 +1330,10 @@ def _build_drawn_sleigh(width: int, facing_right: bool) -> pygame.Surface:
     return out if facing_right else pygame.transform.flip(out, True, False)
 
 
-_tilt_cache: dict[tuple[int, bool, int], pygame.Surface] = {}
+_tilt_cache: dict[tuple, pygame.Surface] = {}
 
 
-_top_cache: dict[tuple[int, int], pygame.Surface] = {}
+_top_cache: dict[tuple, pygame.Surface] = {}
 
 
 def _with_halo(img: pygame.Surface) -> pygame.Surface:
@@ -1262,25 +1354,28 @@ def _with_halo(img: pygame.Surface) -> pygame.Surface:
 
 
 
-def _top_image(width: int, screen_heading_deg: float) -> pygame.Surface | None:
+def _top_image(width: int, screen_heading_deg: float, lit: bool = False) -> pygame.Surface | None:
     """The top-down sleigh turned to a screen heading (0 = up), or None."""
     art = _sleigh_art("top")
     if art is None:
         return None
     angle = int(round(screen_heading_deg / _TOP_STEP_DEG)) * _TOP_STEP_DEG % 360
-    key = (width, angle)
+    key = (width, angle, lit)
     img = _top_cache.get(key)
     if img is None:
         length = max(8, int(width * TOP_LENGTH_SCALE))
-        base_key = (width, -1)
+        base_key = (width, -1, lit)
         base = _top_cache.get(base_key)
         if base is None:
             h = max(1, int(art.get_height() * length / art.get_width()))
-            base = _with_halo(pygame.transform.smoothscale(art, (length, h)))
+            scaled = pygame.transform.smoothscale(art, (length, h))
+            base = _with_halo(scaled)
+            if lit:
+                _paint_nose(base, (base.get_width() - length) // 2, length, h, "top")
             _top_cache[base_key] = base
         # The art heads right (screen heading 90); pygame turns counter-clockwise.
         img = pygame.transform.rotozoom(base, 90 - angle, 1.0)
-        if len(_top_cache) > 160:
+        if len(_top_cache) > 260:
             _top_cache.clear()
             _top_cache[base_key] = base
         _top_cache[key] = img
@@ -1290,26 +1385,27 @@ def _top_image(width: int, screen_heading_deg: float) -> pygame.Surface | None:
 def _sleigh_image(width: int, screen_heading_deg: float) -> pygame.Surface:
     """Sleigh sprite for a screen heading (0 = up), in the parent's chosen
     style: the side view faces and tilts, the top-down view turns."""
+    lit = nose_lit()  # the lead reindeer's red nose blinks
     if icon_kind() == "top":
-        img = _top_image(width, screen_heading_deg)
+        img = _top_image(width, screen_heading_deg, lit)
         if img is not None:
             return img
     screen_hdg = math.radians(screen_heading_deg)
     facing_right = math.sin(screen_hdg) >= 0
-    key = (width, facing_right)
+    key = (width, facing_right, lit)
     sprite = _sprite_cache.get(key)
     if sprite is None:
-        sprite = _build_sleigh(width, facing_right)
+        sprite = _build_sleigh(width, facing_right, lit)
         _sprite_cache[key] = sprite
     tilt = 14.0 * math.cos(screen_hdg) * (1 if facing_right else -1)
     if abs(tilt) <= 1.0:
         return sprite
     # Tilt in whole degrees, cached: the wander path redraws every frame.
-    tkey = (width, facing_right, int(round(tilt)))
+    tkey = (width, facing_right, int(round(tilt)), lit)
     img = _tilt_cache.get(tkey)
     if img is None:
         img = pygame.transform.rotozoom(sprite, int(round(tilt)), 1.0)
-        if len(_tilt_cache) > 128:
+        if len(_tilt_cache) > 256:
             _tilt_cache.clear()
         _tilt_cache[tkey] = img
     return img
@@ -1424,7 +1520,7 @@ def visit_sprites(santa: dict[str, Any], offset: tuple[int, int] = (0, 0)) -> li
         fx, fy = hud_safe_xy(cx + lx * r, cy + ly * r, _sleigh_clear_r())
         x, y = int(round(fx)), int(round(fy))
     sleigh = _sleigh_image(_sleigh_width(), santa.get("screen_heading", 90.0))
-    items = [(sleigh, x, y)]
+    items = trail_sprites(x, y, not santa.get("at_home")) + [(sleigh, x, y)]
     _sleigh_rect = sleigh.get_rect(center=(x, y))
     # Wandering, the artwork speaks for itself; at the pit stop, say so.
     label = _label_image(tr("santa.label.here")) if santa.get("at_home") else None
@@ -1445,18 +1541,228 @@ def _live_drawing() -> bool:
 
 
 def live_items() -> list:
-    """Per-frame sprites while Santa is visiting this radar, else ``[]``.
+    """Per-frame sprites: snowfall, and the sleigh while Santa is visiting.
 
     The radar's live-icon frame appends these so the sleigh glides every
     frame instead of jumping when the cached layer is rebuilt.
     """
+    try:
+        items = snow_items()
+    except Exception:
+        items = []
     santa = get_santa()
     if not santa or "local" not in santa:
-        return []
+        _trail.clear()
+        return items
     try:
-        return visit_sprites(santa, _last_offset)
+        return items + visit_sprites(santa, _last_offset)
     except Exception:
+        return items
+
+
+# --- Holiday flair: sleigh bells, sparkles, snow and a festive radar. -------
+
+SOUND_VOLUME_PCT = 80
+SLEIGHBELLS_PATH = os.path.join(
+    os.path.dirname(__file__), "..", "..", "assets", "sleighbells.mp3")
+HOHOHO_PATH = os.path.join(
+    os.path.dirname(__file__), "..", "..", "assets", "ho-ho-ho-merry-christmas.mp3")
+_sound_phase: Any = "unset"
+
+
+def _visit_phase(ctx: dict[str, Any] | None) -> str | None:
+    santa = None if ctx is None or ctx.get("hidden") else ctx.get("santa")
+    if not santa or "local" not in santa:
+        return None
+    return "home" if santa.get("at_home") else santa.get("phase")
+
+
+def poll_sounds() -> str | None:
+    """Sleigh bells as he flies in over the rim, 'Ho ho ho' as he lands.
+
+    Called every couple of seconds. It plays on a change of phase only, so
+    a restart in the middle of the visit stays quiet. Returns the sound it
+    started ('bells' / 'hohoho'), for tests.
+    """
+    global _sound_phase
+    try:
+        phase = _visit_phase(_context())
+    except Exception:
+        return None
+    before, _sound_phase = _sound_phase, phase
+    if before == "unset" or before == phase:
+        return None
+    if phase == "arriving" and before is None:
+        sound, path = "bells", SLEIGHBELLS_PATH
+    elif phase == "home":
+        sound, path = "hohoho", HOHOHO_PATH
+    else:
+        return None
+    try:
+        if not settings.santa_sounds():
+            return None
+    except Exception:
+        return None
+    _play_sound(os.path.normpath(path), sound)
+    return sound
+
+
+def _play_sound(path: str, name: str) -> None:
+    try:
+        from display.round_touch import alert_sounds
+
+        alert_sounds._play(path, volume_pct=SOUND_VOLUME_PCT, thread_name=f"sfx-santa-{name}")
+    except Exception:
+        pass
+
+
+# Candy-cane range rings and a red / green beam on Christmas Eve.
+RING_COLORS = ((214, 36, 40), (245, 245, 245))
+SWEEP_RED = (230, 46, 52)
+SWEEP_GREEN = (40, 190, 80)
+_sweep_lap = [0, 0.0]  # [lap parity, last angle]
+
+
+def festive_now() -> bool:
+    """Christmas Eve and Day (or a preview / rehearsal) with the festive
+    radar switched on."""
+    try:
+        if not settings.santa_festive():
+            return False
+    except Exception:
+        return False
+    ctx = _context()
+    if ctx is None or ctx.get("sleeps"):
+        return False
+    if ctx["preview"]:
+        return True
+    local = ctx["when"].astimezone()
+    return (local.month, local.day) in ((12, 24), (12, 25))
+
+
+def sweep_color(base, angle_deg: float):
+    """The beam colour: red and green on alternate laps when festive."""
+    if not festive_now():
+        return base
+    lap, last = _sweep_lap
+    angle = float(angle_deg) % 360.0
+    if angle + 180.0 < last:
+        lap ^= 1  # wrapped past north: next lap
+    _sweep_lap[0], _sweep_lap[1] = lap, angle
+    return SWEEP_GREEN if lap else SWEEP_RED
+
+
+# A short trail of twinkling gold sparkles behind the wandering sleigh.
+TRAIL_POINTS = 14
+TRAIL_MAX_AGE_S = 25.0
+_trail: list[tuple[float, float, float]] = []  # (x, y, monotonic time)
+_sparkle_cache: dict[tuple[int, int], pygame.Surface] = {}
+
+
+def _sparkle(size: int, alpha: int) -> pygame.Surface:
+    """A soft four-pointed gold star, ``size`` px across."""
+    key = (size, alpha)
+    img = _sparkle_cache.get(key)
+    if img is not None:
+        return img
+    big = size * 4
+    g = pygame.Surface((big, big), pygame.SRCALPHA)
+    c = big / 2
+    gold = (255, 214, 110, alpha)
+    pygame.draw.circle(g, (255, 236, 170, alpha // 3), (c, c), big * 0.32)
+    for dx, dy in ((1, 0), (0, 1)):
+        pts = [
+            (c + dx * c, c + dy * c), (c + dy * big * 0.09, c + dx * big * 0.09),
+            (c - dx * c, c - dy * c), (c - dy * big * 0.09, c - dx * big * 0.09),
+        ]
+        pygame.draw.polygon(g, gold, pts)
+    pygame.draw.circle(g, (255, 255, 240, alpha), (c, c), big * 0.12)
+    img = pygame.transform.smoothscale(g, (size, size))
+    if len(_sparkle_cache) > 96:
+        _sparkle_cache.clear()
+    _sparkle_cache[key] = img
+    return img
+
+
+def trail_sprites(x: float, y: float, wandering: bool, now: float | None = None) -> list:
+    """Remember where the sleigh has been and sparkle along it."""
+    now = time.monotonic() if now is None else now
+    step = theme.s(16)
+    if wandering and (not _trail or math.hypot(x - _trail[-1][0], y - _trail[-1][1]) >= step):
+        _trail.append((x, y, now))
+        del _trail[:-TRAIL_POINTS]
+    while _trail and now - _trail[0][2] > TRAIL_MAX_AGE_S:
+        _trail.pop(0)
+    out = []
+    n = len(_trail)
+    base = max(7, theme.s(18))
+    for i, (px, py, _t) in enumerate(_trail):
+        fade = (i + 1) / (n + 1)  # newest points brightest
+        twinkle = 0.65 + 0.35 * math.sin(now * 7.0 + i * 1.9)
+        size = max(4, int(base * (0.45 + 0.55 * fade) * twinkle))
+        alpha = int(70 + 185 * fade) // 16 * 16
+        out.append((_sparkle(size, alpha), int(px), int(py)))
+    return out
+
+
+# Gentle snow on Christmas Eve night: a few slow flakes over the radar.
+SNOW_FLAKES = 40
+SNOW_FROM_HOUR = 16  # Dec 24 from 4 pm ...
+SNOW_UNTIL_HOUR = 6  # ... until 6 am on Dec 25
+_flake_cache: dict[int, pygame.Surface] = {}
+
+
+def snowing_now() -> bool:
+    try:
+        if not settings.santa_snow():
+            return False
+    except Exception:
+        return False
+    ctx = _context()
+    if ctx is None or ctx.get("sleeps"):
+        return False
+    if ctx["preview"]:
+        return True
+    local = ctx["when"].astimezone()
+    if (local.month, local.day) == (12, 24):
+        return local.hour >= SNOW_FROM_HOUR
+    return (local.month, local.day) == (12, 25) and local.hour < SNOW_UNTIL_HOUR
+
+
+def _flake(radius: int) -> pygame.Surface:
+    img = _flake_cache.get(radius)
+    if img is None:
+        d = radius * 2 + 2
+        img = pygame.Surface((d, d), pygame.SRCALPHA)
+        c = d // 2
+        pygame.draw.circle(img, (255, 255, 255, 70), (c, c), radius + 1)
+        pygame.draw.circle(img, (255, 255, 255, 190), (c, c), max(1, radius - 1))
+        _flake_cache[radius] = img
+    return img
+
+
+def snow_items(now: float | None = None) -> list:
+    """``[(sprite, x, y), ...]``: flakes drifting down, inside the dial."""
+    if not snowing_now():
         return []
+    t = time.monotonic() if now is None else now
+    size = theme.SIZE
+    cx, cy, r = theme.CENTER_X, theme.CENTER_Y, theme.VISIBLE_RADIUS
+    out = []
+    for i in range(SNOW_FLAKES):
+        # Fixed per-flake randoms from the index: no state, no RNG.
+        a = (i * 0.618033988) % 1.0
+        b = (i * 0.414213562 + 0.3) % 1.0
+        c = (i * 0.732050807 + 0.7) % 1.0
+        speed = size * (0.025 + 0.035 * b)  # px/s: a slow, gentle fall
+        span = size + theme.s(20)
+        y = (c * span + t * speed) % span - theme.s(10)
+        x = a * size + math.sin(t * (0.3 + 0.4 * c) + i) * theme.s(14)
+        if math.hypot(x - cx, y - cy) > r - theme.s(4):
+            continue
+        rad = max(1, theme.s(2 + int(3 * b)) // 2 + 1)
+        out.append((_flake(rad), int(x), int(y)))
+    return out
 
 
 def _rim_angle(santa: dict[str, Any], x: int, y: int, cx: int, cy: int, dist_km: float) -> float:
@@ -1511,7 +1817,7 @@ def draw_santa(
         # drawn over this cached layer every frame. The banner and the card
         # are stamped on top of all of them (top_items, rotation's stamp).
         _banner_rect = banner[1]
-        _banner_top = (banner[0], banner[1], ("banner", id(banner[0])))
+        _banner_top = (banner[0], banner[1], ("banner", id(banner[0]), banner_lines(ctx)))
 
 
 def _draw_far_santa(surface, santa, ox, oy, avoid: pygame.Rect | None = None) -> None:
@@ -1724,7 +2030,7 @@ def card_lines(ctx: dict[str, Any] | None) -> list[str]:
     lines = ["Santa"]
     at_home = bool(santa is not None and santa.get("at_home"))
     if santa is not None and not at_home:
-        lines.append(santa.get("label", ""))
+        lines.append(_named(santa.get("label", "")))
     if times is not None:
         # times = (wander in, lands at the centre, wander out ends). He is
         # only "at your house" during the pit stop itself.
@@ -1734,11 +2040,11 @@ def card_lines(ctx: dict[str, Any] | None) -> list[str]:
             if left < 60:
                 lines.append(tr("santa.banner.almost"))
             else:
-                lines.append(tr("santa.card.reaches", time=format_duration(left)))
+                lines.append(tr("santa.card.reaches", time=format_duration(left), house=house_phrase()))
         elif when < arrive + timedelta(minutes=DWELL_MIN):
-            lines.append(tr("santa.card.here"))
+            lines.append(tr("santa.card.here", house=house_phrase()))
         else:
-            lines.append(tr("santa.card.visited", time=format_clock(arrive)))
+            lines.append(tr("santa.card.visited", time=format_clock(arrive), house=house_phrase()))
     if santa is not None and santa.get("phase") not in ("pole", "home"):
         km = _distance_from_home_km(santa)
         if km is not None and km >= 0.5:
@@ -1803,7 +2109,33 @@ def top_items() -> list:
     card = _card_item()
     if card is not None:
         return items + [card]  # the card hides the banner and sits on top
+    _refresh_banner_text()
     return items + ([_banner_top] if _banner_top is not None else [])
+
+
+_banner_check = 0.0
+
+
+def _refresh_banner_text() -> None:
+    """Keep the stamped banner's words current between radar layer builds
+    (the bedtime / milk-and-cookies swap), checked about once a second."""
+    global _banner_top, _banner_check, _banner_rect
+    if _banner_top is None:
+        return
+    now = time.monotonic()
+    if now - _banner_check < 1.0:
+        return
+    _banner_check = now
+    ctx = _context()
+    if ctx is None or ctx["preview"] or not _bedtime_now(ctx["when"]):
+        return
+    lines = banner_lines(ctx)
+    if lines is None or _banner_top[2][2] == lines:
+        return
+    layout = _banner_layout(ctx)
+    if layout is not None:
+        _banner_rect = layout[1]
+        _banner_top = (layout[0], layout[1], ("banner", id(layout[0]), lines))
 
 
 def draw_card_top(surface: pygame.Surface) -> pygame.Rect | None:

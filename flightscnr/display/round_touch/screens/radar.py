@@ -471,6 +471,7 @@ def _backdrop_cache_key(*, pan_mode: bool, calibrate: bool):
         rainviewer_overlay.cache_token(),
         settings.show_compass_rose(),
         settings.show_range_rings(),
+        santa_overlay.festive_now(),
         settings.traffic_labels(),
         settings.theme_index(),
         settings.theme_custom(),
@@ -702,9 +703,13 @@ def _draw_grid(surface, *, calibrate: bool = False):
         # Rings sit at round distances (scale.ring_values), not exact thirds.
         ring_vals = scale.ring_values(scale.active_index())
         outer_val = float(ring_vals[-1])
+        # Christmas Eve: candy-cane rings (Follow Santa's festive radar).
+        candy = santa_overlay.RING_COLORS if santa_overlay.festive_now() else None
         for d in ring_vals:
             r = int(round(theme.GRID_OUTER_RADIUS * float(d) / outer_val))
-            draw.draw_dashed_circle(surface, center, r, theme.GRID, width=line_w)
+            draw.draw_dashed_circle(
+                surface, center, r, theme.GRID, width=line_w, colors=candy
+            )
 
         cx, cy = theme.CENTER_X, theme.CENTER_Y
         r = theme.GRID_OUTER_RADIUS

@@ -488,7 +488,8 @@ class TestHomeVisitWander(unittest.TestCase):
                 so, "_home", return_value=self.RALEIGH
             ), mock.patch.object(so, "_range_km", return_value=self.RANGE), mock.patch.dict(
                 os.environ, {so.FAKE_UTC_ENV: when.isoformat()}
-            ), mock.patch("display.round_touch.radar_hud.reserved_arc", return_value=None):
+            ), mock.patch("display.round_touch.radar_hud.reserved_arc", return_value=None), \
+                    mock.patch.object(settings, "santa_snow", return_value=False):
                 return so.live_items()
 
         self.assertEqual(items(self.arrive - self.w_in - timedelta(minutes=5)), [])
@@ -556,7 +557,8 @@ class TestParentBanner(unittest.TestCase):
         self.assertTrue(title.startswith("Santa reaches your house in"))
 
     def test_bedtime_reminder_at_the_parents_time(self):
-        with mock.patch.object(settings, "santa_bedtime", return_value="19:30"):
+        with mock.patch.object(settings, "santa_bedtime", return_value="19:30"), \
+                mock.patch.object(so, "cookies_turn", return_value=False):
             # 19:40 EST on Dec 24 = 00:40 UTC on Dec 25.
             title, sub = so.banner_lines(_ctx(utc(YEAR, 12, 25, 0, 40)))
             self.assertEqual(title, "Santa is getting close, time for bed!")
@@ -1129,6 +1131,279 @@ class TestRehearsal(unittest.TestCase):
         self.assertTrue(sub.startswith("Rehearsal"))
         so.clear_rehearsal()
         self.assertIsNone(so.rehearsal_days())
+
+
+
+@unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset")
+class TestHolidayFlair(unittest.TestCase):
+    """Sleeps countdown, kids' names, cookies, sounds, sparkles, snow, nose."""
+
+    def setUp(self):
+        import pygame
+
+        pygame.init()
+        pygame.font.init()
+        self._old_tz = _set_tz("America/New_York")
+        patches = [
+            mock.patch.object(settings, "santa_bedtime", return_value=""),
+            mock.patch.object(settings, "santa_kids", return_value=""),
+            mock.patch.object(settings, "santa_sounds", return_value=True),
+            mock.patch.object(settings, "santa_snow", return_value=True),
+            mock.patch.object(settings, "santa_festive", return_value=True),
+            mock.patch.object(settings, "santa_start", return_value=""),
+            mock.patch.object(settings, "santa_arrival", return_value="00:30"),
+            mock.patch.object(settings, "use_12hr_clock", return_value=True),
+            mock.patch.object(settings, "distance_units", return_value="mi"),
+            mock.patch.object(so.geo, "LOCATION_HOME", RALEIGH),
+            mock.patch.object(so, "_read_preview", return_value=None),
+            mock.patch.object(so, "rehearsal_days", return_value=None),
+            mock.patch.object(so, "_home", return_value=RALEIGH),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        so.invalidate()
+        self.addCleanup(so.invalidate)
+
+    def tearDown(self):
+        _restore_tz(self._old_tz)
+
+    def _live_ctx(self, when, enabled=True):
+        so.invalidate()
+        with mock.patch.object(so, "_enabled", return_value=enabled), \
+                mock.patch.dict(os.environ, {so.FAKE_UTC_ENV: when.isoformat()}):
+            return so._context()
+
+    # --- 1. Sleeps countdown -------------------------------------------------
+    def test_sleeps_until_christmas(self):
+        self.assertEqual(so.sleeps_until(utc(YEAR, 12, 1, 17)), 24)
+        self.assertEqual(so.sleeps_until(utc(YEAR, 12, 23, 17)), 2)
+        self.assertIsNone(so.sleeps_until(utc(YEAR, 12, 24, 17)))
+        self.assertIsNone(so.sleeps_until(utc(YEAR, 11, 30, 17)))
+        # 03:00 UTC on Dec 2 is still the evening of Dec 1 in New York.
+        self.assertEqual(so.sleeps_until(utc(YEAR, 12, 2, 3)), 24)
+
+    def test_sleeps_banner_in_december(self):
+        ctx = self._live_ctx(utc(YEAR, 12, 10, 17))
+        self.assertEqual(ctx["sleeps"], 15)
+        self.assertIsNone(ctx["santa"])
+        title, sub = so.banner_lines(ctx)
+        self.assertEqual(title, "15 sleeps until Santa comes!")
+        self.assertTrue(sub)
+        title, _ = so.banner_lines(self._live_ctx(utc(YEAR, 12, 23, 17)))
+        self.assertEqual(title, "2 sleeps until Santa comes!")
+        self.assertEqual(so.banner_lines({"sleeps": 1})[0], "1 sleep until Santa comes!")
+
+    def test_no_sleeps_when_follow_santa_is_off(self):
+        self.assertIsNone(self._live_ctx(utc(YEAR, 12, 10, 17), enabled=False))
+
+    def test_sleeps_is_not_festive_and_has_no_snow(self):
+        ctx = self._live_ctx(utc(YEAR, 12, 10, 23))
+        with mock.patch.object(so, "_context", return_value=ctx):
+            self.assertFalse(so.festive_now())
+            self.assertFalse(so.snowing_now())
+            self.assertEqual(so.card_lines(ctx), ["Santa"])
+
+    # --- 3. Kids' names ------------------------------------------------------
+    def test_possessive(self):
+        self.assertEqual(so.possessive("Emma & Leo"), "Emma & Leo's")
+        self.assertEqual(so.possessive("James"), "James'")
+
+    def test_house_phrase_and_banner_use_the_names(self):
+        self.assertEqual(so.house_phrase(), "your house")
+        with mock.patch.object(settings, "santa_kids", return_value="Emma & Leo"):
+            self.assertEqual(so.house_phrase(), "Emma & Leo's house")
+            when = so.visit_times(YEAR, RALEIGH)[1] - timedelta(hours=2)
+            title, _ = so.banner_lines(_ctx(when))
+            self.assertEqual(title, "Santa reaches Emma & Leo's house in 2 h")
+            self.assertEqual(so._named("On the way to your house"),
+                             "On the way to Emma & Leo's house")
+            lines = so.card_lines(_ctx(when))
+            self.assertIn("Reaches Emma & Leo's house in 2 h", lines)
+
+    def test_kids_names_are_tidied(self):
+        self.assertEqual(settings.normalise_santa_kids("  Emma \n &  Leo "), "Emma & Leo")
+        self.assertEqual(len(settings.normalise_santa_kids("x" * 100)), settings.SANTA_KIDS_MAX)
+        self.assertEqual(settings.normalise_santa_kids(None), "")
+
+    # --- Cookies reminder ----------------------------------------------------
+    def test_bedtime_subtitle_swaps_to_milk_and_cookies(self):
+        base = utc(YEAR, 12, 25, 0, 40)  # 19:40 EST, inside bedtime
+        turns = {so.cookies_turn(base + timedelta(seconds=i)) for i in range(0, 15)}
+        self.assertEqual(turns, {True, False})
+        with mock.patch.object(settings, "santa_bedtime", return_value="19:30"):
+            with mock.patch.object(so, "cookies_turn", return_value=True):
+                _, sub = so.banner_lines(_ctx(base))
+                self.assertEqual(sub, "Don't forget milk and cookies for Santa!")
+            with mock.patch.object(so, "cookies_turn", return_value=False):
+                _, sub = so.banner_lines(_ctx(base))
+                self.assertTrue(sub.startswith("He reaches your house in"))
+
+    # --- 2. Sounds -----------------------------------------------------------
+    def _phases(self, phases):
+        played = []
+        so._sound_phase = "unset"
+        with mock.patch.object(so, "_play_sound", side_effect=lambda p, n: played.append(n)):
+            out = []
+            for ph in phases:
+                with mock.patch.object(so, "_visit_phase", return_value=ph), \
+                        mock.patch.object(so, "_context", return_value=None):
+                    out.append(so.poll_sounds())
+        return out, played
+
+    def test_bells_on_arrival_and_ho_ho_ho_at_the_pit_stop(self):
+        out, played = self._phases([None, None, "arriving", "arriving", "home", "leaving", None])
+        self.assertEqual(played, ["bells", "hohoho"])
+        self.assertEqual(out, [None, None, "bells", None, "hohoho", None, None])
+
+    def test_quiet_after_a_restart_mid_visit(self):
+        _, played = self._phases(["arriving", "arriving"])
+        self.assertEqual(played, [])
+        _, played = self._phases(["home", "leaving"])
+        self.assertEqual(played, [])
+
+    def test_sounds_switch(self):
+        with mock.patch.object(settings, "santa_sounds", return_value=False):
+            _, played = self._phases([None, "arriving", "home"])
+        self.assertEqual(played, [])
+
+    def test_sound_files_exist(self):
+        self.assertTrue(os.path.isfile(so.SLEIGHBELLS_PATH))
+        self.assertTrue(os.path.isfile(so.HOHOHO_PATH))
+
+    def test_sounds_go_through_the_alert_player(self):
+        from display.round_touch import alert_sounds
+
+        with mock.patch.object(alert_sounds, "_play") as play:
+            so._play_sound("/x/bells.mp3", "bells")
+        play.assert_called_once()
+        self.assertEqual(play.call_args.args[0], "/x/bells.mp3")
+
+    # --- Festive radar -------------------------------------------------------
+    def test_festive_on_christmas_eve_only(self):
+        eve = _ctx(utc(YEAR, 12, 24, 17))
+        with mock.patch.object(so, "_context", return_value=eve):
+            self.assertTrue(so.festive_now())
+            with mock.patch.object(settings, "santa_festive", return_value=False):
+                self.assertFalse(so.festive_now())
+        with mock.patch.object(so, "_context", return_value=None):
+            self.assertFalse(so.festive_now())
+            self.assertEqual(so.sweep_color((1, 2, 3), 10.0), (1, 2, 3))
+
+    def test_sweep_alternates_red_and_green_by_lap(self):
+        eve = _ctx(utc(YEAR, 12, 24, 17))
+        seen = []
+        with mock.patch.object(so, "_context", return_value=eve):
+            for ang in (10, 120, 250, 350, 5, 180, 355, 2):
+                seen.append(so.sweep_color((0, 255, 0), ang))
+        self.assertEqual(set(seen), {so.SWEEP_RED, so.SWEEP_GREEN})
+        self.assertEqual(len(set(seen[:4])), 1)  # one colour per lap
+        self.assertNotEqual(seen[3], seen[4])
+        self.assertNotEqual(seen[6], seen[7])
+
+    def test_candy_cane_rings(self):
+        import pygame
+
+        from display.round_touch import draw
+
+        surf = pygame.Surface((200, 200))
+        draw.draw_dashed_circle(surf, (100, 100), 80, (0, 255, 0), width=3,
+                                colors=so.RING_COLORS)
+        found = {tuple(surf.get_at((x, y)))[:3] for x in range(200) for y in range(200)}
+        self.assertIn(so.RING_COLORS[0], found)
+        self.assertIn(so.RING_COLORS[1], found)
+        self.assertNotIn((0, 255, 0), found)
+
+    # --- Snow ----------------------------------------------------------------
+    def test_snow_on_christmas_eve_night(self):
+        night = _ctx(utc(YEAR, 12, 25, 1))  # 20:00 EST Dec 24
+        noon = _ctx(utc(YEAR, 12, 24, 17))
+        with mock.patch.object(so, "_context", return_value=night):
+            flakes = so.snow_items(now=12.0)
+            self.assertTrue(0 < len(flakes) <= so.SNOW_FLAKES)
+            for _img, x, y in flakes:
+                self.assertLessEqual(
+                    ((x - so.theme.CENTER_X) ** 2 + (y - so.theme.CENTER_Y) ** 2) ** 0.5,
+                    so.theme.VISIBLE_RADIUS)
+            later = so.snow_items(now=13.0)
+            self.assertNotEqual([(x, y) for _i, x, y in flakes], [(x, y) for _i, x, y in later])
+            with mock.patch.object(settings, "santa_snow", return_value=False):
+                self.assertEqual(so.snow_items(now=12.0), [])
+        with mock.patch.object(so, "_context", return_value=noon):
+            self.assertEqual(so.snow_items(now=12.0), [])
+
+    # --- Sparkle trail -------------------------------------------------------
+    def test_sparkle_trail_follows_the_sleigh(self):
+        so._trail.clear()
+        self.addCleanup(so._trail.clear)
+        step = so.theme.s(16)
+        for i in range(40):
+            out = so.trail_sprites(100 + i * step, 300, True, now=float(i))
+        self.assertEqual(len(out), so.TRAIL_POINTS)
+        # Newest sparkles are the brightest.
+        alphas = [img.get_at((img.get_width() // 2, img.get_height() // 2))[3] for img, _x, _y in out]
+        self.assertGreater(alphas[-1], alphas[0])
+        # Parked at the pit stop, the trail fades away.
+        self.assertEqual(so.trail_sprites(0, 0, False, now=40.0 + so.TRAIL_MAX_AGE_S + 1), [])
+
+    def test_visit_sprites_put_the_trail_behind_the_sleigh(self):
+        so._trail.clear()
+        self.addCleanup(so._trail.clear)
+        with mock.patch("display.round_touch.radar_hud.reserved_arc", return_value=None):
+            for i in range(5):
+                santa = {"local": (0.1 * i, 0.3), "screen_heading": 90.0, "at_home": False}
+                items = so.visit_sprites(santa)
+        self.assertGreater(len(items), 1)
+        self.assertGreaterEqual(items[-1][0].get_width(), so._sleigh_width())
+
+    # --- Red nose ------------------------------------------------------------
+    def test_nose_blinks(self):
+        self.assertNotEqual(so.nose_lit(0.1), so.nose_lit(0.6))
+        self.assertEqual(so.nose_lit(0.1), so.nose_lit(1.1))
+
+    def test_lit_nose_is_red_at_the_lead_reindeer(self):
+        for kind in ("side", "top"):
+            if so._sleigh_art(kind) is None:
+                continue
+            with mock.patch.object(so, "icon_kind", return_value=kind):
+                so._sprite_cache.clear()
+                so._top_cache.clear()
+                so._tilt_cache.clear()
+                with mock.patch.object(so, "nose_lit", return_value=True):
+                    lit = so._sleigh_image(200, 270.0 if kind == "side" else 90.0)
+                with mock.patch.object(so, "nose_lit", return_value=False):
+                    dark = so._sleigh_image(200, 270.0 if kind == "side" else 90.0)
+            self.assertEqual(lit.get_size(), dark.get_size())
+
+            def reds(img):
+                n = 0
+                for x in range(img.get_width()):
+                    for y in range(img.get_height()):
+                        r, g, b, a = img.get_at((x, y))
+                        if a > 200 and r > 200 and g < 60 and b < 60:
+                            n += 1
+                return n
+
+            self.assertGreater(reds(lit), reds(dark), kind)
+
+
+class TestHolidaySettings(unittest.TestCase):
+    def test_defaults_on(self):
+        for key in ("santa_sounds", "santa_snow", "santa_festive"):
+            self.assertIs(settings._defaults[key], True)
+        self.assertEqual(settings._defaults["santa_kids"], "")
+
+    def test_snapshot_sees_the_new_options(self):
+        base = dict(settings._defaults)
+        snap = settings._settings_snapshot(base)
+        for key, val in (("santa_sounds", False), ("santa_snow", False),
+                         ("santa_festive", False), ("santa_kids", "Emma")):
+            changed = dict(base, **{key: val})
+            self.assertNotEqual(settings._settings_snapshot(changed), snap, key)
+
+    def test_unknown_flag_is_rejected(self):
+        with self.assertRaises(ValueError):
+            settings.set_santa_flag("show_santa", True)
 
 
 if __name__ == "__main__":
