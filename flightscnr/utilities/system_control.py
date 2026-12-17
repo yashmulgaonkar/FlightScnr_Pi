@@ -23,6 +23,66 @@ REBOOT_PROGRESS_PATH = os.path.join(DATA_DIR, "reboot-in-progress")
 # Stale after a completed reboot (file survives on disk across boots).
 _REBOOT_PROGRESS_MAX_AGE_S = 120.0
 
+PORTAL_UNIT = "flightscnr-portal.service"
+
+
+def portal_runs_as_service() -> bool:
+    """True when the web portal is its own systemd unit (installer 2026.12+).
+
+    Then the display process must NOT spawn a portal child (port clash), and
+    the portal stays reachable when the display/X11 is broken. Any doubt
+    (no systemd, unit missing/disabled, systemctl error) -> False, which keeps
+    the old behaviour: flightscnr.py spawns web/app.py as a child.
+    FLIGHTSCNR_PORTAL_CHILD=1 forces the old behaviour.
+    """
+    if os.environ.get("FLIGHTSCNR_PORTAL_CHILD") == "1":
+        return False
+    try:
+        result = subprocess.run(
+            ["systemctl", "is-enabled", "--quiet", PORTAL_UNIT],
+            check=False, timeout=5, capture_output=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def app_restart_command() -> str:
+    """Shell command that restarts the display app (and the portal with it).
+
+    The portal restart is queued first with --no-block: when this runs from
+    the display's own cgroup, `systemctl restart flightscnr` kills the shell,
+    so anything after it would never run. The portal unit uses
+    KillMode=process, so a shell started by the portal survives the portal
+    restart and still reaches the second command.
+    """
+    # Non-root callers get `sudo -n` prepended to the whole string by
+    # _run_power_command, which only covers ONE command — keep it single.
+    if os.geteuid() == 0 and portal_runs_as_service():
+        return f"systemctl try-restart --no-block {PORTAL_UNIT}; systemctl restart flightscnr"
+    return "systemctl restart flightscnr"
+
+
+def schedule_portal_restart(delay_s: float = 2.0) -> bool:
+    """Restart the separate portal unit shortly, so an HTTP response can finish.
+
+    No-op (False) when the portal is a child of the display process; restarting
+    flightscnr already restarts it.
+    """
+    if os.geteuid() != 0 or not portal_runs_as_service():
+        return False
+    try:
+        subprocess.Popen(
+            _run_power_command(f"sleep {float(delay_s):.1f}; systemctl try-restart {PORTAL_UNIT}"),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, close_fds=True,
+        )
+        return True
+    except OSError as exc:
+        logger.warning("Could not schedule portal restart: %s", exc)
+        return False
+
+
 # (title key, detail key) per reason; the display layer resolves them via tr().
 _REBOOT_COPY = {
     "x11": ("settings.reboot_progress.title", "reboot.enabling_pinch"),
@@ -138,6 +198,6 @@ def request_shutdown() -> dict:
 def request_app_restart() -> dict:
     return _start_power_action(
         "restart",
-        "systemctl restart flightscnr",
+        app_restart_command(),
         message="FlightScnr is restarting. The display and portal will reconnect shortly.",
     )

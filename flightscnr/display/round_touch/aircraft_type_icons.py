@@ -287,6 +287,26 @@ def _looks_like_stationary_surface_target(flight: dict) -> bool:
     return altitude <= 0.0 and abs(speed) <= 1.0
 
 
+def _looks_like_tower(flight: dict) -> bool:
+    """Airport towers and fixed surface obstacles.
+
+    adsb.fi reports towers as category C0 with type and registration ``TWR``
+    (e.g. Hamburg TXLU02/TXLU03), which the strict stationary rule above
+    rejects because they carry an identity. C3 is the surface-obstacle
+    category. Category set C is only ever sent by surface vehicles and fixed
+    obstacles, never by a real aircraft.
+    """
+    category = _adsb_category(flight)
+    if category == "C3":
+        return True
+    if category != "C0" or flight.get("on_ground") is not True:
+        return False
+    for key in ("plane", "aircraft_type", "aircraft_code", "registration"):
+        if str(flight.get(key) or "").strip().upper() == "TWR":
+            return True
+    return False
+
+
 def icon_category(flight: dict | None) -> str:
     """Resolve adsb-tracker icon category for a flight dict."""
     flight = flight or {}
@@ -307,6 +327,7 @@ def icon_category(flight: dict | None) -> str:
         _adsb_category(flight) in _GROUND_ADSB_CATEGORIES
         or _looks_like_ops_vehicle(flight)
         or _looks_like_stationary_surface_target(flight)
+        or _looks_like_tower(flight)
     ):
         return "ground_veh"
 
@@ -333,6 +354,8 @@ def is_ground_vehicle(flight: dict | None) -> bool:
     if _looks_like_ops_vehicle(flight):
         return True
     if _looks_like_stationary_surface_target(flight):
+        return True
+    if _looks_like_tower(flight):
         return True
     return icon_category(flight) == "ground_veh"
 

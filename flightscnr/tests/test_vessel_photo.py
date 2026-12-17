@@ -31,7 +31,9 @@ class TestVesselPhotoHelpers(unittest.TestCase):
     def test_search_queries_require_maritime_qualifier(self):
         qs = vessel_photo._search_queries("Ever Given", "9811000")
         self.assertTrue(any("IMO 9811000" in q for q in qs))
-        self.assertTrue(all("filetype:bitmap" in q for q in qs))
+        # Exact Commons category for the IMO comes first.
+        self.assertEqual(qs[0], 'incategory:"IMO 9811000"')
+        self.assertTrue(all("filetype:bitmap" in q for q in qs[1:]))
         # No bare name-only query
         self.assertFalse(any(q.endswith("Ever Given") for q in qs))
         self.assertTrue(any("ship" in q or "vessel" in q for q in qs))
@@ -278,6 +280,25 @@ class TestVesselPhotoHelpers(unittest.TestCase):
         ))
         self.assertFalse(vessel_photo._name_matches_haystack(
             "QUEEN MARY 2", "queen elizabeth flower show"
+        ))
+
+    def test_place_name_fragment_does_not_match_unrelated_photo(self):
+        # Regression: PV SAN FRANCISCO matched a helicopter ("pilot") at a SF museum.
+        heli = "file:united helicopters.jpg helicopter pilot san francisco museum"
+        # Name tokens alone match; the guards are the maritime/title checks.
+        self.assertFalse(vessel_photo._has_maritime_context(heli))
+        self.assertFalse(vessel_photo._title_has_maritime_cue("file:united helicopters.jpg"))
+        self.assertTrue(vessel_photo._requires_title_maritime("PV SAN FRANCISCO"))
+        self.assertTrue(vessel_photo._name_matches_haystack(
+            "PV SAN FRANCISCO", "pilot vessel san francisco ship"
+        ))
+
+    def test_name_words_must_be_adjacent(self):
+        # Regression: PACIFIC PATRIOT matched a USS Patriot photo mentioning the Pacific.
+        usn = "sailors assigned to the mine warfare ship uss patriot mcm 7 pacific ocean"
+        self.assertFalse(vessel_photo._name_matches_haystack("PACIFIC PATRIOT", usn))
+        self.assertTrue(vessel_photo._name_matches_haystack(
+            "PACIFIC PATRIOT", "File:Pacific_Patriot.jpg pacific patriot tug"
         ))
 
     def test_lookup_uses_cache_miss(self):

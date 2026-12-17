@@ -82,6 +82,7 @@ class Ship:
 
     mmsi: int = 0
     name: str = ""
+    imo: int = 0
     dest: str = ""
     lat: float = 0.0
     lon: float = 0.0
@@ -100,6 +101,7 @@ class Ship:
         return {
             "mmsi": self.mmsi,
             "name": self.name,
+            "imo": self.imo or "",
             "destination": self.dest,
             "lat": self.lat,
             "lon": self.lon,
@@ -799,6 +801,9 @@ def _apply_static_fields(ship: Ship, sd: dict) -> None:
     name = sd.get("Name") or sd.get("ShipName")
     if name:
         ship.name = _trim_ais(str(name))
+    imo = _as_int(sd.get("ImoNumber", sd.get("IMONumber")), 0)
+    if imo >= 1000000:  # 0 / tiny values mean "not available"
+        ship.imo = imo
     if "Type" in sd or "ShipType" in sd:
         ship.ship_type = _as_int(sd.get("Type", sd.get("ShipType")), ship.ship_type)
     dest = sd.get("Destination")
@@ -1017,6 +1022,7 @@ def vessel_to_radar_entry(vessel: dict[str, Any]) -> dict[str, Any] | None:
         "callsign": label,
         "mmsi": mmsi,
         "name": name,
+        "imo": str(vessel.get("imo") or ""),
         "airline": flag_country or "Flag unknown",
         "plane": category,
         "origin": "",

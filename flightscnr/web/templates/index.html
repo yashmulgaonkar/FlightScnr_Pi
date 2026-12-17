@@ -213,7 +213,16 @@
     <details class="card">
         <summary><span class="ico">&#9678;</span><span data-i18n="portal.section.radar.title">Radar</span><span class="sum" data-i18n="portal.section.radar.summary">center, range, units</span><span class="chev">&#9656;</span></summary>
         <div class="body">
-            <label for="radar_center">Radar center (lat, lon)</label>
+            <label for="location_source" data-i18n="location.mode.title">Location source</label>
+            <select id="location_source">
+                <option value="manual" data-i18n="location.mode.manual">Manual</option>
+                <option value="wifi" data-i18n="location.mode.wifi">Wi-Fi automatic</option>
+            </select>
+            <p class="hint" data-i18n="location.help">Automatic mode sends nearby Wi-Fi names, IDs and signals to beaconDB over HTTPS, excluding your connected network. beaconDB also sees your public IP. When no Wi-Fi fix is less than 6 hours old, IP-API can provide an approximate location over unencrypted HTTP. Manual locations remain available.</p>
+            <button class="btn btn-sm" id="btn-location-source" type="button" data-i18n="location.save">Save location source</button>
+            <button class="btn btn-sm" id="btn-location-refresh" type="button" data-i18n="location.refresh">Locate now</button>
+            <p class="hint" id="location-source-status" aria-live="polite"></p>
+            <label for="radar_center" data-i18n="location.manual_center">Manual radar center (lat, lon)</label>
             <input id="radar_center" type="text" autocomplete="off" placeholder="37.620000, -122.370000">
             <label for="range_index">Range</label>
             <select id="range_index"></select>
@@ -1941,6 +1950,47 @@ async function applyRepairConfirmed() {
     }
 }
 
+let savedLocationMode = "manual";
+function updateLocationModeControls() {
+    const automatic = $("location_source").value === "wifi";
+    $("radar_center").disabled = automatic;
+    $("btn-location-refresh").disabled = !automatic;
+}
+async function loadLocationSource(syncMode = true) {
+    const data = await jsonFetch("/location/source/json");
+    if (syncMode) {
+        savedLocationMode = data.mode;
+        $("location_source").value = data.mode;
+        updateLocationModeControls();
+    }
+    $("location-source-status").textContent = data.message;
+}
+async function saveLocationSource() {
+    const mode = $("location_source").value;
+    if (mode !== savedLocationMode) {
+        const data = await jsonFetch("/location/source", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({mode}),
+        });
+        savedLocationMode = mode;
+        $("location-source-status").textContent = data.message;
+    }
+    updateLocationModeControls();
+}
+$("location_source").addEventListener("change", updateLocationModeControls);
+$("btn-location-source").addEventListener("click", async () => {
+    try { await saveLocationSource(); await loadLocationSource(); }
+    catch (error) { $("location-source-status").textContent = error.message; }
+});
+$("btn-location-refresh").addEventListener("click", async () => {
+    try {
+        await saveLocationSource();
+        const data = await jsonFetch("/location/refresh", {method: "POST"});
+        $("location-source-status").textContent = data.message;
+    } catch (error) { $("location-source-status").textContent = error.message; }
+});
+setInterval(() => loadLocationSource(false).catch(() => {}), 15000);
+
 async function loadAll() {
     try {
         await loadLanguageRegion();
@@ -1948,6 +1998,7 @@ async function loadAll() {
     try {
         const loc = await jsonFetch("/location/json");
         if (loc.location) $("radar_center").value = loc.location;
+        await loadLocationSource();
     } catch (_) {}
 
     try {
@@ -2503,12 +2554,17 @@ async function saveRadar() {
         return;
     }
     try {
+        if ($("location_source").value === "wifi") {
+            await saveLocationSource();
+        } else {
         const data = await jsonFetch("/location/set", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ location: $("radar_center").value.trim() }),
         });
         $("radar_center").value = data.location || $("radar_center").value;
+        savedLocationMode = "manual";
+        }
         await jsonFetch("/radar", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -2932,7 +2988,7 @@ async function saveAndReloadSettings(statusId) {
             }),
         });
         const loc = ($("radar_center").value || "").trim();
-        if (loc) {
+        if (loc && $("location_source").value === "manual") {
             await jsonFetch("/location/set", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -5171,7 +5227,18 @@ document.addEventListener("DOMContentLoaded", () => {
         html += colorRow("tgt_blip");
         html += rangeRow("tgt_blip_size", "portal.targets.size", "Size", 50, 150, 100);
         html += rangeRow("tgt_blip_opacity", "portal.targets.opacity", "Opacity", 20, 100, 100);
+        html += '<p data-i18n="settings.fonts.title" style="margin:.9rem 0 .2rem;font-weight:600"></p>';
+        html += '<label for="radar_callsign_font_size"><span data-i18n="settings.fonts.callsign"></span> <span id="radar_callsign_font_size_label">12</span></label>';
+        html += '<input id="radar_callsign_font_size" type="range" min="5" max="24" step="1" value="12">';
+        html += '<label for="radar_detail_font_size"><span data-i18n="settings.fonts.detail"></span> <span id="radar_detail_font_size_label">11</span></label>';
+        html += '<input id="radar_detail_font_size" type="range" min="5" max="24" step="1" value="11">';
         body.innerHTML = html;
+        for (const kind of ["callsign", "detail"]) {
+            const input = $("radar_" + kind + "_font_size");
+            input.addEventListener("input", () => {
+                $(input.id + "_label").textContent = input.value;
+            });
+        }
 
         function syncColorEnabled(id) {
             const auto = $(id + "_auto"), color = $(id + "_color");
@@ -5214,6 +5281,11 @@ document.addEventListener("DOMContentLoaded", () => {
                     setRange("tgt_" + cat + "_size", c.size ?? 100);
                     if ($("tgt_" + cat + "_form")) $("tgt_" + cat + "_form").value = c.form || "icon";
                 }
+                for (const kind of ["callsign", "detail"]) {
+                    const value = (d.fonts || {})[kind] ?? (kind === "callsign" ? 12 : 11);
+                    $("radar_" + kind + "_font_size").value = String(value);
+                    $("radar_" + kind + "_font_size_label").textContent = String(value);
+                }
                 const cp = d.compass || {};
                 setColor("tgt_compass", cp.color || "");
                 setRange("tgt_compass_opacity", cp.opacity ?? 100);
@@ -5227,7 +5299,10 @@ document.addEventListener("DOMContentLoaded", () => {
         load();
         const btn = $("btn-targets");
         if (btn) btn.addEventListener("click", async () => {
-            const payload = {categories: {}, compass: {}, blip: {}};
+            const payload = {categories: {}, compass: {}, blip: {}, fonts: {
+                callsign: Number($("radar_callsign_font_size").value),
+                detail: Number($("radar_detail_font_size").value),
+            }};
             for (const [cat] of CATS) {
                 payload.categories[cat] = {
                     color: getColor("tgt_" + cat),

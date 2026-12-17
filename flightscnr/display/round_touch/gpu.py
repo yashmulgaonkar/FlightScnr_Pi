@@ -244,6 +244,8 @@ def open_display(width: int, height: int, flags: int):
     try:
         from pygame._sdl2 import video
 
+        # Linear filtering when the buffer is not native (avoids blocky edges).
+        os.environ.setdefault("SDL_RENDER_SCALE_QUALITY", "1")
         surface = None
         if _vsync():
             try:

@@ -88,7 +88,7 @@ class TestTargetCategory:
 
 class TestTargetsPage:
     def test_rows_and_labels(self):
-        assert len(info.TARGETS_ACTIONS) == 6
+        assert len(info.TARGETS_ACTIONS) == 7
         labels = info._targets_row_labels()
         assert len(labels) == len(info.TARGETS_ACTIONS)
         assert any("Compass" in t for t in labels)
@@ -114,7 +114,7 @@ class TestTargetsPage:
 
     def test_rows_are_tappable_buttons(self):
         row_y, row_h, count = info._display_layout(info.PAGE_TARGETS, 0)
-        assert count == 6
+        assert count == 7
         ry = row_y
         card = info._card_rect(int(ry), row_h - theme.s(5))
         hit = info.display_row_at(card.centerx, card.centery, info.PAGE_TARGETS, 0)

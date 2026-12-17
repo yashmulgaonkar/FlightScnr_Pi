@@ -14,6 +14,8 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
+import types
 import unittest
 from datetime import datetime, timezone
 
@@ -100,13 +102,26 @@ class TestParse(unittest.TestCase):
 
 
 class TestTap(unittest.TestCase):
+    # Inside the sample NOTAM's window (it ends 23:59Z 28 Nov 2026). The overlay
+    # drops expired TFRs, so without a pinned clock these tests fail once that
+    # date has passed.
+    IN_WINDOW = _ts("2026-11-28T21:00:00")
+
     def setUp(self):
         from config import LOCATION_HOME
 
         self.lat, self.lon = float(LOCATION_HOME[0]), float(LOCATION_HOME[1])
         settings.set_show_tfrs(True)
+        # Pin only the overlay's clock; the real time module stays untouched.
+        clock = types.SimpleNamespace(
+            **{n: getattr(time, n) for n in dir(time) if not n.startswith("_")}
+        )
+        clock.time = lambda: self.IN_WINDOW
+        self._orig_time = to.time
+        to.time = clock
 
     def tearDown(self):
+        to.time = self._orig_time
         settings.set_show_tfrs(False)
         to.invalidate()
 

@@ -147,6 +147,7 @@ HELICOPTER_TYPES = {
     "AS50", "AS55", "AS65", "H60", "BK17", "MD52", "MD50",
     "S92", "AW13", "AW16", "AW10", "B212", "B412",
     "EC45", "EC75", "S61", "S70", "H500",
+    "H47", "H53", "H53S", "H46", "H64",
 }
 
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -389,6 +390,13 @@ def _apply_military_identity(entry: dict) -> None:
             entry["owner_icao"] = ""
     if callsign:
         entry["callsign"] = callsign
+        try:
+            from utilities import military_callsigns
+
+            # Warms the cache: unknown families are looked up in the background.
+            military_callsigns.lookup(callsign, registration=entry.get("registration"))
+        except Exception:
+            logger.debug("Military callsign lookup skipped", exc_info=True)
 
 
 def _index_zone_flights_by_callsign(flights: list) -> dict[str, LiveFlight]:
@@ -924,6 +932,9 @@ class Overhead:
     def __init__(self):
         self._api = FR24Client()
         self._lock = Lock()
+        from utilities.ground_hold import GroundTargetHold
+
+        self._ground_hold = GroundTargetHold()
         self._data = []           # overhead flights (altitude-filtered for radar)
         self._data_all = []       # same cycle, before altitude floor (flip board)
         self._tracked_data = None # tracked flight or None
@@ -1664,6 +1675,17 @@ class Overhead:
                 apply_adsb_alert_fields(overhead_data, adsb_entries + dump_entries)
                 _t_dedupe = time()
                 overhead_data = dedupe_flights(overhead_data)
+                try:
+                    import config as _hold_cfg
+
+                    self._ground_hold.hold_s = float(
+                        getattr(_hold_cfg, "GROUND_TARGET_HOLD_S", 45)
+                    )
+                    overhead_data = self._ground_hold.update(
+                        overhead_data, time(), tuple(LOCATION_DEFAULT)
+                    )
+                except Exception:
+                    logger.debug("ground target hold failed", exc_info=True)
                 for _mil_entry in overhead_data:
                     _apply_military_identity(_mil_entry)
                 try:

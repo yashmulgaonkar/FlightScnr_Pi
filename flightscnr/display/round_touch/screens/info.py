@@ -128,6 +128,7 @@ OPTIONS_ACTIONS = (
     "airline_filter",
     "map_style",
     "vfr_opacity",
+    "location_source",
 )
 # Overlay toggles + traffic mode + alert filters (may need a light swipe).
 LAYERS_ACTIONS = (
@@ -237,6 +238,7 @@ LIST_PICKER_KINDS = frozenset(
         "channel",
         "output",
         "favourite",
+        "location_source",
         "range",
         "units",
         "rotate",
@@ -278,6 +280,7 @@ _LIST_PICKER_TITLES = {
     "channel": "settings.picker.channel",
     "output": "settings.picker.output",
     "favourite": "settings.picker.favourite",
+    "location_source": "location.mode.title",
     "range": "settings.picker.range",
     "units": "settings.picker.units",
     "rotate": "settings.picker.rotate",
@@ -324,6 +327,7 @@ _system_confirm_buttons: list[tuple[str, pygame.Rect]] = []
 
 # (title key, detail key) per action; translated at draw time.
 _SYSTEM_CONFIRM_COPY = {
+    "location_wifi": ("location.consent.title", "location.consent.detail"),
     "reboot": ("settings.confirm.reboot.title", "settings.confirm.reboot.detail"),
     "shutdown": ("settings.confirm.shutdown.title", "settings.confirm.shutdown.detail"),
     "restart": ("settings.confirm.restart.title", "settings.confirm.restart.detail"),
@@ -541,6 +545,10 @@ def _build_settings_picker_items(kind: str) -> list[dict]:
             settings.date_format(),
             lambda order: tr(f"settings.date_order.{order}"),
         )
+    if kind == "location_source":
+        from utilities import wifi_location
+        return _enum_picker_items(("manual", "wifi"), wifi_location.mode(),
+                                  lambda value: tr("location.mode." + value))
     if kind == "favourite":
         from utilities import favourite_locations
 
@@ -845,6 +853,7 @@ def _atc_output_picker_items() -> list[dict]:
 # --- Targets page: per-category visibility editors -------------------------
 
 TARGETS_ACTIONS = (
+    "tgt_fonts",
     "tgt_plane",
     "tgt_heli",
     "tgt_drone",
@@ -854,6 +863,7 @@ TARGETS_ACTIONS = (
 )
 TARGETS_EDITOR_KINDS = frozenset(TARGETS_ACTIONS)
 _TARGETS_TITLES = {
+    "tgt_fonts": "settings.fonts.title",
     "tgt_plane": "settings.targets.tgt_plane",
     "tgt_heli": "settings.targets.tgt_heli",
     "tgt_drone": "settings.targets.tgt_drone",
@@ -930,6 +940,8 @@ def _tgt_preview_center() -> tuple[int, int]:
 
 
 def _tgt_slider_rows(kind: str) -> list[str]:
+    if kind == "tgt_fonts":
+        return ["callsign", "detail"]
     if kind == "tgt_compass":
         return ["opacity"]
     if kind == "tgt_blip":
@@ -941,6 +953,11 @@ def _tgt_slider_geometry(kind: str, which: str) -> tuple[pygame.Rect, int, int] 
     rows = _tgt_slider_rows(kind)
     if which not in rows:
         return None
+    if kind == "tgt_fonts":
+        track_x, track_w = theme.CENTER_X - theme.s(90), theme.s(180)
+        cy = theme.CENTER_Y + theme.s(25 + 65 * rows.index(which))
+        return pygame.Rect(track_x - theme.s(10), cy - theme.s(12),
+                           track_w + theme.s(20), theme.s(24)), track_x, track_w
     x0, y0, cell = _tgt_grid_origin()
     body_font = _display_font()
     label_w = max(body_font.size(t)[0] for t in ("Size", "Opacity"))
@@ -1002,6 +1019,9 @@ def targets_editor_slider_value_at(kind: str, which: str, x: int) -> int | None:
         return None
     _, track_x, track_w = geom
     t = (x - track_x) / max(1, track_w)
+    if kind == "tgt_fonts":
+        lo, hi = settings.RADAR_FONT_SIZE_MIN, settings.RADAR_FONT_SIZE_MAX
+        return max(lo, min(hi, int(round(lo + t * (hi - lo)))))
     if which == "size":
         lo, hi = settings.TARGET_SIZE_MIN, settings.TARGET_SIZE_MAX
         return _snap5(lo + t * (hi - lo), lo, hi)
@@ -1084,6 +1104,8 @@ def _draw_targets_blip_preview(
 
 def _draw_targets_editor_preview(surface: pygame.Surface, kind: str) -> None:
     """Live glyph under the curved title — mirrors radar rendering."""
+    if kind == "tgt_fonts":
+        return
     cx, cy = _tgt_preview_center()
     color = _tgt_preview_color(kind)
     if kind == "tgt_compass":
@@ -1100,6 +1122,46 @@ def _draw_targets_editor_preview(surface: pygame.Surface, kind: str) -> None:
     aircraft.draw_plane_icon(
         surface, cx, cy, 45.0, color, compact=True, flight=flight,
     )
+
+
+def _draw_font_editor_contents(surface) -> int:
+    """Two direct-size sliders with a preview using the real radar fonts."""
+    from display.round_touch import arc_ui, radar_hud
+    import math as _math
+
+    main = draw.load_font(theme.FONT_TAG, bold=True)
+    detail = draw.load_font(theme.FONT_TAG_SUB, bold=True)
+    preview = [(main, "UAL123", theme.GRID), (detail, "B738", theme.TAG_TYPE),
+               (detail, "12 000 ft", theme.TAG_ALT_ASCEND)]
+    height = sum(font.get_height() + theme.s(3) for font, _, _ in preview)
+    y = theme.CENTER_Y - theme.s(65) - height // 2
+    for font, text, color in preview:
+        image = font.render(text, True, color)
+        surface.blit(image, image.get_rect(midtop=(theme.CENTER_X, y)))
+        y += image.get_height() + theme.s(3)
+    font = _display_font()
+    for which in ("callsign", "detail"):
+        hit, x, width = _tgt_slider_geometry("tgt_fonts", which)
+        value = settings.radar_font_size(which)
+        label = font.render(tr(f"settings.fonts.{which}"), True, theme.LABEL)
+        surface.blit(label, label.get_rect(midbottom=(theme.CENTER_X, hit.centery - theme.s(13))))
+        percent = 100 * (value - settings.RADAR_FONT_SIZE_MIN) / (settings.RADAR_FONT_SIZE_MAX - settings.RADAR_FONT_SIZE_MIN)
+        draw.draw_slider(surface, x, hit.centery, width, percent)
+        image = font.render(str(value), True, theme.MUTED)
+        surface.blit(image, image.get_rect(midleft=(x + width + theme.s(12), hit.centery)))
+    radius = _tgt_title_arc_r()
+    mid = _math.pi / 2
+    half = theme.s(40) / radius
+    radar_hud._draw_curved_white_pill(surface, theme.CENTER_X, theme.CENTER_Y,
+                                    radius, mid, theme.s(30), (14, 58, 24, 240),
+                                    arc_a0=mid-half, arc_a1=mid+half)
+    font = draw.load_font(theme.s(12), bold=True)
+    arc_ui.blit_arc_items(surface, [font.render(c, True, theme.SWEEP) for c in tr("settings.fonts.done")],
+                          r=radius, mid=mid, bottom=True, cx=theme.CENTER_X, cy=theme.CENTER_Y)
+    hit = pygame.Rect(0, 0, theme.s(100), theme.s(46))
+    hit.center = (theme.CENTER_X, theme.CENTER_Y + radius)
+    _atc_picker_hits.append(("close", "", hit))
+    return 0
 
 
 def _draw_targets_editor(surface, kind: str) -> int:
@@ -1128,6 +1190,8 @@ def _draw_targets_editor(surface, kind: str) -> int:
         cx=theme.CENTER_X, cy=theme.CENTER_Y,
     )
 
+    if kind == "tgt_fonts":
+        return _draw_font_editor_contents(surface)
     _draw_targets_editor_preview(surface, kind)
 
     # Swatch grid: Auto cell + the crayon palette.
@@ -1263,6 +1327,9 @@ def targets_apply_segment(kind: str, value: str) -> None:
 
 
 def targets_apply_slider(kind: str, which: str, value: int, *, persist: bool) -> None:
+    if kind == "tgt_fonts":
+        settings.set_radar_font_size(which, value, persist=persist)
+        return
     if which == "size":
         if kind == "tgt_blip":
             settings.set_blip_size_pct(value, persist=persist)
@@ -1738,7 +1805,18 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     body_font = draw.load_font(theme.s(12))
     btn_font = draw.load_font(theme.s(13), bold=True)
     title = title_font.render(title_text, True, theme.LABEL)
-    detail = body_font.render(detail_text, True, theme.HINT)
+    max_detail_w = int(theme.VISIBLE_RADIUS * 1.6) - theme.s(32)
+    lines, line = [], ""
+    for word in detail_text.split():
+        candidate = (line + " " + word).strip()
+        if line and body_font.size(candidate)[0] > max_detail_w:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    lines.append(line)
+    details = [body_font.render(text, True, theme.HINT) for text in lines]
+    detail_h = len(details) * body_font.get_linesize()
 
     pad_x = theme.s(16)
     pad_y = theme.s(14)
@@ -1747,13 +1825,13 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     btn_gap = theme.s(10)
     btn_w = theme.s(110)
     row_w = btn_w * 2 + btn_gap
-    content_w = max(title.get_width(), detail.get_width(), row_w)
+    content_w = max(title.get_width(), max(item.get_width() for item in details), row_w)
     panel_w = min(content_w + pad_x * 2, int(theme.VISIBLE_RADIUS * 1.6))
     panel_h = (
         pad_y
         + title.get_height()
         + gap
-        + detail.get_height()
+        + detail_h
         + theme.s(16)
         + btn_h
         + pad_y
@@ -1771,7 +1849,9 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     y = panel_rect.top + pad_y
     surface.blit(title, title.get_rect(midtop=(theme.CENTER_X, y)))
     y += title.get_height() + gap
-    surface.blit(detail, detail.get_rect(midtop=(theme.CENTER_X, y)))
+    for detail in details:
+        surface.blit(detail, detail.get_rect(midtop=(theme.CENTER_X, y)))
+        y += body_font.get_linesize()
     y = panel_rect.bottom - pad_y - btn_h
 
     cancel_rect = pygame.Rect(0, 0, btn_w, btn_h)
@@ -1785,7 +1865,7 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     pygame.draw.rect(
         surface, theme.GRID, cancel_rect, max(1, theme.s(1)), border_radius=theme.s(8)
     )
-    cancel_label = btn_font.render("Cancel", True, theme.LABEL)
+    cancel_label = btn_font.render(tr("location.consent.cancel") if action == "location_wifi" else "Cancel", True, theme.LABEL)
     surface.blit(cancel_label, cancel_label.get_rect(center=cancel_rect.center))
 
     confirm_fill = _SYSTEM_BTN_DANGER_FILL if danger else _SYSTEM_BTN_FILL
@@ -1798,7 +1878,7 @@ def draw_system_confirm_popup(surface, action: str) -> None:
         max(1, theme.s(2)),
         border_radius=theme.s(8),
     )
-    confirm_text = "OK" if action.startswith("renderer_") else "Confirm"
+    confirm_text = tr("location.consent.enable") if action == "location_wifi" else ("OK" if action.startswith("renderer_") else "Confirm")
     confirm_label = btn_font.render(confirm_text, True, theme.LABEL)
     surface.blit(confirm_label, confirm_label.get_rect(center=confirm_rect.center))
 
@@ -3174,6 +3254,7 @@ def _options_row_labels() -> list[str]:
     from utilities import favourite_locations
 
     fav = favourite_locations.active_label()
+    from utilities import wifi_location
     return [
         tr("settings.row.traffic_labels", value=settings.traffic_labels_label()),
         tr("settings.row.aircraft_id", value=settings.aircraft_tag_id_label()),
@@ -3185,6 +3266,7 @@ def _options_row_labels() -> list[str]:
         tr("settings.row.airline_filter", value=settings.airline_filter_label()),
         tr("settings.row.basemap", value=settings.map_style_label()),
         "",  # VFR opacity slider
+        tr("location.mode.row", value=wifi_location.mode_label()),
     ]
 
 

@@ -111,6 +111,8 @@ OPENWATERS_AIS_API_KEY = os.environ.get("OPENWATERS_AIS_API_KEY", "")
 
 # --- Location (zone + home) ---
 LOCATION_HOME, ZONE_HOME, LOCATION_SOURCE = _resolve_location()
+_CONFIGURED_HOME = tuple(LOCATION_HOME)
+_CONFIGURED_SOURCE = LOCATION_SOURCE
 SEARCH_RADIUS_NM = float(os.environ.get("SEARCH_RADIUS_NM", "15"))
 ADSB_ENABLED = _bool(os.environ.get("ADSB_ENABLED", "True"))
 # Local dump1090-fa / readsb / tar1090 JSON feed (empty URL disables even if ENABLED).
@@ -245,16 +247,9 @@ def _apply_home(lat: float, lon: float, source: str | None = None) -> bool:
 
 
 def _save_location_file(lat: float, lon: float):
-    os.makedirs(os.path.dirname(LOCATION_FILE), exist_ok=True)
-    payload = {"lat": lat, "lon": lon}
-    tmp_path = LOCATION_FILE + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, indent=2)
-    os.replace(tmp_path, LOCATION_FILE)
-    try:
-        os.chmod(LOCATION_FILE, 0o666)
-    except OSError:
-        pass
+    # Share the auto-location writer's lock and cancel outstanding estimates.
+    from utilities import wifi_location
+    wifi_location.save_manual(lat, lon, path=LOCATION_FILE)
 
 
 def set_location_home(lat: float, lon: float):
@@ -276,6 +271,20 @@ def apply_location_home(lat: float, lon: float, *, source: str = "favourite") ->
     return _apply_home(lat, lon, source)
 
 
+def manual_location_home() -> tuple[float, float] | None:
+    """A real configured manual fallback, never an unconfigured zero sentinel."""
+    from utilities import wifi_location
+    data = wifi_location.read_state(LOCATION_FILE)
+    point = wifi_location.effective_point({key: data.get(key) for key in ("lat", "lon")})
+    if point is not None:
+        return point[0], point[1]
+    if LOCATION_SOURCE not in ("unset", "wifi", "ip"):
+        return float(LOCATION_HOME[0]), float(LOCATION_HOME[1])
+    if _CONFIGURED_SOURCE != "unset":
+        return _CONFIGURED_HOME
+    return None
+
+
 def master_location_home() -> tuple[float, float]:
     """Persisted reboot-default center from location.json, else current home."""
     if os.path.isfile(LOCATION_FILE):
@@ -295,7 +304,7 @@ def format_master_location() -> str:
 
 def reload_location_override() -> bool:
     """Reload location.json when changed by another process (e.g. web portal)."""
-    global _location_file_mtime
+    global _location_file_mtime, LOCATION_SOURCE
     try:
         mtime = os.path.getmtime(LOCATION_FILE) if os.path.isfile(LOCATION_FILE) else None
     except OSError:
@@ -308,13 +317,19 @@ def reload_location_override() -> bool:
     try:
         with open(LOCATION_FILE, encoding="utf-8") as fh:
             data = json.load(fh)
-        lat = float(data["lat"])
-        lon = float(data["lon"])
+        from utilities import wifi_location
+        point = wifi_location.effective_point(data)
+        if point is None:
+            _location_file_mtime = mtime
+            if isinstance(data, dict) and data.get("mode") == "manual" and LOCATION_SOURCE in ("wifi", "ip"):
+                LOCATION_SOURCE = "unset"
+            return False
+        lat, lon, source = point
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         logger.warning("Could not load saved location from %s: %s", LOCATION_FILE, exc)
         _location_file_mtime = mtime
         return False
-    changed = _apply_home(lat, lon, "portal")
+    changed = _apply_home(lat, lon, source)
     _location_file_mtime = mtime
     return changed
 
@@ -327,7 +342,10 @@ def _bootstrap_location_override():
         _location_file_mtime = os.path.getmtime(LOCATION_FILE)
         with open(LOCATION_FILE, encoding="utf-8") as fh:
             data = json.load(fh)
-        _apply_home(float(data["lat"]), float(data["lon"]), "portal")
+        from utilities import wifi_location
+        point = wifi_location.effective_point(data)
+        if point is not None:
+            _apply_home(*point)
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         logger.warning("Could not apply saved location from %s: %s", LOCATION_FILE, exc)
 
@@ -340,6 +358,9 @@ def location_configured() -> bool:
 
 
 def location_status() -> str:
+    if LOCATION_SOURCE in ("wifi", "ip"):
+        from utilities import wifi_location
+        return wifi_location.status_label()
     if not location_configured():
         return "Location not set — use web portal or /etc/flightscnr.env"
     if LOCATION_SOURCE == "portal":
@@ -374,43 +395,52 @@ def web_portal_url(hostname: str = "") -> str:
 
 
 # --- Display & units ---
-DISPLAY_WIDTH = int(os.environ.get("DISPLAY_WIDTH", "720"))
-DISPLAY_HEIGHT = int(os.environ.get("DISPLAY_HEIGHT", "720"))
+def _default_panel_side() -> int:
+    """Native square side when DISPLAY_WIDTH/HEIGHT are unset.
+
+    A 1080×1080 HDMI panel (7″ profile) must render at 1080 — a 720 buffer is
+    stretched 1.5× by SDL and looks pixelated. Anything else keeps 720.
+    ``display_profile`` is loaded by path: importing the ``display`` package
+    would pull in pygame and import this module again.
+    """
+    try:
+        import importlib.util
+
+        path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "display",
+            "round_touch",
+            "display_profile.py",
+        )
+        spec = importlib.util.spec_from_file_location("_fs_display_profile", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        override = mod._env_override()
+        profile = override or mod.detect_from_drm()
+        return 1080 if profile == mod.PROFILE_7IN else 720
+    except Exception:  # noqa: BLE001 — detection is best-effort
+        return 720
+
+
+_DEFAULT_PANEL_SIDE = _default_panel_side()
+
+
+def _panel_dimension(name: str) -> int:
+    """Env value in px; unset, empty or ``auto`` picks the detected native size."""
+    raw = os.environ.get(name, "").split("#", 1)[0].strip().lower()
+    if not raw or raw == "auto":
+        return _DEFAULT_PANEL_SIDE
+    return int(raw)
+
+
+DISPLAY_WIDTH = _panel_dimension("DISPLAY_WIDTH")
+DISPLAY_HEIGHT = _panel_dimension("DISPLAY_HEIGHT")
 DISPLAY_ROTATION = int(os.environ.get("DISPLAY_ROTATION", "90")) % 360
 if DISPLAY_ROTATION not in (0, 90, 180, 270):
     DISPLAY_ROTATION = round(DISPLAY_ROTATION / 90) * 90 % 360
 DISPLAY_FULLSCREEN = _bool(os.environ.get("DISPLAY_FULLSCREEN", "True"))
 # Flight detail: show airline logo when no aircraft photo (False = photo-only / text).
 SHOW_AIRLINE_LOGOS = _bool(os.environ.get("SHOW_AIRLINE_LOGOS", "False"))
-
-# Radar target tags: multiplier on the tag fonts and the block metrics derived
-# from them. Range-ring distance labels are deliberately unaffected.
-RADAR_TAG_FONT_SCALE_MIN = 0.5
-RADAR_TAG_FONT_SCALE_MAX = 2.0
-
-
-def _parse_tag_font_scale(raw: str) -> float:
-    """Validate RADAR_TAG_FONT_SCALE, defaulting to 1.0 (today's size)."""
-    text = (raw or "").strip()
-    if not text:
-        return 1.0
-    try:
-        value = float(text)
-    except (TypeError, ValueError):
-        logger.warning("RADAR_TAG_FONT_SCALE=%r is not a number — using 1.0", text)
-        return 1.0
-    if not RADAR_TAG_FONT_SCALE_MIN <= value <= RADAR_TAG_FONT_SCALE_MAX:
-        logger.warning(
-            "RADAR_TAG_FONT_SCALE=%s is outside %s-%s — using 1.0",
-            text,
-            RADAR_TAG_FONT_SCALE_MIN,
-            RADAR_TAG_FONT_SCALE_MAX,
-        )
-        return 1.0
-    return value
-
-
-RADAR_TAG_FONT_SCALE = _parse_tag_font_scale(os.environ.get("RADAR_TAG_FONT_SCALE", ""))
 
 # Out-of-range targets on the radar rim: dot | plane | glide. Normalized here
 # only — display.round_touch.settings.rim_target_style() reads this value as-is.
@@ -505,6 +535,16 @@ def passes_altitude_filter(alt_ft) -> bool:
     return MIN_ALTITUDE <= alt < MAX_ALTITUDE_FT
 JOURNEY_CODE_SELECTED = _require("JOURNEY_CODE_SELECTED")
 # 0 / unset: overhead keeps 7 days. Unbounded growth stalled the display loop.
+# Seconds to keep showing a stationary ground target (tower, parked vehicle)
+# the feed stops reporting for a moment. 0 turns the hold off.
+try:
+    GROUND_TARGET_HOLD_S = max(0, int(os.environ.get("GROUND_TARGET_HOLD_S", "45")))
+except ValueError:
+    GROUND_TARGET_HOLD_S = 45
+# Look up military callsign families missing from the bundled database on the
+# War Watch Intel codex (one request every few seconds at most; results are
+# cached in FLIGHTSCNR_DATA_DIR/military_callsigns_learned.json).
+MILITARY_CALLSIGN_LIVE_LOOKUP = _bool(os.environ.get("MILITARY_CALLSIGN_LIVE_LOOKUP", "True"))
 STATS_LOG_DAYS = int(os.environ.get("STATS_LOG_DAYS", "0"))
 _raw_filler = os.environ.get("JOURNEY_BLANK_FILLER", "").strip()
 JOURNEY_BLANK_FILLER = f" {_raw_filler} " if _raw_filler else " ? "

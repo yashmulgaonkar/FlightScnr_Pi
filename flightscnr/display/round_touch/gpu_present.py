@@ -29,6 +29,7 @@ frame.
 
 from __future__ import annotations
 
+import collections
 import math
 import time
 import weakref
@@ -43,7 +44,14 @@ _base_size = None
 _base_key = None
 _base_scratch = None
 _renderer_ref = None
-_textures: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# id(sprite) -> (weak reference to the sprite, its texture). A texture must be
+# released on the render thread: SDL deletes it in whichever GL context is
+# current on the calling thread, and a thread with none (the radar builds and
+# drops sprites off the render thread) frees nothing, so the driver keeps the
+# buffer for good. The weak reference only queues the id; _texture() and
+# present() drop the queued textures.
+_textures: dict = {}
+_dead_textures: collections.deque = collections.deque()
 _pixel_tex = None
 _sweep_tex = None
 _sweep_key = None
@@ -71,6 +79,7 @@ def reset() -> None:
     _base_scratch = None
     _renderer_ref = None
     _textures.clear()
+    _dead_textures.clear()
     _pixel_tex = None
     _sweep_tex = None
     _sweep_key = None
@@ -93,12 +102,28 @@ def _video():
     return video
 
 
+def _release_dead_textures() -> None:
+    """Drop the textures of sprites that are gone. Render thread only."""
+    while _dead_textures:
+        try:
+            key = _dead_textures.popleft()
+        except IndexError:
+            return
+        entry = _textures.get(key)
+        # The id may already belong to a newer sprite; that one stays.
+        if entry is not None and entry[0]() is None:
+            del _textures[key]
+
+
 def _texture(ren, sprite: pygame.Surface):
-    tex = _textures.get(sprite)
-    if tex is None:
-        tex = _video().Texture.from_surface(ren, sprite)
-        tex.blend_mode = _BLEND
-        _textures[sprite] = tex
+    _release_dead_textures()
+    key = id(sprite)
+    entry = _textures.get(key)
+    if entry is not None and entry[0]() is sprite:
+        return entry[1]
+    tex = _video().Texture.from_surface(ren, sprite)
+    tex.blend_mode = _BLEND
+    _textures[key] = (weakref.ref(sprite, lambda _ref, key=key: _dead_textures.append(key)), tex)
     return tex
 
 
@@ -195,10 +220,9 @@ def _draw_rim(ren, spec, centre) -> None:
     color, radius, width = spec
     key = (tuple(color[:3]), int(radius), int(width))
     if _rim_tex is None or _rim_key != key:
-        side = int(radius) * 2 + 4
-        ring = pygame.Surface((side, side), pygame.SRCALPHA)
-        ring.fill((0, 0, 0, 0))
-        pygame.draw.circle(ring, (*key[0], 255), (side // 2, side // 2), int(radius), int(width))
+        from display.round_touch import aa_shapes
+
+        ring = aa_shapes.rim_glow(key[0], int(radius), int(width))
         _rim_tex = _video().Texture.from_surface(ren, ring)
         _rim_tex.blend_mode = _BLEND
         _rim_key = key
@@ -348,6 +372,7 @@ def present_radar_sweep(
     if _renderer_ref is not ren:
         reset()
         _renderer_ref = ren
+    _release_dead_textures()
     debug = frame_debug.ENABLED
     if debug:
         _t = time.perf_counter()
@@ -380,8 +405,6 @@ def present_radar_sweep(
         _draw_line(ren, item, rotation, origin_off)
     for item in live_icons or ():
         _draw_sprite(ren, item, rotation, origin_off)
-    if live_rim is not None:
-        _draw_rim(ren, live_rim, (origin_off[0] + side_w // 2, origin_off[1] + side_h // 2))
     if draw_sweep:
         _draw_sweep(ren, (sweep_angle_logical - rotation) % 360.0, sweep_color, centre)
     if debug:
@@ -390,6 +413,8 @@ def present_radar_sweep(
         frame_debug.count("held_items", len(held or ()))
         _t = time.perf_counter()
     _draw_hud(ren, origin_off, rotation)
+    if live_rim is not None:
+        _draw_rim(ren, live_rim, (origin_off[0] + side_w // 2, origin_off[1] + side_h // 2))
     _draw_overlays(ren, display, origin_off, rotation)
     if debug:
         frame_debug.stage("4g_overlay", time.perf_counter() - _t)

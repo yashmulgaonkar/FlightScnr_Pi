@@ -9,6 +9,7 @@
 
 """Flight / vessel detail screen — photo header + compact text for the round display."""
 
+import logging
 import re
 
 import pygame
@@ -25,6 +26,8 @@ try:
     from config import SHOW_AIRLINE_LOGOS
 except ImportError:
     SHOW_AIRLINE_LOGOS = False
+
+logger = logging.getLogger(__name__)
 
 FOOTER_BUTTONS = ("prev", "next", "radar")
 FOOTER_EMPTY = ("radar",)
@@ -180,11 +183,49 @@ def _is_military(f: dict) -> bool:
         return False
 
 
+def _military_operator(callsign: str, f: dict | None = None) -> str:
+    """Line above a military callsign, from the War Watch Intel codex.
+
+    1. operator named by the codex ("Royal Air Force");
+    2. unit that flies this callword with this aircraft type (henney.com list,
+       "55th Wing, Offutt AFB, NE");
+    3. aircraft type unknown: the type the family is clearly flown with
+       ("Usually Boeing RC-135W Rivet Joint");
+    4. type seen in the family: its category and main country
+       ("Trainer · United States");
+    else ''.
+    """
+    f = f or {}
+    try:
+        from utilities.military_callsigns import family_label, lookup, unit_for
+
+        plane = str(f.get("plane") or "").strip()
+        plane = "" if plane == "—" else plane
+        registration = f.get("registration")
+        entry = lookup(callsign, registration=registration)
+        label = family_label(entry, plane)
+        if label and label[0] == "operator":
+            return label[1]
+        unit = unit_for(callsign, plane, registration=registration)
+        if unit:
+            return unit
+        if not label:
+            return ""
+        if label[0] == "usual":
+            return tr("flight.military_usually", type=format_aircraft_type(label[1]) or label[1])
+        _, category, country = label
+        parts = [tr(f"military.category.{category}") if category else "", country or ""]
+        return " · ".join(p for p in parts if p)
+    except Exception:
+        logger.debug("Military callsign label failed", exc_info=True)
+    return ""
+
+
 def _draw_flight_hero(surface, f: dict, y: int, band, *, military: bool, image_frac: float = 0.42) -> int:
     """Aircraft photo card with the callsign and airline over it."""
     if military:
         callsign = (f.get("callsign") or display_flight_id_for_flight(f) or "—").strip()
-        airline = ""
+        airline = _military_operator(callsign, f)
     else:
         callsign = display_flight_id_for_flight(f)
         airline = f.get("airline") or tr("flight.airline_unknown")
@@ -217,6 +258,7 @@ def _draw_flight_hero(surface, f: dict, y: int, band, *, military: bool, image_f
         focus_y=0.45,
         image_frac=image_frac,
         credit=(f.get("photo_credit") or "").strip(),
+        max_upscale=style.PHOTO_MAX_UPSCALE,
     )
 
 
@@ -238,6 +280,18 @@ def _flight_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int
     return _draw_follow_row(surface, f, y, band)
 
 
+def _vessel_art(ship_type):
+    """Icon from assets/vessels for the ship type, else the drawn silhouette."""
+    from display.round_touch import vessel_icons
+
+    kind = aa.vessel_profile_kind(ship_type)
+    size = style.px(0.5)
+    white = (255, 255, 255)
+    if ship_type in (55,):
+        kind = "law"
+    return vessel_icons.load_icon(kind, size, white) or aa.vessel_profile(size, kind if kind != "law" else "service", white)
+
+
 def _vessel_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int:
     global _follow_btn_rect
     _follow_btn_rect = None
@@ -252,10 +306,6 @@ def _vessel_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int
             from display.round_touch import flags
 
             badge = flags.load_flag_surface(iso2, theme.s(60))
-    try:
-        heading = float(f.get("heading") or 0)
-    except (TypeError, ValueError):
-        heading = 0.0
     y = style.draw_hero(
         surface,
         y,
@@ -265,7 +315,8 @@ def _vessel_body(surface, f: dict, y: int, band, hero_frac: float = 0.42) -> int
         kicker=flag,
         chips=[(category, None)] if category else [],
         badge=badge,
-        watermark=aa.ship(style.px(0.5), heading, (255, 255, 255)),
+        watermark=_vessel_art(f.get("ship_type")),
+        watermark_alpha=70,
         focus_y=0.5,
         image_frac=hero_frac,
         credit=(f.get("photo_credit") or "").strip(),

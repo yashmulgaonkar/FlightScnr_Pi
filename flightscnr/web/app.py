@@ -10,10 +10,13 @@
 
 from flask import Flask, render_template, jsonify, send_from_directory, send_file, request, redirect
 import json
+import logging
 import os
 import sys
 import time
 from io import BytesIO
+
+logger = logging.getLogger(__name__)
 
 # Ensure the parent directory is on sys.path so `config` and `utilities` resolve
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -461,6 +464,35 @@ def tracked_lookup():
     return jsonify(result)
 
 
+@app.get("/location/source/json")
+def location_source_json():
+    from utilities import wifi_location
+    data = wifi_location.status()
+    return jsonify({**data, "message": wifi_location.status_label(data)})
+
+
+@app.post("/location/source")
+def location_source_save():
+    from config import manual_location_home
+    from utilities import wifi_location
+    from i18n import tr
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get("mode") not in ("manual", "wifi"):
+        return jsonify({"ok": False}), 400
+    wifi_location.set_mode(data["mode"], fallback=manual_location_home())
+    reload_location_override()
+    return jsonify({"ok": True, "mode": data["mode"], "message": tr("location.saved")})
+
+
+@app.post("/location/refresh")
+def location_refresh():
+    from utilities import wifi_location
+    from i18n import tr
+    if not wifi_location.request_refresh():
+        return jsonify({"ok": False}), 409
+    return jsonify({"ok": True, "message": tr("location.refresh.queued")}), 202
+
+
 @app.get("/location/json")
 def location_json():
     reload_location_override()
@@ -505,7 +537,7 @@ def location_set():
 
             weather_data.notify_radar_center_changed(lat, lon)
         except Exception:
-            print("Weather/timezone refresh after location save failed")
+            logger.exception("Weather/timezone refresh after location save failed")
         try:
             from display.round_touch import settings as display_settings
 
@@ -664,7 +696,7 @@ def favourites_select():
 
             weather_data.notify_radar_center_changed(lat, lon)
         except Exception:
-            print("Weather/timezone refresh after favourite select failed")
+            logger.exception("Weather/timezone refresh after favourite select failed")
         try:
             from display.round_touch import settings as display_settings
 
@@ -1204,6 +1236,7 @@ def targets_json():
 
     return jsonify(
         {
+            "fonts": {kind: settings.radar_font_size(kind) for kind in ("callsign", "detail")},
             "categories": {
                 cat: {
                     "color": _hex(settings.target_color(cat)),
@@ -1240,6 +1273,16 @@ def targets_save():
             return None
 
     data = request.get_json(silent=True) or {}
+    fonts = data.get("fonts", {}) if isinstance(data, dict) else None
+    if not isinstance(fonts, dict):
+        return jsonify({"ok": False}), 400
+    try:
+        sizes = {kind: settings.normalise_radar_font_size(kind, fonts[kind])
+                 for kind in ("callsign", "detail") if kind in fonts}
+    except (TypeError, ValueError, OverflowError):
+        return jsonify({"ok": False}), 400
+    for kind, size in sizes.items():
+        settings.set_radar_font_size(kind, size)
     cats = data.get("categories") or {}
     for cat in settings.TARGET_CATEGORIES:
         entry = cats.get(cat) or {}
@@ -2680,6 +2723,14 @@ if __name__ == "__main__":
         from utilities.app_logging import configure_app_logging
 
         configure_app_logging()
+    except Exception:
+        pass
+    # As its own systemd unit the portal no longer inherits TZDIR from
+    # flightscnr.py; apply the same bundled-tzdata choice (idempotent).
+    try:
+        from utilities.tz_data import apply_newest_tzdata
+
+        apply_newest_tzdata()
     except Exception:
         pass
     app.run(host="0.0.0.0", port=WEB_PORT, debug=False)
