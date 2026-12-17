@@ -1195,8 +1195,9 @@ def _build_sleigh(width: int, facing_right: bool) -> pygame.Surface:
     art = _sleigh_art("side")
     if art is not None:
         height = max(1, int(width * art.get_height() / art.get_width()))
-        # The artwork has clean edges of its own: no dark outline around it.
-        out = pygame.transform.smoothscale(art, (width, height))
+        # The artwork has clean edges of its own: no dark outline, but the
+        # same soft light glow as the top-down sleigh so it reads on dark maps.
+        out = _with_halo(pygame.transform.smoothscale(art, (width, height)))
         return pygame.transform.flip(out, True, False) if facing_right else out
     return _build_drawn_sleigh(width, facing_right)
 

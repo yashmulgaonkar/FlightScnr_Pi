@@ -1030,7 +1030,11 @@ class TestCardOnTop(unittest.TestCase):
 
     def test_artwork_has_no_dark_border(self):
         img = so._build_sleigh(140, facing_right=True)
-        self.assertEqual(img.get_width(), 140)
+        # Only the soft halo's padding around the artwork, no dark rim.
+        pad = max(3, so.theme.s(4))
+        self.assertEqual(img.get_width(), 140 + 2 * pad)
+        corner = img.get_at((0, 0))
+        self.assertLess(corner.a, 40)
         art = so._sleigh_art()
         self.assertIsNotNone(art)
 
