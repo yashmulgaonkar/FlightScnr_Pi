@@ -513,14 +513,14 @@ def position_at(
                 s_in = (when - (arrive - w_in)).total_seconds() / w_in.total_seconds()
                 x, y, hdg, lat, lon = _local_state(
                     s_in, visit["in_angle"], visit["spin"], True, h, fc, rk)
-                phase, label, at_home = "arriving", "On the way to your place", False
+                phase, label, at_home = "arriving", "On the way to our house", False
             elif when < arrive + dwell:
                 # Pit stop: pinned to the exact radar centre, keeping the
                 # heading he landed with.
                 _x, _y, hdg, _la, _lo = _local_state(
                     0.999, visit["in_angle"], visit["spin"], True, h, fc, rk)
                 x, y, lat, lon = 0.0, 0.0, h[0], h[1]
-                phase, label, at_home = "delivering", "Delivering presents at your place", True
+                phase, label, at_home = "delivering", "Delivering presents at our house", True
             else:
                 s_out = 1.0 - (when - (arrive + dwell)).total_seconds() / w_out.total_seconds()
                 x, y, hdg, lat, lon = _local_state(
@@ -551,7 +551,7 @@ def position_at(
             if b_pole:
                 label = "Heading back to the North Pole"
             elif b_home:
-                label = "On the way to your place"
+                label = "On the way to our house"
             else:
                 label = f"On the way to {b_name}"
             return {
@@ -1527,15 +1527,23 @@ def card_lines(ctx: dict[str, Any] | None) -> list[str]:
         return []
     santa, times, when = ctx["santa"], ctx["times"], ctx["when"]
     lines = ["Santa"]
-    if santa is not None:
+    at_home = bool(santa is not None and santa.get("at_home"))
+    if santa is not None and not at_home:
         lines.append(santa.get("label", ""))
     if times is not None:
-        if when < times[0]:
-            lines.append(tr("santa.card.reaches", time=format_duration((times[1] - when).total_seconds())))
-        elif when < times[2]:
+        # times = (wander in, lands at the centre, wander out ends). He is
+        # only "at our house" during the pit stop itself.
+        arrive = times[1]
+        if when < arrive:
+            left = (arrive - when).total_seconds()
+            if left < 60:
+                lines.append(tr("santa.banner.almost"))
+            else:
+                lines.append(tr("santa.card.reaches", time=format_duration(left)))
+        elif when < arrive + timedelta(minutes=DWELL_MIN):
             lines.append(tr("santa.card.here"))
         else:
-            lines.append(tr("santa.card.visited", time=format_clock(times[1])))
+            lines.append(tr("santa.card.visited", time=format_clock(arrive)))
     if santa is not None and santa.get("phase") not in ("pole", "home"):
         km = _distance_from_home_km(santa)
         if km is not None and km >= 0.5:

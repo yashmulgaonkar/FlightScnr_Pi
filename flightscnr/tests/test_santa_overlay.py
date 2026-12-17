@@ -188,7 +188,7 @@ class TestHomeStop(unittest.TestCase):
         pos = so.position_at(utc(YEAR, 12, 25, 5, 30), self.RALEIGH)
         self.assertEqual(pos["phase"], "delivering")
         self.assertTrue(pos["at_home"])
-        self.assertIn("your place", pos["label"])
+        self.assertIn("our house", pos["label"])
         self.assertLess(so.haversine_km(pos["lat"], pos["lon"], *self.RALEIGH), 1.0)
 
     def test_he_pauses_then_leaves(self):
@@ -212,7 +212,7 @@ class TestHomeStop(unittest.TestCase):
     def test_on_the_way_label_before_arrival(self):
         pos = so.position_at(utc(YEAR, 12, 25, 5, 0), self.RALEIGH)
         self.assertEqual(pos["phase"], "flying")
-        self.assertEqual(pos["label"], "On the way to your place")
+        self.assertEqual(pos["label"], "On the way to our house")
         self.assertEqual(pos["near"], "Home")
 
     def test_new_york_stop_still_reached(self):
@@ -257,7 +257,7 @@ class TestHomeStop(unittest.TestCase):
             so, "_home", return_value=self.RALEIGH
         ), mock.patch.dict(os.environ, {so.FAKE_UTC_ENV: "2026-12-25T05:33:00"}):
             self.assertTrue(so.get_santa()["at_home"])
-            self.assertIn("your place", so.status_text())
+            self.assertIn("our house", so.status_text())
 
 
 class TestDraw(unittest.TestCase):
@@ -703,6 +703,17 @@ class TestCard(unittest.TestCase):
             self.assertTrue(any(line.endswith("km away") for line in before))
             self.assertTrue(any("presents delivered" in line for line in before))
             self.assertIn("At our house right now!", so.card_lines(_ctx(times[1])))
+            # Circling in over the radar he is close, but not here yet.
+            arriving = so.card_lines(_ctx(times[1] - timedelta(minutes=3)))
+            self.assertNotIn("At our house right now!", arriving)
+            self.assertIn("Reaches our house in 3 min", arriving)
+            # Wandering off afterwards: visited, not here.
+            leaving = so.card_lines(_ctx(times[1] + timedelta(minutes=so.DWELL_MIN + 1)))
+            self.assertNotIn("At our house right now!", leaving)
+            self.assertTrue(any(line.startswith("Visited our house at") for line in leaving))
+            # At the pit stop the card does not say it twice.
+            here = so.card_lines(_ctx(times[1]))
+            self.assertNotIn("Delivering presents at our house", here)
             after = so.card_lines(_ctx(times[2] + timedelta(hours=1)))
             self.assertTrue(any(line.startswith("Visited our house at") for line in after))
 
