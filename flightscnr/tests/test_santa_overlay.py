@@ -1047,5 +1047,57 @@ class TestSleighStyles(unittest.TestCase):
                                 settings._settings_snapshot(base), key)
 
 
+
+@unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset")
+class TestRehearsal(unittest.TestCase):
+    """The portal's rehearsal makes today Christmas Eve on the real clock."""
+
+    def setUp(self):
+        from datetime import date
+
+        self._old_tz = _set_tz("America/Los_Angeles")
+        self.addCleanup(_restore_tz, self._old_tz)
+        d = tempfile.mkdtemp(prefix="santa-rehearsal-")
+        p = mock.patch.object(so, "DATA_DIR", d)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(so.clear_rehearsal)
+        so.clear_rehearsal()
+        self.day = date(YEAR, 12, 16)
+
+    def test_off_by_default(self):
+        self.assertIsNone(so.rehearsal_days())
+
+    def test_today_becomes_christmas_eve_at_the_same_time_of_day(self):
+        so.write_rehearsal(self.day)
+        local = datetime(YEAR, 12, 16, 20, 15)
+        self.assertEqual(so.rehearsal_days(local), 8)
+        with mock.patch.object(so, "datetime") as dt:
+            dt.now.return_value = local
+            dt.side_effect = lambda *a, **k: datetime(*a, **k)
+            when = so.now_utc()
+        self.assertEqual(when.astimezone().replace(tzinfo=None), datetime(YEAR, 12, 24, 20, 15))
+
+    def test_tomorrow_is_christmas_then_it_ends(self):
+        so.write_rehearsal(self.day)
+        self.assertEqual(so.rehearsal_days(datetime(YEAR, 12, 17, 7, 30)), 8)
+        self.assertIsNone(so.rehearsal_days(datetime(YEAR, 12, 18, 0, 0)))
+        self.assertIsNone(so.rehearsal_days(datetime(YEAR, 12, 15, 23, 59)))
+        self.assertEqual(so.rehearsal_until(), datetime(YEAR, 12, 18))
+
+    def test_it_shows_santa_with_follow_santa_off_and_tags_the_banner(self):
+        so.write_rehearsal(self.day)
+        with mock.patch.object(settings, "show_santa", return_value=False), \
+                mock.patch.object(so, "rehearsal_days", return_value=8):
+            self.assertTrue(so._enabled())
+        ctx = _ctx(utc(YEAR, 12, 24, 22, 0))
+        ctx["rehearsal"] = True
+        with mock.patch.object(settings, "santa_bedtime", return_value=""):
+            _title, sub = so.banner_lines(ctx)
+        self.assertTrue(sub.startswith("Rehearsal"))
+        so.clear_rehearsal()
+        self.assertIsNone(so.rehearsal_days())
+
+
 if __name__ == "__main__":
     unittest.main()

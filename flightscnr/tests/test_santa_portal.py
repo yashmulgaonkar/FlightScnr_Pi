@@ -36,6 +36,8 @@ def portal(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "_disk_synced", True)
     monkeypatch.setattr(settings, "_last_reload_changed_keys", frozenset())
     monkeypatch.setattr(santa_overlay, "PREVIEW_FILE", str(tmp_path / "santa_preview.json"))
+    monkeypatch.setattr(santa_overlay, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(santa_overlay, "_rehearsal_cache", (0.0, -1.0, None))
     monkeypatch.setattr(web_app, "_wifi_portal_active", lambda: False)
     return web_app.app.test_client(), settings, santa_overlay
 
@@ -139,3 +141,16 @@ def test_sleigh_icon_round_trip_and_previews(portal):
     assert client.get("/santa/icon/rocket.png").status_code == 404
     page = client.get("/").get_data(as_text=True)
     assert 'src="/santa/icon/side.png"' in page and 'src="/santa/icon/top.png"' in page
+
+
+def test_rehearsal_on_and_off(portal):
+    client, _settings, so = portal
+    assert client.get("/santa/rehearsal").get_json()["on"] is False
+    with mock.patch("config.location_configured", return_value=True):
+        body = client.post("/santa/rehearsal", json={"on": True}).get_json()
+    assert body["on"] is True and body["text"].startswith("On until the end of")
+    assert client.get("/santa/rehearsal").get_json()["on"] is True
+    body = client.post("/santa/rehearsal", json={"on": False}).get_json()
+    assert body["on"] is False
+    with mock.patch("config.location_configured", return_value=False):
+        assert client.post("/santa/rehearsal", json={"on": True}).status_code == 400

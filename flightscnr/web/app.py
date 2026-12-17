@@ -2092,6 +2092,44 @@ def santa_icon_preview(kind: str):
     return resp
 
 
+def _santa_rehearsal_state():
+    from datetime import timedelta
+
+    from display.round_touch import santa_overlay
+
+    on = santa_overlay.rehearsal_days() is not None
+    until = santa_overlay.rehearsal_until() if on else None
+    text = ""
+    if until is not None:
+        last = until - timedelta(minutes=1)
+        text = f"On until the end of {last.strftime('%a %b')} {last.day}."
+    return {"ok": True, "on": on, "until": until.isoformat() if until else None, "text": text}
+
+
+@app.get("/santa/rehearsal")
+def santa_rehearsal_get():
+    return jsonify(_santa_rehearsal_state())
+
+
+@app.post("/santa/rehearsal")
+def santa_rehearsal_set():
+    """Rehearsal: treat today as Christmas Eve (and tomorrow as Christmas)."""
+    from config import location_configured
+    from display.round_touch import santa_overlay
+
+    data = request.get_json(silent=True) or {}
+    if not data.get("on"):
+        santa_overlay.clear_rehearsal()
+        return jsonify(_santa_rehearsal_state())
+    if not location_configured():
+        return jsonify({"ok": False, "message": "Set the radar location first: Santa visits it."}), 400
+    try:
+        santa_overlay.write_rehearsal()
+    except OSError as exc:
+        return jsonify({"ok": False, "message": f"Could not start the rehearsal: {exc}"}), 500
+    return jsonify(_santa_rehearsal_state())
+
+
 @app.get("/santa/schedule")
 def santa_schedule():
     """This year's Santa times for the portal, optionally for unsaved inputs."""

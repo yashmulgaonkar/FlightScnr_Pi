@@ -556,6 +556,12 @@
             <button class="btn btn-primary" id="btn-santa" style="margin-top:.7rem" type="button" data-i18n="portal.radar.santa.save">Save Santa settings</button>
             <div id="santa-status" class="status"></div>
             <label data-i18n="portal.radar.santa.preview.title">Try it now</label>
+            <div class="chk">
+                <label for="santa_rehearsal" data-i18n="portal.radar.santa.rehearsal.label">Rehearsal: treat today as Christmas Eve</label>
+                <span class="switch"><input id="santa_rehearsal" type="checkbox"><span class="track"></span></span>
+            </div>
+            <p class="hint" data-i18n="portal.radar.santa.rehearsal.hint">Runs the whole night on today's real clock: the countdown, the bedtime reminder, Santa arriving at your time above, and “Santa visited” tomorrow morning. Shows Santa even when Follow Santa is off and marks the banner “Rehearsal”. Turns itself off at midnight after tomorrow.</p>
+            <div id="santa-rehearsal-status" class="status"></div>
             <button class="btn btn-sm" id="btn-santa-preview" type="button" data-i18n="portal.radar.santa.preview.quick">Preview Santa's visit (3 min)</button>
             <button class="btn btn-sm" id="btn-santa-full" type="button" data-i18n="portal.radar.santa.preview.full">Full-length visit (20 min)</button>
             <button class="btn btn-sm" id="btn-santa-stop" type="button" data-i18n="portal.radar.santa.preview.stop">Stop preview</button>
@@ -4199,6 +4205,38 @@ async function santaPreview(mode) {
         showStatus("santa-preview-status", failed, true);
     }
 }
+async function loadSantaRehearsal() {
+    if (!$("santa_rehearsal")) return;
+    try {
+        const res = await fetch("/santa/rehearsal", { cache: "no-store" });
+        const data = await res.json();
+        $("santa_rehearsal").checked = !!data.on;
+        if (data.on && data.text) showStatus("santa-rehearsal-status", data.text);
+    } catch (err) { /* leave it as it is */ }
+}
+async function setSantaRehearsal(on) {
+    clearStatus("santa-rehearsal-status");
+    try {
+        const data = await jsonFetch("/santa/rehearsal", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ on }),
+        });
+        $("santa_rehearsal").checked = !!data.on;
+        showStatus("santa-rehearsal-status", data.on
+            ? (data.text || "")
+            : i18nText("portal.radar.santa.rehearsal.off", "Rehearsal off."));
+        refreshSantaSchedule();
+    } catch (e) {
+        $("santa_rehearsal").checked = !on;
+        showStatus("santa-rehearsal-status", e.message, true);
+    }
+}
+if ($("santa_rehearsal")) {
+    $("santa_rehearsal").addEventListener("change", (ev) => setSantaRehearsal(ev.target.checked));
+    loadSantaRehearsal();
+}
+
 // Shows this year's times for the arrival/start inputs, saved or not.
 async function refreshSantaSchedule() {
     const box = $("santa-schedule");

@@ -115,14 +115,100 @@ _last_repaint = 0.0
 
 
 def _enabled() -> bool:
+    """Follow Santa is on, or a rehearsal is running (it shows him either way)."""
     try:
-        return bool(settings.show_santa())
+        if settings.show_santa():
+            return True
     except Exception:
-        return False
+        pass
+    return rehearsal_days() is not None
+
+
+# --- Rehearsal: the portal can make today count as Christmas Eve. ----------
+# While on, Santa's clock is the real local time of day moved forward to Dec
+# 24 (today) and Dec 25 (tomorrow). It switches itself off at midnight after
+# tomorrow, so Santa cannot be left running in January.
+REHEARSAL_DAYS = 2
+_rehearsal_cache: tuple[float, float, Any] = (0.0, -1.0, None)  # (checked, mtime, date)
+
+
+def _rehearsal_file() -> str:
+    return os.path.join(DATA_DIR, "santa_rehearsal.json")
+
+
+def _read_rehearsal():
+    """The local date the parent made Christmas Eve, or None (cached ~1 s)."""
+    global _rehearsal_cache
+    from datetime import date
+
+    now = time.monotonic()
+    checked, mtime_seen, value = _rehearsal_cache
+    if now - checked < 1.0 and checked:
+        return value
+    path = _rehearsal_file()
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        _rehearsal_cache = (now, -1.0, None)
+        return None
+    if mtime == mtime_seen:
+        _rehearsal_cache = (now, mtime, value)
+        return value
+    value = None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            value = date.fromisoformat(str(json.load(fh)["date"]))
+    except (OSError, ValueError, TypeError, KeyError):
+        value = None
+    _rehearsal_cache = (now, mtime, value)
+    return value
+
+
+def rehearsal_days(local_now: datetime | None = None) -> int | None:
+    """Days to add to the real clock while a rehearsal runs, else None."""
+    day = _read_rehearsal()
+    if day is None:
+        return None
+    today = (local_now or datetime.now()).date()
+    if not (day <= today < day + timedelta(days=REHEARSAL_DAYS)):
+        return None  # not started yet, or over
+    return (datetime(day.year, 12, 24).date() - day).days
+
+
+def rehearsal_until(day=None) -> datetime | None:
+    """Local midnight when the rehearsal ends (naive local time), or None."""
+    day = day or _read_rehearsal()
+    if day is None:
+        return None
+    return datetime(day.year, day.month, day.day) + timedelta(days=REHEARSAL_DAYS)
+
+
+def write_rehearsal(day=None) -> None:
+    """Make ``day`` (default: today, local) Christmas Eve. Atomic."""
+    global _rehearsal_cache
+    from datetime import date
+
+    day = day or date.today()
+    path = _rehearsal_file()
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"date": day.isoformat()}, fh)
+    os.replace(tmp, path)
+    _rehearsal_cache = (0.0, -1.0, None)
+
+
+def clear_rehearsal() -> None:
+    global _rehearsal_cache
+    try:
+        os.remove(_rehearsal_file())
+    except FileNotFoundError:
+        pass
+    _rehearsal_cache = (0.0, -1.0, None)
 
 
 def now_utc() -> datetime:
-    """Current UTC time, or the FLIGHTSCNR_SANTA_FAKE_UTC override."""
+    """Current UTC time: the FLIGHTSCNR_SANTA_FAKE_UTC override, a portal
+    rehearsal (today's local time of day moved to Dec 24), or the real clock."""
     fake = (os.environ.get(FAKE_UTC_ENV) or "").strip()
     if fake:
         try:
@@ -132,6 +218,12 @@ def now_utc() -> datetime:
             return parsed.astimezone(timezone.utc)
         except ValueError:
             pass
+    local = datetime.now()
+    days = rehearsal_days(local)
+    if days:
+        # Shift the local wall clock, then convert: the time of day stays the
+        # one on the wall even across a daylight-saving change.
+        return (local + timedelta(days=days)).astimezone().astimezone(timezone.utc)
     return datetime.now(timezone.utc)
 
 
@@ -705,8 +797,9 @@ def _context() -> dict[str, Any] | None:
         schedule = (settings.santa_start(), settings.santa_arrival())
     except Exception:
         schedule = None
+    rehearsal = rehearsal_days()
     key = (enabled, home, None if req is None else tuple(req.values()),
-           os.environ.get(FAKE_UTC_ENV, ""), schedule)
+           os.environ.get(FAKE_UTC_ENV, ""), schedule, rehearsal)
     stamp, cached = _ctx_cache
     if stamp and now - stamp < 0.05 and cached is not None and cached[0] == key:
         return cached[1]
@@ -720,6 +813,7 @@ def _context() -> dict[str, Any] | None:
         if start is None or when >= start:
             ctx = {"when": when, "home": home, "preview": False}
     if ctx is not None:
+        ctx["rehearsal"] = bool(rehearsal is not None and not ctx["preview"])
         when = ctx["when"]
         ctx["santa"] = position_at(when, home)
         ctx["times"] = visit_times(when.year, home)
@@ -926,8 +1020,9 @@ def banner_lines(ctx: dict[str, Any] | None) -> tuple[str, str] | None:
     if ctx["proof"] and times is not None:
         title = tr("santa.banner.visited", time=format_clock(times[1]))
         sub = tr("santa.banner.visited_sub")
-        if ctx["preview"]:
-            sub = tr("santa.banner.preview") + "  ·  " + sub
+        tag = _banner_tag(ctx)
+        if tag:
+            sub = tag + "  ·  " + sub
         return title, sub
     if santa is None:
         return None
@@ -938,17 +1033,28 @@ def banner_lines(ctx: dict[str, Any] | None) -> tuple[str, str] | None:
     if km is not None and santa.get("phase") not in ("pole", "home"):
         where = f"{where}  ·  " + tr("santa.distance_away", distance=format_distance(km))
     if times is None or when >= times[2]:
-        return santa.get("label", ""), (tr("santa.banner.preview") if ctx["preview"] else "")
+        return santa.get("label", ""), _banner_tag(ctx)
     left = (times[1] - when).total_seconds()
     if left < 60:
         title = tr("santa.banner.almost")
     else:
         title = tr("santa.banner.countdown", time=format_duration(left))
+    tag = _banner_tag(ctx)
     if not ctx["preview"] and _bedtime_now(when):
-        return tr("santa.banner.bedtime"), tr("santa.banner.bedtime_sub", time=format_duration(left))
-    if ctx["preview"]:
-        where = tr("santa.banner.preview") + "  ·  " + where
+        sub = tr("santa.banner.bedtime_sub", time=format_duration(left))
+        return tr("santa.banner.bedtime"), (tag + "  ·  " + sub) if tag else sub
+    if tag:
+        where = tag + "  ·  " + where
     return title, where
+
+
+def _banner_tag(ctx: dict[str, Any]) -> str:
+    """'Preview' / 'Rehearsal' so a test run is never mistaken for the real night."""
+    if ctx.get("preview"):
+        return tr("santa.banner.preview")
+    if ctx.get("rehearsal"):
+        return tr("santa.banner.rehearsal")
+    return ""
 
 
 def status_text() -> str | None:
