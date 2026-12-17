@@ -2438,25 +2438,58 @@ def _stamp_label(text: str, x: float, y: float) -> None:
     _label_top = (img, rect, ("label", text))
 
 
+def _rim_pointer_layout(ang, cx, cy, max_r, label_size):
+    """Where the rim arrow and its pill go: ``(px, py, label_rect)``.
+
+    The pill sits just inside the arrow, touching it. When either would run
+    into the HUD, both slide in together along the same bearing, so the
+    arrow keeps pointing at Santa and the pill stays beside it.
+    """
+    try:
+        from display.round_touch import radar_hud
+
+        arc = radar_hud.reserved_arc()
+    except Exception:
+        arc = None
+    size = max(6, theme.s(9))
+    gap = theme.s(4)
+    w, h = label_size
+    # From the pill's centre to where the pointer's bearing leaves its edge,
+    # so that edge (not the centre) sits ``gap`` past the arrow.
+    c, sn = abs(math.cos(ang)), abs(math.sin(ang))
+    reach = min(w / (2.0 * c) if c > 1e-6 else float("inf"),
+                h / (2.0 * sn) if sn > 1e-6 else float("inf"))
+    pad = max(2, theme.s(4))
+    r0 = max_r - theme.s(6)
+    r = r0
+    step = max(2, theme.s(3))
+    while True:
+        px, py = cx + math.cos(ang) * r, cy + math.sin(ang) * r
+        d = size + gap + reach
+        rect = pygame.Rect(0, 0, w, h)
+        rect.center = (int(round(px - math.cos(ang) * d)), int(round(py - math.sin(ang) * d)))
+        arrow = pygame.Rect(int(px - size), int(py - size), 2 * size, 2 * size)
+        if arc is None or r <= r0 * 0.35 or not (
+            _hits_hud(rect, cx, cy, arc, pad) or _hits_hud(arrow, cx, cy, arc, pad)
+        ):
+            return px, py, rect
+        r -= step
+
+
 def _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, color, avoid=None) -> None:
-    global _pointer_xy
-    r = max_r - theme.s(6)
-    px, py = cx + math.cos(ang) * r, cy + math.sin(ang) * r
+    global _pointer_xy, _label_top
+    text = f"Santa · {format_distance(dist_km)}"
+    img = _label_image(text) if font is not None else None
+    px, py, label = _rim_pointer_layout(
+        ang, cx, cy, max_r, img.get_size() if img is not None else (0, 0))
     _pointer_xy = (int(px), int(py))
     size = max(6, theme.s(9))
     tip = (px + math.cos(ang) * size, py + math.sin(ang) * size)
     left = (px + math.cos(ang + 2.5) * size, py + math.sin(ang + 2.5) * size)
     right = (px + math.cos(ang - 2.5) * size, py + math.sin(ang - 2.5) * size)
     pygame.draw.polygon(surface, color, [tip, left, right])
-    if font is None:
-        return
-    text = f"Santa · {format_distance(dist_km)}"
-    img = _label_image(text)
     if img is None:
         return
-    lx = px - math.cos(ang) * (size + img.get_width() / 2 + theme.s(4))
-    ly = py - math.sin(ang) * (size + img.get_height() / 2 + theme.s(4))
-    label = img.get_rect(center=(int(lx), int(ly))).inflate(theme.s(6), theme.s(6))
-    if avoid is not None and label.colliderect(avoid):
+    if avoid is not None and label.inflate(theme.s(6), theme.s(6)).colliderect(avoid):
         return  # the banner already says how far away he is
-    _stamp_label(text, lx, ly)
+    _label_top = (img, label, ("label", text))

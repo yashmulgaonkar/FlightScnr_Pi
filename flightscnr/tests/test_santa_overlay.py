@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import tempfile
@@ -1584,6 +1585,48 @@ class TestAfterMidnightTimes(unittest.TestCase):
             self.assertTrue(ctx["hidden"])  # before the 01:25 start
             title, _sub = so.banner_lines(ctx)
         self.assertEqual(title, "Santa is getting close, time for bed!")
+
+
+
+class TestRimPointerLabel(unittest.TestCase):
+    """The 'Santa · 106 mi' pill stays beside its rim arrow, clear of the HUD."""
+
+    def setUp(self):
+        import pygame
+
+        pygame.init()
+        pygame.font.init()
+        self.cx, self.cy = so.theme.CENTER_X, so.theme.CENTER_Y
+        self.max_r = so.theme.VISIBLE_RADIUS - so.theme.s(2)
+        # A HUD pill across the top of the dial, like the real one.
+        R = so.theme.VISIBLE_RADIUS
+        self.arc = (-math.pi / 2, 0.75, R - so.theme.s(40), so.theme.s(70))
+        self.size = (so.theme.s(150), so.theme.s(30))
+
+    def _gap(self, px, py, rect):
+        """Distance from the arrow to the nearest edge of the pill."""
+        nx = min(max(px, rect.left), rect.right)
+        ny = min(max(py, rect.top), rect.bottom)
+        return math.hypot(px - nx, py - ny)
+
+    def test_pill_touches_its_arrow_on_a_diagonal(self):
+        with mock.patch("display.round_touch.radar_hud.reserved_arc", return_value=None):
+            for deg in (-150, -115, -30, 20, 135):
+                ang = math.radians(deg)
+                px, py, rect = so._rim_pointer_layout(ang, self.cx, self.cy, self.max_r, self.size)
+                self.assertLessEqual(self._gap(px, py, rect), so.theme.s(9) + so.theme.s(4) + 2, deg)
+                # The arrow stays out at the rim.
+                self.assertGreater(math.hypot(px - self.cx, py - self.cy), self.max_r - so.theme.s(8))
+
+    def test_under_the_hud_both_slide_in_together(self):
+        ang = math.radians(-115)  # top left, under the HUD pill
+        with mock.patch("display.round_touch.radar_hud.reserved_arc", return_value=self.arc):
+            px, py, rect = so._rim_pointer_layout(ang, self.cx, self.cy, self.max_r, self.size)
+        pad = max(2, so.theme.s(4))
+        self.assertFalse(so._hits_hud(rect, self.cx, self.cy, self.arc, pad))
+        self.assertLessEqual(self._gap(px, py, rect), so.theme.s(9) + so.theme.s(4) + 2)
+        # Still on the same bearing.
+        self.assertAlmostEqual(math.atan2(py - self.cy, px - self.cx), ang, places=2)
 
 
 if __name__ == "__main__":
