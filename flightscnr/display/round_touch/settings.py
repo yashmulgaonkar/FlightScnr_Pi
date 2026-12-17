@@ -464,6 +464,8 @@ _defaults = {
     "santa_kids": "",
     "santa_snow": True,
     "santa_festive": True,
+    "santa_bells_volume": 80,
+    "santa_hohoho_volume": 80,
     "show_restricted_airspace": False,
     # FAA temporary flight restrictions (US).
     "show_tfrs": False,
@@ -1500,6 +1502,8 @@ def _settings_snapshot(state: dict) -> tuple:
         str(state.get("santa_kids", "")),
         bool(state.get("santa_snow", True)),
         bool(state.get("santa_festive", True)),
+        clamp_sfx_volume(state.get("santa_bells_volume", 80)),
+        clamp_sfx_volume(state.get("santa_hohoho_volume", 80)),
         bool(state.get("show_restricted_airspace")),
         bool(state.get("show_tfrs")),
         state.get("show_airport_centerlines"),
@@ -2545,6 +2549,29 @@ def set_santa_flag(key: str, enabled: bool) -> None:
         raise ValueError(f"Unknown Santa option: {key}")
     _state[key] = bool(enabled)
     _save(_state)
+
+
+SANTA_SOUNDS = ("bells", "hohoho")
+
+
+def santa_sound_volume(sound: str) -> int:
+    """Volume (%) for Santa's sleigh bells or 'Ho ho ho'."""
+    if sound not in SANTA_SOUNDS:
+        raise ValueError(f"Santa sound must be one of: {', '.join(SANTA_SOUNDS)}")
+    return clamp_sfx_volume(_state.get(f"santa_{sound}_volume", 80))
+
+
+def set_santa_sound_volume(sound: str, value) -> int:
+    if sound not in SANTA_SOUNDS:
+        raise ValueError(f"Santa sound must be one of: {', '.join(SANTA_SOUNDS)}")
+    try:
+        float(value)
+    except (TypeError, ValueError):
+        raise ValueError("Volume must be a number") from None
+    vol = clamp_sfx_volume(value)
+    _state[f"santa_{sound}_volume"] = vol
+    _save(_state)
+    return vol
 
 
 def normalise_santa_kids(value) -> str:

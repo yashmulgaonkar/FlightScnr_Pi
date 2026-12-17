@@ -178,3 +178,50 @@ def test_portal_has_the_holiday_controls():
     html = (ROOT / "web" / "templates" / "index.html").read_text(encoding="utf-8")
     for el in ('id="santa_kids"', 'id="santa_sounds"', 'id="santa_snow"', 'id="santa_festive"'):
         assert el in html
+
+
+def test_santa_sound_volumes_round_trip(portal):
+    client, settings, _so = portal
+    body = client.get("/radar/json").get_json()
+    assert body["santa_bells_volume"] == 80
+    assert body["santa_hohoho_volume"] == 80
+    assert client.post("/radar", json={"santa_bells_volume": 35, "santa_hohoho_volume": 120}).status_code == 200
+    assert settings.santa_sound_volume("bells") == 35
+    assert settings.santa_sound_volume("hohoho") == 100  # clamped
+    assert client.post("/radar", json={"santa_bells_volume": "loud"}).status_code == 400
+
+
+@pytest.mark.parametrize("sound", ["bells", "hohoho"])
+def test_santa_sound_preview_plays_and_saves_volume(portal, sound):
+    client, settings, so = portal
+    with mock.patch.object(so, "_play_sound") as play:
+        resp = client.post("/santa/sound-preview", json={"sound": sound, "volume": 42})
+    assert resp.status_code == 200
+    assert resp.get_json()["volume"] == 42
+    assert settings.santa_sound_volume(sound) == 42
+    play.assert_called_once()
+    assert play.call_args.args[1] == sound
+    assert play.call_args.kwargs["respect_off_hours"] is False
+
+
+def test_santa_sound_preview_rejects_unknown(portal):
+    client, _settings, _so = portal
+    assert client.post("/santa/sound-preview", json={"sound": "moo"}).status_code == 400
+
+
+def test_santa_sounds_play_at_their_own_volume(portal):
+    _client, settings, so = portal
+    from display.round_touch import alert_sounds
+
+    settings.set_santa_sound_volume("hohoho", 30)
+    with mock.patch.object(alert_sounds, "_play") as play:
+        so._play_sound("/x/ho.mp3", "hohoho")
+    assert play.call_args.kwargs["volume_pct"] == 30
+    assert play.call_args.kwargs["respect_off_hours"] is True
+
+
+def test_portal_has_santa_sound_previews():
+    html = (ROOT / "web" / "templates" / "index.html").read_text(encoding="utf-8")
+    for el in ('id="santa_bells_volume"', 'id="santa_hohoho_volume"',
+               'id="btn-santa-bells-preview"', 'id="btn-santa-hohoho-preview"'):
+        assert el in html

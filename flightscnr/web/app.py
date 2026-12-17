@@ -1679,6 +1679,8 @@ def radar_json():
             "santa_sounds": settings.santa_sounds(),
             "santa_snow": settings.santa_snow(),
             "santa_festive": settings.santa_festive(),
+            "santa_bells_volume": settings.santa_sound_volume("bells"),
+            "santa_hohoho_volume": settings.santa_sound_volume("hohoho"),
             "show_restricted_airspace": settings.show_restricted_airspace(),
             "show_tfrs": settings.show_tfrs(),
             "show_airport_centerlines": settings.show_airport_centerlines(),
@@ -1964,6 +1966,12 @@ def radar_save():
     for santa_flag in ("santa_sounds", "santa_snow", "santa_festive"):
         if santa_flag in data:
             settings.set_santa_flag(santa_flag, bool(data.get(santa_flag)))
+    for santa_sound in settings.SANTA_SOUNDS:
+        if f"santa_{santa_sound}_volume" in data:
+            try:
+                settings.set_santa_sound_volume(santa_sound, data.get(f"santa_{santa_sound}_volume"))
+            except ValueError as exc:
+                return jsonify({"message": str(exc)}), 400
     if "santa_arrival" in data or "santa_start" in data:
         from display.round_touch import santa_overlay
 
@@ -2116,6 +2124,24 @@ def _santa_rehearsal_state():
         last = until - timedelta(minutes=1)
         text = f"On until the end of {last.strftime('%a %b')} {last.day}."
     return {"ok": True, "on": on, "until": until.isoformat() if until else None, "text": text}
+
+
+@app.post("/santa/sound-preview")
+def santa_sound_preview():
+    """Play Santa's sleigh bells or 'Ho ho ho' once, saving the volume sent."""
+    from display.round_touch import santa_overlay, settings
+
+    data = request.get_json(silent=True) or {}
+    sound = str(data.get("sound") or "")
+    if sound not in settings.SANTA_SOUNDS:
+        return jsonify({"message": "sound must be bells or hohoho"}), 400
+    if "volume" in data:
+        try:
+            settings.set_santa_sound_volume(sound, data.get("volume"))
+        except ValueError as exc:
+            return jsonify({"message": str(exc)}), 400
+    santa_overlay.play_sound_preview(sound)
+    return jsonify({"ok": True, "sound": sound, "volume": settings.santa_sound_volume(sound)})
 
 
 @app.get("/santa/rehearsal")

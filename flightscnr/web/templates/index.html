@@ -562,6 +562,17 @@
             </div>
             <p class="hint" data-i18n="portal.radar.santa.sounds.hint">Sleigh bells as Santa flies onto the radar and “Ho ho ho, Merry Christmas” when he lands at its centre. Follows the device volume and stays quiet during off hours.</p>
             <div class="chk">
+                <label for="santa_bells_volume"><span data-i18n="portal.radar.santa.bells.label">Sleigh bells volume</span> <span id="santa_bells_volume_label">80%</span></label>
+                <button class="btn btn-sm" id="btn-santa-bells-preview" type="button" data-i18n="portal.radar.santa.sound.preview">Preview</button>
+            </div>
+            <input id="santa_bells_volume" type="range" min="0" max="100" step="1" value="80">
+            <div class="chk">
+                <label for="santa_hohoho_volume"><span data-i18n="portal.radar.santa.hohoho.label">“Ho ho ho” volume</span> <span id="santa_hohoho_volume_label">80%</span></label>
+                <button class="btn btn-sm" id="btn-santa-hohoho-preview" type="button" data-i18n="portal.radar.santa.sound.preview">Preview</button>
+            </div>
+            <input id="santa_hohoho_volume" type="range" min="0" max="100" step="1" value="80">
+            <div id="santa-sound-status" class="status"></div>
+            <div class="chk">
                 <label for="santa_snow" data-i18n="portal.radar.santa.snow.label">Gentle snowfall</label>
                 <span class="switch"><input id="santa_snow" type="checkbox" checked><span class="track"></span></span>
             </div>
@@ -2015,6 +2026,12 @@ async function loadAll() {
         if ($("santa_kids")) $("santa_kids").value = r.santa_kids || "";
         ["santa_sounds", "santa_snow", "santa_festive"].forEach((k) => {
             if ($(k)) $(k).checked = r[k] !== false;
+        });
+        ["bells", "hohoho"].forEach((snd) => {
+            const el = $(`santa_${snd}_volume`);
+            if (!el) return;
+            el.value = String(r[`santa_${snd}_volume`] ?? 80);
+            syncSantaVolumeLabel(snd);
         });
         document.querySelectorAll('input[name="santa_icon"]').forEach((el) => {
             el.checked = el.value === (r.santa_icon || "side");
@@ -4294,6 +4311,8 @@ async function saveSanta() {
                 santa_sounds: $("santa_sounds").checked,
                 santa_snow: $("santa_snow").checked,
                 santa_festive: $("santa_festive").checked,
+                santa_bells_volume: Number($("santa_bells_volume").value),
+                santa_hohoho_volume: Number($("santa_hohoho_volume").value),
             }),
         });
         showStatus("santa-status", i18nText("portal.radar.santa.saved", "Santa settings saved."));
@@ -4303,6 +4322,30 @@ async function saveSanta() {
     }
 }
 if ($("btn-santa")) $("btn-santa").addEventListener("click", saveSanta);
+function syncSantaVolumeLabel(snd) {
+    const el = $(`santa_${snd}_volume`);
+    const lab = $(`santa_${snd}_volume_label`);
+    if (el && lab) lab.textContent = `${el.value}%`;
+}
+["bells", "hohoho"].forEach((snd) => {
+    const el = $(`santa_${snd}_volume`);
+    if (el) el.addEventListener("input", () => syncSantaVolumeLabel(snd));
+    const btn = $(`btn-santa-${snd}-preview`);
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+        clearStatus("santa-sound-status");
+        try {
+            await jsonFetch("/santa/sound-preview", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sound: snd, volume: Number(el ? el.value : 80) }),
+            });
+            showStatus("santa-sound-status", i18nText("portal.radar.santa.sound.playing", "Playing on the display's speaker."));
+        } catch (e) {
+            showStatus("santa-sound-status", e.message, true);
+        }
+    });
+});
 if ($("show_santa")) $("show_santa").addEventListener("change", (ev) => {
     const dlg = $("santa-joke-dialog");
     if (ev.target.checked && dlg && typeof dlg.showModal === "function") dlg.showModal();

@@ -1607,13 +1607,31 @@ def poll_sounds() -> str | None:
     return sound
 
 
-def _play_sound(path: str, name: str) -> None:
+def _sound_volume(name: str) -> int:
+    try:
+        return settings.santa_sound_volume(name)
+    except Exception:
+        return SOUND_VOLUME_PCT
+
+
+def _play_sound(path: str, name: str, *, respect_off_hours: bool = True) -> None:
     try:
         from display.round_touch import alert_sounds
 
-        alert_sounds._play(path, volume_pct=SOUND_VOLUME_PCT, thread_name=f"sfx-santa-{name}")
+        alert_sounds._play(
+            path, volume_pct=_sound_volume(name), thread_name=f"sfx-santa-{name}",
+            respect_off_hours=respect_off_hours,
+        )
     except Exception:
         pass
+
+
+def play_sound_preview(name: str) -> None:
+    """Portal Preview button: play one of Santa's sounds now, at its volume."""
+    path = {"bells": SLEIGHBELLS_PATH, "hohoho": HOHOHO_PATH}.get(name)
+    if path is None:
+        raise ValueError(f"Unknown Santa sound: {name}")
+    _play_sound(os.path.normpath(path), name, respect_off_hours=False)
 
 
 # Candy-cane range rings and a red / green beam on Christmas Eve.

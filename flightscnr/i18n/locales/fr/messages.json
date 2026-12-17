@@ -1242,5 +1242,9 @@
   "portal.radar.santa.snow.label": "Gentle snowfall",
   "portal.radar.santa.snow.hint": "A few slow snowflakes drift over the radar on Christmas Eve from 4:00 PM until 6:00 AM.",
   "portal.radar.santa.festive.label": "Festive radar",
-  "portal.radar.santa.festive.hint": "On Dec 24-25 the sweep turns red and green and the range rings become candy canes."
+  "portal.radar.santa.festive.hint": "On Dec 24-25 the sweep turns red and green and the range rings become candy canes.",
+  "portal.radar.santa.bells.label": "Sleigh bells volume",
+  "portal.radar.santa.hohoho.label": "“Ho ho ho” volume",
+  "portal.radar.santa.sound.preview": "Preview",
+  "portal.radar.santa.sound.playing": "Playing on the display's speaker."
 }
