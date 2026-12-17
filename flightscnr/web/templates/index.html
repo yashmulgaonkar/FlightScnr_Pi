@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title data-i18n="portal.page.title">FlightScnrPi Settings</title>
     <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+    <link rel="stylesheet" href="/static/wifi_picker.css">
     <style>
         :root{--bg:#0a0a0a;--card:#141414;--card2:#1c1c1c;--line:#333;--text:#ececec;
         --muted:#9a9a9a;--accent:#1a9c3c;--accent2:#22c24c;--field:#1e1e1e;--fline:#3a3a3a;--link:#cfcfcf;}
@@ -16,7 +17,29 @@
         .logo{width:2.1rem;height:2.1rem;flex:none;display:block;object-fit:contain;}
         h1{font-size:1.3rem;margin:0;}
         .subtitle{color:var(--muted);font-size:.85rem;margin:.15rem 0 1.1rem;}
-        .card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 .9rem;overflow:hidden;}
+        .card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 .9rem;overflow:hidden;overflow:clip;}
+        /* An open section keeps its title in view while you scroll through it. */
+        .card[open]>summary{position:sticky;top:0;z-index:20;background:var(--card);
+        box-shadow:0 1px 0 var(--line),0 6px 10px -8px rgba(0,0,0,.8);}
+        .card .card[open]>summary{position:static;box-shadow:none;}
+        /* ...and its Save button (with the save status) at the bottom. */
+        .save-bar{position:sticky;bottom:0;z-index:15;margin:.7rem -1rem 0;padding:.6rem 1rem .7rem;
+        background:var(--card);box-shadow:0 -1px 0 var(--line),0 -8px 12px -8px rgba(0,0,0,.85);}
+        .save-bar>.btn,.save-bar>.track-row>.btn{margin-top:0 !important;}
+        .save-bar>.track-row{margin-top:0 !important;}
+        .save-bar .status{margin-top:.45rem;}
+        .social-title{text-align:center;margin:1.1rem 0 0;font-size:.85rem;font-weight:600;letter-spacing:.04em;color:var(--muted,#9aa4b2);}
+        .social{display:flex;justify-content:center;gap:.9rem;margin:.5rem 0 .3rem;}
+        .social-btn{width:2.9rem;height:2.9rem;border-radius:50%;display:grid;place-items:center;
+        background:var(--card2);border:1px solid var(--fline);color:#fff;text-decoration:none;}
+        .social-btn:hover{border-color:var(--accent2);}
+        .social-btn svg{width:1.35rem;height:1.35rem;}
+        .social-btn.ig{background:radial-gradient(circle at 30% 107%,#fdf497 0%,#fd5949 45%,#d6249f 60%,#285aeb 90%);border-color:transparent;}
+        .social-btn.x{background:#000;border-color:#444;}
+        .bmac-wrap{display:flex;justify-content:center;margin:.75rem 0 .3rem;}
+        .bmac{display:inline-block;line-height:0;border-radius:.55rem;}
+        .bmac img{height:2.6rem;width:auto;border-radius:.55rem;}
+        .bmac:hover{filter:brightness(1.05);transform:translateY(-1px);}
         .card>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:.6rem;
         padding:.85rem 1rem;font-weight:600;font-size:.98rem;user-select:none;}
         .card>summary::-webkit-details-marker{display:none;}
@@ -1277,6 +1300,14 @@
         </div>
     </details>
 
+    <details class="card wifi-card" id="wifi-card">
+        <summary><span class="ico">&#128246;</span><span data-i18n="portal.section.wifi.title">Wi-Fi</span><span class="sum" id="wifi-card-sum"></span><span class="chev">&#9656;</span></summary>
+        <div class="body">
+            <div class="wifi-picker" id="wifi-picker"></div>
+            <p class="hint" data-i18n="portal.wifi.hint">The display can only be on one Wi-Fi network at a time. Once it switches, this page only opens from phones and computers on the new network, so join that network too. If the display can't connect, it goes back to the network it was on.</p>
+        </div>
+    </details>
+
     <details class="card system-card">
         <summary><span class="ico">&#9881;</span><span data-i18n="portal.section.system.title">System</span><span class="sum" data-i18n="portal.section.system.summary">power, Wi-Fi</span><span class="chev">&#9656;</span></summary>
         <div class="body">
@@ -1348,6 +1379,20 @@
 
 
     <p class="wifi-note" data-i18n="portal.footer.wifi">First-time Wi-Fi uses the on-device QR setup hotspot when no network is configured. Automatic hotspot after a lost link can be changed under System.</p>
+    <p class="social-title" data-i18n="portal.social.title">Share FlightScnr Pi</p>
+    <div class="social">
+        <a class="social-btn ig" id="social-instagram" data-app="instagram" href="https://www.instagram.com/" aria-label="Share on Instagram" title="Share on Instagram">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.3" cy="6.7" r="1.3" fill="currentColor"/></svg>
+        </a>
+        <a class="social-btn x" id="social-x" data-app="x" href="https://x.com/" aria-label="Share on X (Twitter)" title="Share on X (Twitter)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+        </a>
+    </div>
+    <div class="bmac-wrap">
+        <a class="bmac" id="bmac" href="https://buymeacoffee.com/yashmulgaonkar" target="_blank" rel="noopener" title="Buy me a coffee" aria-label="Buy me a coffee">
+            <img src="/static/bmac.png" alt="Buy me a coffee" width="545" height="153">
+        </a>
+    </div>
     <p class="foot">
         <a href="/stats">Statistics</a> ·
         <a href="/closest">Closest map</a> ·
@@ -1356,6 +1401,7 @@
     </p>
 </div>
 
+<script src="/static/wifi_picker.js"></script>
 <script>
 let pendingCallsign = "";
 // Renderer the display is configured for (cpu | gpu). Changing it needs an
@@ -5333,6 +5379,83 @@ document.addEventListener("DOMContentLoaded", () => {
                     "portal.runtime.save_failed",
                     "Save failed."
                 );
+            }
+        });
+    })();
+
+    // Sticky Save: each section's main Save button (and its status line)
+    // rides along at the bottom of the screen while the section is open.
+    (function stickySaveBars() {
+        const ids = [
+            "btn-language-region", "btn-radar", "btn-santa", "btn-dump1090",
+            "btn-route-source-order", "btn-position-sources", "btn-alerts",
+            "btn-save-reload", "btn-save-lofi", "btn-offhours", "btn-targets",
+            "btn-weather", "btn-atc-save", "btn-keys-save",
+        ];
+        ids.forEach((id) => {
+            const btn = document.getElementById(id);
+            const body = btn && btn.closest(".card > .body");
+            if (!body) return;
+            let block = btn;
+            while (block.parentElement && block.parentElement !== body) block = block.parentElement;
+            if (block.parentElement !== body) return;
+            const bar = document.createElement("div");
+            bar.className = "save-bar";
+            body.insertBefore(bar, block);
+            bar.appendChild(block);
+            for (let sib = bar.nextElementSibling; sib; sib = sib.nextElementSibling) {
+                if (sib.classList.contains("status")) { bar.appendChild(sib); break; }
+                if (sib.matches("details, .save-bar")) break;
+            }
+        });
+        // Closing a section from its stuck title: bring its top back into view.
+        document.querySelectorAll("details.card").forEach((d) => {
+            d.addEventListener("toggle", () => {
+                if (!d.open && d.getBoundingClientRect().top < 0) d.scrollIntoView({ block: "start" });
+            });
+        });
+    })();
+
+    // Wi-Fi section: the picker loads (and scans) the first time it is opened.
+    (function wifiSection() {
+        const card = document.getElementById("wifi-card");
+        const root = document.getElementById("wifi-picker");
+        if (!card || !root || !window.WifiPicker) return;
+        let mounted = false;
+        card.addEventListener("toggle", () => {
+            if (!card.open || mounted) return;
+            mounted = true;
+            WifiPicker.mount(root, {
+                t: (key, fallback) => i18nText(key, fallback),
+                onCurrent: (ssid) => {
+                    const sum = document.getElementById("wifi-card-sum");
+                    if (sum) sum.textContent = ssid || "";
+                },
+            });
+        });
+    })();
+
+    // Social buttons open the Instagram / X apps when installed. iPhone:
+    // plain https links are universal links the apps claim. Android: an
+    // intent link with the website as fallback. Computers: a new tab.
+    (function socialLinks() {
+        const ua = navigator.userAgent || "";
+        const android = /Android/i.test(ua);
+        const ios = /iPhone|iPad|iPod/i.test(ua) ||
+            (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        const apps = {
+            instagram: { pkg: "com.instagram.android", path: "www.instagram.com/" },
+            x: { pkg: "com.twitter.android", path: "x.com/" },
+        };
+        document.querySelectorAll(".social-btn[data-app]").forEach((a) => {
+            const app = apps[a.dataset.app];
+            if (!app) return;
+            if (android) {
+                a.href = "intent://" + app.path + "#Intent;scheme=https;package=" + app.pkg +
+                    ";S.browser_fallback_url=" + encodeURIComponent(a.href) + ";end";
+            } else if (!ios) {
+                a.target = "_blank";
+                a.rel = "noopener";
             }
         });
     })();

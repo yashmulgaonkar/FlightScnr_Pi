@@ -1210,34 +1210,67 @@ def try_saved_wifi(*, timeout_s: float | None = None) -> tuple[bool, str]:
             _try_saved_busy = False
 
 
+def _split_terse(line: str) -> list[str]:
+    """Split one ``nmcli -t`` line on unescaped colons (SSIDs may hold ``\\:``)."""
+    parts: list[str] = []
+    cur: list[str] = []
+    esc = False
+    for ch in line:
+        if esc:
+            cur.append(ch)
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    return parts
+
+
+def _secured(security: str) -> bool:
+    sec = (security or "").strip()
+    return bool(sec) and sec != "--"
+
+
 def list_wifi_networks(*, rescan: bool = True) -> list[dict]:
-    """Scan nearby SSIDs for the captive portal picker."""
-    args = ["-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list"]
+    """Scan nearby SSIDs: ``[{ssid, signal, security, secured, in_use}]``,
+    strongest first, one row per SSID (our setup hotspot left out)."""
+    args = ["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"]
     if rescan:
         args.extend(["--rescan", "yes"])
     proc = _nmcli(*args, timeout=45.0)
     if proc.returncode != 0:
         _set_error((proc.stderr or "Wi-Fi scan failed").strip())
         return []
-    seen: set[str] = set()
-    rows: list[dict] = []
+    by_ssid: dict[str, dict] = {}
     for line in (proc.stdout or "").splitlines():
-        parts = line.split(":")
-        if len(parts) < 2:
+        parts = _split_terse(line)
+        if len(parts) < 3:
             continue
-        ssid = parts[0].strip()
-        if not ssid or ssid in seen:
+        in_use = parts[0].strip() == "*"
+        ssid = parts[1].strip()
+        if not ssid or ssid.startswith(AP_SSID_PREFIX):
             continue
-        # Skip our own setup SSID.
-        if ssid.startswith(AP_SSID_PREFIX):
-            continue
-        seen.add(ssid)
         try:
-            signal = int(parts[1])
+            signal = int(parts[2])
         except ValueError:
             signal = 0
-        security = parts[2] if len(parts) > 2 else ""
-        rows.append({"ssid": ssid, "signal": signal, "security": security})
+        security = parts[3].strip() if len(parts) > 3 else ""
+        row = by_ssid.get(ssid)
+        if row is None:
+            by_ssid[ssid] = {
+                "ssid": ssid, "signal": signal, "security": security,
+                "secured": _secured(security), "in_use": in_use,
+            }
+        else:
+            # Several access points share a name: keep the best signal.
+            if signal > row["signal"]:
+                row.update(signal=signal, security=security, secured=_secured(security))
+            row["in_use"] = row["in_use"] or in_use
+    rows = list(by_ssid.values())
     rows.sort(key=lambda r: (-r["signal"], r["ssid"].lower()))
     return rows
 
@@ -1363,3 +1396,283 @@ def connect_to_wifi(ssid: str, password: str = "") -> tuple[bool, str]:
 def portal_ready() -> bool:
     """True when the captive portal should intercept / serve Wi-Fi UI."""
     return setup_mode_active() or needs_wifi_setup()
+
+
+# --- Portal Wi-Fi picker: current network, Known Networks, Other Networks. ---
+#
+# The main portal (not only the setup hotspot page) can switch networks. A
+# switch runs in the background, because the phone may lose the portal the
+# moment the Pi moves to another network; a failed switch goes back to the
+# network it was on.
+
+PROFILE_PREFIX = "flightscnr-"
+_job_lock = threading.Lock()
+_job: dict = {"state": "idle", "ssid": "", "message": "", "at": 0.0}
+
+
+def known_wifi_profiles() -> list[dict]:
+    """Saved client Wi-Fi profiles: ``[{name, ssid, active}]`` (no hotspot)."""
+    proc = _nmcli("-t", "-f", "NAME,TYPE,DEVICE,ACTIVE", "connection", "show")
+    if proc.returncode != 0:
+        return []
+    out: list[dict] = []
+    for line in (proc.stdout or "").splitlines():
+        parts = _split_terse(line)
+        if len(parts) < 2:
+            continue
+        name, ctype = parts[0], parts[1]
+        if ctype not in ("802-11-wireless", "wifi") or name == AP_CONNECTION_NAME:
+            continue
+        active = len(parts) > 3 and parts[3].strip() == "yes"
+        info = _nmcli("-g", "802-11-wireless.mode,802-11-wireless.ssid", "connection", "show", name)
+        vals = [v.replace("\\:", ":") for v in (info.stdout or "").splitlines()]
+        mode = (vals[0] if vals else "").strip().lower()
+        if mode in ("ap", "adhoc"):
+            continue
+        ssid = (vals[1] if len(vals) > 1 else "").strip() or name
+        out.append({"name": name, "ssid": ssid, "active": active})
+    return out
+
+
+def _preferred_profile(profiles: list[dict]) -> str:
+    """The profile to bring up for an SSID: the active one, ours, else the first."""
+    for p in profiles:
+        if p["active"]:
+            return p["name"]
+    for p in profiles:
+        if p["name"].startswith(PROFILE_PREFIX):
+            return p["name"]
+    return profiles[0]["name"]
+
+
+def known_wifi_networks(scan: list[dict] | None = None, profiles: list[dict] | None = None) -> list[dict]:
+    """Saved networks, one per SSID, like a phone's Known Networks list:
+    ``[{ssid, profile, profiles, active, in_range, signal, secured}]``."""
+    profiles = known_wifi_profiles() if profiles is None else profiles
+    seen = {r["ssid"]: r for r in (scan or [])}
+    groups: dict[str, list[dict]] = {}
+    for p in profiles:
+        groups.setdefault(p["ssid"], []).append(p)
+    rows = []
+    for ssid, plist in groups.items():
+        near = seen.get(ssid)
+        rows.append({
+            "ssid": ssid,
+            "profile": _preferred_profile(plist),
+            "profiles": [p["name"] for p in plist],
+            "active": any(p["active"] for p in plist),
+            "in_range": near is not None,
+            "signal": near["signal"] if near else 0,
+            "secured": near["secured"] if near else True,
+        })
+    rows.sort(key=lambda r: (not r["active"], not r["in_range"], -r["signal"], r["ssid"].lower()))
+    return rows
+
+
+def job_state() -> dict:
+    with _job_lock:
+        return dict(_job)
+
+
+def _set_job(state: str, ssid: str, message: str) -> None:
+    with _job_lock:
+        _job.update(state=state, ssid=ssid, message=message, at=time.time())
+
+
+def wifi_overview(*, rescan: bool = False) -> dict:
+    """Everything the portal's Wi-Fi picker shows."""
+    scan = list_wifi_networks(rescan=rescan)
+    profiles = known_wifi_profiles()
+    known = known_wifi_networks(scan, profiles)
+    known_ssids = {k["ssid"] for k in known}
+    current = None
+    for row in scan:
+        if row["in_use"]:
+            current = {"ssid": row["ssid"], "signal": row["signal"], "secured": row["secured"]}
+            break
+    if current is None:
+        for k in known:
+            if k["active"]:
+                current = {"ssid": k["ssid"], "signal": k["signal"], "secured": k["secured"]}
+                break
+    return {
+        "setup_mode": setup_mode_active(),
+        "current": current,
+        "known": known,
+        "others": [r for r in scan if r["ssid"] not in known_ssids],
+        "ethernet": ethernet_up(),
+        "job": job_state(),
+    }
+
+
+def validate_wifi_join(ssid: str, password: str) -> str | None:
+    """An error message for impossible input, else None."""
+    ssid = (ssid or "").strip()
+    if not ssid:
+        return "Choose or type a network name"
+    if len(ssid.encode("utf-8")) > 32:
+        return "Network names are at most 32 bytes"
+    if password and not (8 <= len(password) <= 63 or re.fullmatch(r"[0-9A-Fa-f]{64}", password)):
+        return "Wi-Fi passwords are 8 to 63 characters"
+    return None
+
+
+def _active_wifi_profile() -> str:
+    for p in known_wifi_profiles():
+        if p["active"]:
+            return p["name"]
+    return ""
+
+
+def _wait_ip(timeout_s: float = 20.0) -> bool:
+    end = time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        invalidate_link_probe()
+        if active_client_wifi():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def _fall_back(previous: str) -> None:
+    if previous:
+        with _radio_lock():
+            _nmcli("connection", "up", previous, timeout=60.0)
+
+
+def switch_wifi(ssid: str, password: str = "", *, profile: str | None = None) -> tuple[bool, str]:
+    """Move the Pi to another network while it is online (not in setup mode).
+
+    ``profile`` joins a saved network; otherwise a new profile is made from
+    ``ssid`` / ``password``. On failure the Pi goes back to the network it
+    was on and the new profile is removed.
+    """
+    ssid = (ssid or "").strip()
+    if client_join_busy():
+        return False, "Another Wi-Fi join is already in progress — wait a moment"
+    previous = _active_wifi_profile()
+    mark_client_join_busy(f"switch:{ssid or profile}")
+    invalidate_link_probe()
+    temp = ""
+    try:
+        if profile:
+            target = profile
+        else:
+            safe = re.sub(r"[^\w.\-]+", "_", ssid)[:48] or "wifi"
+            final = PROFILE_PREFIX + safe
+            # A temporary name, so a profile in use (a new password for the
+            # current network) is never deleted before the new one works.
+            temp = target = final + "-new"
+            _nmcli("connection", "delete", temp)
+            add = [
+                "connection", "add", "type", "wifi", "ifname", WLAN_IFACE,
+                "con-name", temp, "ssid", ssid,
+                "ipv4.method", "auto", "ipv6.method", "auto",
+                "connection.autoconnect", "no", *wifi_powersave_nmcli_args(),
+            ]
+            if password:
+                add += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
+            proc = _nmcli(*add, timeout=30.0)
+            if proc.returncode != 0:
+                return False, (proc.stderr or proc.stdout or "Could not create Wi-Fi profile").strip()
+        with _radio_lock():
+            up = _nmcli("connection", "up", target, timeout=60.0)
+        if up.returncode == 0 and _wait_ip():
+            if temp:
+                if previous == final:
+                    previous = ""
+                _nmcli("connection", "delete", final)
+                _nmcli("connection", "modify", temp, "connection.id", final,
+                       "connection.autoconnect", "yes", timeout=15.0)
+            return True, f"Connected to “{ssid or target}”"
+        msg = f"Could not join “{ssid or target}”"
+        detail = (up.stderr or up.stdout or "").strip()
+        if detail:
+            msg += f": {detail.splitlines()[-1]}"
+        if temp:
+            _nmcli("connection", "delete", temp)
+        if previous and previous != target:
+            _fall_back(previous)
+            msg += " — back on the previous network"
+        return False, msg
+    except Exception as exc:
+        logger.exception("switch_wifi failed")
+        if temp:
+            _nmcli("connection", "delete", temp)
+        _fall_back(previous)
+        return False, f"Could not join “{ssid or profile}”: {exc}"
+    finally:
+        clear_client_join_busy()
+        invalidate_link_probe()
+
+
+def join_saved_in_setup(profile: str) -> tuple[bool, str]:
+    """Setup hotspot mode: leave the hotspot for one saved network, and bring
+    the hotspot back if it does not connect."""
+    if client_join_busy():
+        return False, "Another Wi-Fi join is already in progress — wait a moment"
+    mark_client_join_busy(f"saved:{profile}")
+    restore_ap = True
+    try:
+        stop_setup_ap()
+        time.sleep(1.0)
+        with _radio_lock():
+            _nmcli("connection", "modify", profile, "connection.autoconnect", "yes", timeout=15.0)
+            _nmcli("connection", "up", profile, timeout=60.0)
+        if _wait_ip():
+            mark_wifi_connected()
+            restore_ap = False
+            return True, f"Connected via “{profile}”"
+        return False, f"Could not join “{profile}” — setup hotspot restored"
+    finally:
+        if restore_ap and not link_up():
+            try:
+                clear_client_join_busy()
+                ensure_setup_ap()
+            except Exception:
+                logger.exception("Failed to restore setup AP after saved join")
+        clear_client_join_busy()
+
+
+def _run_join(ssid: str, password: str, profile: str | None) -> None:
+    try:
+        if setup_mode_active():
+            if profile:
+                ok, msg = join_saved_in_setup(profile)
+            else:
+                ok, msg = connect_to_wifi(ssid, password)
+        else:
+            ok, msg = switch_wifi(ssid, password, profile=profile)
+    except Exception as exc:
+        logger.exception("Wi-Fi join failed")
+        ok, msg = False, str(exc)
+    _set_job("ok" if ok else "error", ssid or profile or "", msg)
+
+
+def start_join(ssid: str, password: str = "", *, profile: str | None = None) -> tuple[bool, str]:
+    """Start joining a network in the background; poll ``job_state()``."""
+    with _job_lock:
+        if _job["state"] == "running":
+            return False, "Already joining a network — wait a moment"
+        _job.update(state="running", ssid=ssid or profile or "", message="", at=time.time())
+    threading.Thread(
+        target=_run_join, args=(ssid, password, profile), name="wifi-join", daemon=True
+    ).start()
+    return True, f"Joining “{ssid or profile}”…"
+
+
+def forget_wifi(ssid: str) -> tuple[bool, str]:
+    """Delete every saved profile for ``ssid``. The network the Pi is using
+    right now is kept (forgetting it would cut the portal off)."""
+    profiles = [p for p in known_wifi_profiles() if p["ssid"] == ssid]
+    if not profiles:
+        return False, f"“{ssid}” is not saved"
+    if any(p["active"] for p in profiles) and not ethernet_up():
+        return False, f"The display is connected through “{ssid}”. Join another network first."
+    failed = []
+    for p in profiles:
+        if _nmcli("connection", "delete", p["name"], timeout=20.0).returncode != 0:
+            failed.append(p["name"])
+    if failed:
+        return False, f"Could not forget {', '.join(failed)}"
+    return True, f"Forgot “{ssid}”"
