@@ -812,6 +812,10 @@ def _context() -> dict[str, Any] | None:
         start = show_from_utc(when.year)
         if start is None or when >= start:
             ctx = {"when": when, "home": home, "preview": False}
+        elif _bedtime_now(when):
+            # Before the parent's start time Santa stays hidden, but the
+            # bedtime reminder they set still shows at its time.
+            ctx = {"when": when, "home": home, "preview": False, "hidden": True}
     if ctx is not None:
         ctx["rehearsal"] = bool(rehearsal is not None and not ctx["preview"])
         when = ctx["when"]
@@ -1481,7 +1485,7 @@ def draw_santa(
     ox = int(pan_offset[0]) if pan_offset else 0
     oy = int(pan_offset[1]) if pan_offset else 0
     _last_offset = (ox, oy)
-    santa = ctx["santa"]
+    santa = None if ctx.get("hidden") else ctx["santa"]
     banner = None if card_visible() else _banner_layout(ctx)
     if ctx["proof"]:
         # Christmas morning: the trail and "Santa visited" tell the story;

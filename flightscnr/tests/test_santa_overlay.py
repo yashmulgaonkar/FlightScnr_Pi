@@ -836,6 +836,34 @@ class TestParentSchedule(unittest.TestCase):
             so._ctx_cache = (0.0, None)
             self.assertIsNotNone(so._context())
 
+    def test_bedtime_reminder_shows_before_the_start_time(self):
+        self._start("20:00")
+        with mock.patch.object(settings, "santa_bedtime", return_value="19:30"), \
+                mock.patch.object(so, "_enabled", return_value=True), \
+                mock.patch.object(so, "_home", return_value=RALEIGH), \
+                mock.patch.object(so, "_read_preview", return_value=None):
+            os.environ[so.FAKE_UTC_ENV] = "2026-12-25T00:40:00+00:00"  # 19:40 EST
+            self.addCleanup(os.environ.pop, so.FAKE_UTC_ENV, None)
+            so._ctx_cache = (0.0, None)
+            ctx = so._context()
+            self.assertIsNotNone(ctx)
+            self.assertTrue(ctx.get("hidden"))
+            self.assertEqual(so.banner_lines(ctx)[0], "Santa is getting close, time for bed!")
+            # Santa himself stays off the radar until the start time.
+            import pygame
+
+            from display.round_touch import theme
+
+            pygame.init()
+            with mock.patch.object(so, "_draw_far_santa") as far:
+                so.draw_santa(pygame.Surface((theme.SIZE, theme.SIZE), pygame.SRCALPHA))
+            far.assert_not_called()
+            self.assertIsNotNone(so._banner_rect)
+            # Before bedtime too: nothing at all.
+            os.environ[so.FAKE_UTC_ENV] = "2026-12-25T00:20:00+00:00"  # 19:20 EST
+            so._ctx_cache = (0.0, None)
+            self.assertIsNone(so._context())
+
     def test_schedule_text(self):
         with mock.patch.object(settings, "santa_arrival", return_value="20:00"), \
                 mock.patch.object(settings, "santa_start", return_value="15:00"):
