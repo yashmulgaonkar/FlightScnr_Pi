@@ -16,6 +16,7 @@ for the password. nmcli work runs on worker threads; the UI polls ``tick()``.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 
@@ -489,42 +490,51 @@ def draw_sheet(surface, *, scroll_offset: int = 0, pressed_id: str | None = None
     small_font = draw.load_font(theme.s(10), bold=True)
     hint_font = draw.load_font(theme.s(11))
 
-    rim_pad = theme.s(22)
-    side = int(theme.VISIBLE_RADIUS * 1.22)
-    content = pygame.Rect(0, 0, side, side)
-    content.center = (theme.CENTER_X, theme.CENTER_Y)
-    content.inflate_ip(-rim_pad // 2, -rim_pad)
+    # Round layout: title high in the top cap, list down to the bottom cap,
+    # and every row as wide as the circle allows at its height.
+    cx, cy = theme.CENTER_X, theme.CENTER_Y
+    r_in = theme.VISIBLE_RADIUS - theme.s(14)
 
+    # Rows stay inside the scroll arc (drawn at 0.88 × the visible radius).
+    r_rows = int(theme.VISIBLE_RADIUS * 0.88) - theme.s(8)
+
+    def half_chord(y0: int, y1: int, r: int | None = None) -> float:
+        r = r_rows if r is None else r
+        far = max(abs(y0 - cy), abs(y1 - cy)) if (y0 - cy) * (y1 - cy) > 0 else 0
+        return math.sqrt(max(0, r * r - far * far))
+
+    title = title_font.render(tr("settings.wifi.title"), True, theme.LABEL)
+    title_rect = title.get_rect(midtop=(cx, cy - int(r_in * 0.80)))
+    surface.blit(title, title_rect)
     close_size = theme.s(28)
-    close_rect = pygame.Rect(content.right - close_size, content.top, close_size, close_size)
+    close_rect = pygame.Rect(0, 0, close_size, close_size)
+    close_rect.midleft = (title_rect.right + theme.s(22), title_rect.centery)
     inset, xw = max(6, theme.s(7)), max(2, theme.s(2))
     pygame.draw.line(surface, theme.LABEL, (close_rect.left + inset, close_rect.top + inset),
                      (close_rect.right - inset, close_rect.bottom - inset), xw)
     pygame.draw.line(surface, theme.LABEL, (close_rect.right - inset, close_rect.top + inset),
                      (close_rect.left + inset, close_rect.bottom - inset), xw)
-    hits.append(("close", "", close_rect.copy()))
-
-    title = title_font.render(tr("settings.wifi.title"), True, theme.LABEL)
-    title_y = content.top + theme.s(2)
-    surface.blit(title, title.get_rect(midtop=(theme.CENTER_X - close_size // 2, title_y)))
-    y = max(title_y + title.get_height(), close_rect.bottom) + theme.s(6)
+    hits.append(("close", "", close_rect.inflate(theme.s(10), theme.s(10))))
+    y = max(title_rect.bottom, close_rect.bottom) + theme.s(4)
 
     notice = _notice or (tr("settings.wifi.load_failed") if err and ov is None else "")
     if notice:
         color = theme.SWEEP if _notice_ok and not err else (235, 110, 90)
-        for line in _wrap(hint_font, notice, content.width - theme.s(20))[:2]:
+        width = int(2 * half_chord(y, y + hint_font.get_linesize() * 2, r_in)) - theme.s(24)
+        for line in _wrap(hint_font, notice, width)[:2]:
             img = hint_font.render(line, True, color)
-            surface.blit(img, img.get_rect(midtop=(theme.CENTER_X, y)))
+            surface.blit(img, img.get_rect(midtop=(cx, y)))
             y += hint_font.get_linesize()
-    y += theme.s(10)
+    y += theme.s(8)
 
-    pad = theme.s(4)
-    list_rect = pygame.Rect(content.left + pad, y, content.width - pad * 2,
-                            max(theme.s(40), content.bottom - pad - y))
+    list_bottom = cy + int(r_in * 0.88)
+    full_w = r_rows * 2
+    list_rect = pygame.Rect(cx - full_w // 2, y, full_w, max(theme.s(40), list_bottom - y))
+    content = pygame.Rect(cx - r_in, cy - r_in, r_in * 2, r_in * 2)
 
     row_h = body_font.get_height() + theme.s(16)
     gap = theme.s(6)
-    note_w = list_rect.width - theme.s(16)
+    note_w = int(r_in * 1.4)
     # Lay out first so variable-height rows scroll correctly.
     laid: list[tuple[dict, int, int]] = []
     yy = 0
@@ -538,16 +548,21 @@ def draw_sheet(surface, *, scroll_offset: int = 0, pressed_id: str | None = None
         laid.append((row, yy, h))
         yy += h + gap
     total_h = max(0, yy - gap)
+    # Let the last row scroll up into the wide middle of the circle.
     max_scroll = max(0, total_h - list_rect.height)
     scroll = max(0, min(int(scroll_offset), max_scroll))
 
     clip_prev = surface.get_clip()
     surface.set_clip(list_rect)
     radius = row_h // 2
+    min_w = int(r_rows * 0.6)
     for row, ry, h in laid:
-        rect = pygame.Rect(list_rect.left, list_rect.top + ry - scroll, list_rect.width, h)
-        if rect.bottom < list_rect.top or rect.top > list_rect.bottom:
+        top = list_rect.top + ry - scroll
+        if top + h < list_rect.top or top > list_rect.bottom:
             continue
+        vis0, vis1 = max(top, list_rect.top), min(top + h, list_rect.bottom)
+        w = int(min(full_w, max(min_w, 2 * half_chord(vis0, vis1) - theme.s(6))))
+        rect = pygame.Rect(cx - w // 2, top, w, h)
         kind = row["type"]
         if kind == "header":
             img = small_font.render(row["label"].upper(), True, theme.HINT)
