@@ -89,6 +89,7 @@ from display.round_touch.screens import (
     radar,
     tracked,
     update_notes,
+    wifi_picker,
     wifi_setup as wifi_setup_screen,
 )
 from display.round_touch import live_map
@@ -290,7 +291,9 @@ class RoundTouchDisplay:
         self._secondary_activity = time.time()
         self._boot_until = time.time() + BOOT_SPLASH_S
         self._wifi_setup_mode = False
-        self._pending_wifi_setup = False
+        # None while the boot probe is still running (see _run_boot_wifi_probe).
+        self._pending_wifi_setup: bool | None = None
+        self._wifi_probe_late = False
         self._last_wifi_setup_poll = 0.0
         self._wifi_setup_redraw = False
         self._wifi_try_saved_busy = False
@@ -429,11 +432,6 @@ class RoundTouchDisplay:
         flap_sound.prepare_async()
 
         radar._init_sweep()
-        try:
-            enter_setup = bool(wifi_setup_util.should_enter_setup_at_boot())
-        except Exception:
-            logger.exception("Wi-Fi setup probe failed")
-            enter_setup = False
         # Require Accept every boot (not skipped after a prior accept).
         # No FR24/AIS/ATC/chime/maps/update-check until _accept_safety_disclaimer().
         self.screen = SCREEN_DISCLAIMER
@@ -442,7 +440,11 @@ class RoundTouchDisplay:
         self._disclaimer_deadline: float | None = None
         self._disclaimer_countdown_armed = False
         self._update_check_started = False
-        self._pending_wifi_setup = enter_setup
+        # Probe Wi-Fi off the UI thread: with a saved-but-unreachable network it
+        # waits ~25 s, which used to hold a blank window before the splash.
+        Thread(
+            target=self._run_boot_wifi_probe, name="wifi-boot-probe", daemon=True
+        ).start()
         self._migrate_off_hours_dim()
         self._apply_brightness()
         self._safe_draw()
@@ -603,7 +605,12 @@ class RoundTouchDisplay:
             wifi_setup_util.clear_wifi_connected_flag()
         except Exception:
             pass
-        if not self._wifi_ap_starting and not wifi_setup_util.client_join_busy():
+        # The hotspot may already be up (started behind the disclaimer).
+        if (
+            not self._wifi_ap_starting
+            and not wifi_setup_util.client_join_busy()
+            and not wifi_setup_util.ap_radio_active()
+        ):
             self._wifi_ap_starting = True
             Thread(
                 target=self._ensure_wifi_setup_ap,
@@ -611,6 +618,41 @@ class RoundTouchDisplay:
                 daemon=True,
             ).start()
         self._wifi_setup_redraw = True
+
+    def _run_boot_wifi_probe(self) -> None:
+        """Decide whether this boot needs the setup hotspot (worker thread).
+
+        When it does, bring the hotspot up while the disclaimer is still on
+        screen, so the QR page works the moment Accept is tapped. Only the
+        radio changes here: the screen stays on the disclaimer and no session
+        work starts until Accept.
+        """
+        try:
+            want = bool(wifi_setup_util.should_enter_setup_at_boot())
+        except Exception:
+            logger.exception("Wi-Fi setup probe failed")
+            want = False
+        self._pending_wifi_setup = want
+        if (
+            want
+            and not self._session_unlocked
+            and not self._wifi_ap_starting
+            and not wifi_setup_util.skip_requested()
+        ):
+            logger.info("Wi-Fi setup needed — starting hotspot behind the disclaimer")
+            self._wifi_ap_starting = True
+            self._ensure_wifi_setup_ap()
+
+    def _tick_boot_wifi_probe(self) -> None:
+        """Act on a boot probe that finished after Accept (main thread)."""
+        if not self._wifi_probe_late or self._pending_wifi_setup is None:
+            return
+        self._wifi_probe_late = False
+        want = self._pending_wifi_setup
+        self._pending_wifi_setup = False
+        if want and not self._wifi_setup_mode and self.screen != SCREEN_WIFI_SETUP:
+            self._enter_wifi_setup(reason="boot-probe")
+            self._safe_draw()
 
     def _ensure_wifi_setup_ap(self) -> None:
         """Start the setup hotspot off the UI thread (never call pygame here)."""
@@ -724,13 +766,14 @@ class RoundTouchDisplay:
             )
         self._start_session_after_disclaimer()
         want_wifi = self._pending_wifi_setup
-        self._pending_wifi_setup = False
-        if not want_wifi:
-            try:
-                want_wifi = bool(wifi_setup_util.should_enter_setup_at_boot())
-            except Exception:
-                logger.exception("Wi-Fi setup probe after disclaimer failed")
-                want_wifi = False
+        if want_wifi is None:
+            # Probe still running. Nothing saved and no cable means setup for
+            # sure, so show the QR now; otherwise go on and let the probe's
+            # answer open setup when it lands (_tick_boot_wifi_probe).
+            want_wifi = self._quick_needs_wifi_setup()
+            self._wifi_probe_late = not want_wifi
+        else:
+            self._pending_wifi_setup = False
         if want_wifi:
             self._enter_wifi_setup(reason="post-disclaimer")
         else:
@@ -741,6 +784,22 @@ class RoundTouchDisplay:
             earthquake_overlay.request_refresh(force=True)
             self._open_screen(SCREEN_RADAR)
         self._safe_draw()
+
+    @staticmethod
+    def _quick_needs_wifi_setup() -> bool:
+        """Fast check used at Accept while the boot probe is still running."""
+        try:
+            if wifi_setup_util.skip_requested():
+                return False
+            if wifi_setup_util.force_requested():
+                return True
+            return (
+                not wifi_setup_util.saved_client_wifi_names()
+                and not wifi_setup_util.ethernet_up()
+            )
+        except Exception:
+            logger.debug("Quick Wi-Fi setup check failed", exc_info=True)
+            return False
 
     def _tick_disclaimer(self) -> None:
         """Arm / expire remembered auto-continue while the gate is up."""
@@ -1876,6 +1935,7 @@ class RoundTouchDisplay:
             self._system_confirm or "",
             bool(self._tracking_cleared_popup),
             bool(self._santa_joke_popup),
+            wifi_picker.state_key() if self._atc_picker == wifi_picker.KIND else None,
         )
 
     def _capture_timeout_rot_base(self) -> None:
@@ -2338,8 +2398,11 @@ class RoundTouchDisplay:
         if (
             kind not in info.LIST_PICKER_KINDS
             and kind not in info.TARGETS_EDITOR_KINDS
+            and kind != wifi_picker.KIND
         ):
             return
+        if kind == wifi_picker.KIND:
+            wifi_picker.open_sheet()
         if kind == "channel" and not settings.atc_airport():
             return
         info.invalidate_atc_labels()
@@ -2351,6 +2414,8 @@ class RoundTouchDisplay:
         self._atc_picker_pressed_id = None
 
     def _close_atc_picker(self) -> None:
+        if self._atc_picker == wifi_picker.KIND:
+            wifi_picker.close_sheet()
         self._atc_picker = None
         self._atc_picker_scroll.reset()
         self._atc_picker_drag_y = None
@@ -2457,6 +2522,17 @@ class RoundTouchDisplay:
             self._close_atc_picker()
             return
         action, value = hit
+        if self._atc_picker == wifi_picker.KIND:
+            result = wifi_picker.handle_tap(action, value)
+            if result == "close":
+                self._close_atc_picker()
+            elif result == "qr":
+                self._close_atc_picker()
+                self._open_wifi_setup_qr()
+                return
+            self._note_activity()
+            self._safe_draw()
+            return
         if action in ("close", "outside"):
             self._close_atc_picker()
             return
@@ -4922,6 +4998,14 @@ class RoundTouchDisplay:
             else:
                 self._execute_system_action(action)
 
+    def _open_wifi_setup_qr(self) -> None:
+        """Open the QR setup hotspot screen (from the Wi-Fi picker)."""
+        if wifi_setup_util.skip_requested():
+            logger.info("Start Wi-Fi setup ignored — FLIGHTSCNR_SKIP_WIFI_SETUP set")
+            return
+        self._enter_wifi_setup(reason="manual-settings")
+        self._safe_draw()
+
     def _execute_system_action(self, action: str):
         """Run reboot / shutdown / app restart / Wi-Fi setup after confirmation."""
         if action == "location_wifi":
@@ -4931,10 +5015,8 @@ class RoundTouchDisplay:
             info.invalidate_atc_labels()
             return
         if action == "wifi_setup":
-            if wifi_setup_util.skip_requested():
-                logger.info("Start Wi-Fi setup ignored — FLIGHTSCNR_SKIP_WIFI_SETUP set")
-                return
-            self._enter_wifi_setup(reason="manual-settings")
+            # System › Wi-Fi opens the picker; the QR hotspot is a row in it.
+            self._open_atc_picker(wifi_picker.KIND)
             self._safe_draw()
             return
 
@@ -7430,6 +7512,12 @@ class RoundTouchDisplay:
                     self._atc_power_redraw = False
                     if self.screen == SCREEN_SETTINGS:
                         self._safe_draw()
+                if (
+                    self._atc_picker == wifi_picker.KIND
+                    and wifi_picker.tick()
+                    and self.screen == SCREEN_SETTINGS
+                ):
+                    self._safe_draw()
 
                 if self._live_map_redraw and self.screen == SCREEN_LIVE:
                     self._live_map_redraw = False
@@ -7469,6 +7557,7 @@ class RoundTouchDisplay:
                     self._safe_draw()
 
                 # Re-open captive setup if known Wi-Fi stays down past the grace window.
+                self._tick_boot_wifi_probe()
                 self._tick_wifi_link()
                 self._tick_wifi_enter_request()
                 self._tick_map_refetch_request()
