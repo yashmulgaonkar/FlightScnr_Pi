@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import logging
+import time
 
 import pygame
 
@@ -24,6 +25,9 @@ logger = logging.getLogger("flightscnr.display")
 
 _qr_cache: tuple[str, int, pygame.Surface] | None = None
 _try_saved_rect: pygame.Rect | None = None
+# saved_client_wifi_names() runs nmcli; the screen redraws every 0.5 s.
+_SAVED_TTL_S = 5.0
+_saved_cache: tuple[float, bool] | None = None
 _BTN_FILL = (8, 36, 16)
 _BTN_BORDER = (48, 160, 72)
 
@@ -97,6 +101,21 @@ def _draw_try_saved_button(surface: pygame.Surface, y: int, *, enabled: bool) ->
     return rect
 
 
+def _has_saved_wifi() -> bool:
+    """Whether a client Wi-Fi profile is saved, cached for a few seconds."""
+    global _saved_cache
+    now = time.monotonic()
+    if _saved_cache is not None and now - _saved_cache[0] < _SAVED_TTL_S:
+        return _saved_cache[1]
+    try:
+        has = bool(wifi_setup.saved_client_wifi_names())
+    except Exception:
+        logger.debug("Saved Wi-Fi lookup failed", exc_info=True)
+        has = _saved_cache[1] if _saved_cache is not None else False
+    _saved_cache = (now, has)
+    return has
+
+
 def draw_wifi_setup(surface: pygame.Surface, *, try_saved_busy: bool = False) -> None:
     """Compact vertical stack that stays inside the round visible circle."""
     global _try_saved_rect
@@ -116,7 +135,7 @@ def draw_wifi_setup(surface: pygame.Surface, *, try_saved_busy: bool = False) ->
         )
         return
 
-    has_saved = bool(wifi_setup.saved_client_wifi_names())
+    has_saved = _has_saved_wifi()
     top = theme.CENTER_Y - theme.s(158)
     bottom = theme.CENTER_Y + theme.s(158)
     footer_reserve = theme.s(56) if has_saved else theme.s(28)
