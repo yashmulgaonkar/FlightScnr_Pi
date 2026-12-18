@@ -89,6 +89,7 @@ from display.round_touch.screens import (
     radar,
     tracked,
     update_notes,
+    wifi_picker,
     wifi_setup as wifi_setup_screen,
 )
 from display.round_touch import live_map
@@ -1934,6 +1935,7 @@ class RoundTouchDisplay:
             self._system_confirm or "",
             bool(self._tracking_cleared_popup),
             bool(self._santa_joke_popup),
+            wifi_picker.state_key() if self._atc_picker == wifi_picker.KIND else None,
         )
 
     def _capture_timeout_rot_base(self) -> None:
@@ -2396,8 +2398,11 @@ class RoundTouchDisplay:
         if (
             kind not in info.LIST_PICKER_KINDS
             and kind not in info.TARGETS_EDITOR_KINDS
+            and kind != wifi_picker.KIND
         ):
             return
+        if kind == wifi_picker.KIND:
+            wifi_picker.open_sheet()
         if kind == "channel" and not settings.atc_airport():
             return
         info.invalidate_atc_labels()
@@ -2409,6 +2414,8 @@ class RoundTouchDisplay:
         self._atc_picker_pressed_id = None
 
     def _close_atc_picker(self) -> None:
+        if self._atc_picker == wifi_picker.KIND:
+            wifi_picker.close_sheet()
         self._atc_picker = None
         self._atc_picker_scroll.reset()
         self._atc_picker_drag_y = None
@@ -2515,6 +2522,17 @@ class RoundTouchDisplay:
             self._close_atc_picker()
             return
         action, value = hit
+        if self._atc_picker == wifi_picker.KIND:
+            result = wifi_picker.handle_tap(action, value)
+            if result == "close":
+                self._close_atc_picker()
+            elif result == "qr":
+                self._close_atc_picker()
+                self._open_wifi_setup_qr()
+                return
+            self._note_activity()
+            self._safe_draw()
+            return
         if action in ("close", "outside"):
             self._close_atc_picker()
             return
@@ -4980,6 +4998,14 @@ class RoundTouchDisplay:
             else:
                 self._execute_system_action(action)
 
+    def _open_wifi_setup_qr(self) -> None:
+        """Open the QR setup hotspot screen (from the Wi-Fi picker)."""
+        if wifi_setup_util.skip_requested():
+            logger.info("Start Wi-Fi setup ignored — FLIGHTSCNR_SKIP_WIFI_SETUP set")
+            return
+        self._enter_wifi_setup(reason="manual-settings")
+        self._safe_draw()
+
     def _execute_system_action(self, action: str):
         """Run reboot / shutdown / app restart / Wi-Fi setup after confirmation."""
         if action == "location_wifi":
@@ -4989,10 +5015,8 @@ class RoundTouchDisplay:
             info.invalidate_atc_labels()
             return
         if action == "wifi_setup":
-            if wifi_setup_util.skip_requested():
-                logger.info("Start Wi-Fi setup ignored — FLIGHTSCNR_SKIP_WIFI_SETUP set")
-                return
-            self._enter_wifi_setup(reason="manual-settings")
+            # System › Wi-Fi opens the picker; the QR hotspot is a row in it.
+            self._open_atc_picker(wifi_picker.KIND)
             self._safe_draw()
             return
 
@@ -7488,6 +7512,12 @@ class RoundTouchDisplay:
                     self._atc_power_redraw = False
                     if self.screen == SCREEN_SETTINGS:
                         self._safe_draw()
+                if (
+                    self._atc_picker == wifi_picker.KIND
+                    and wifi_picker.tick()
+                    and self.screen == SCREEN_SETTINGS
+                ):
+                    self._safe_draw()
 
                 if self._live_map_redraw and self.screen == SCREEN_LIVE:
                     self._live_map_redraw = False

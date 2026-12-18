@@ -1540,6 +1540,15 @@ def draw_atc_picker(
     _atc_picker_list_rect = None
 
     kind = str(kind or "").strip().lower()
+    if kind == "wifi":
+        from display.round_touch.screens import wifi_picker
+
+        max_scroll, hits, list_rect = wifi_picker.draw_sheet(
+            surface, scroll_offset=scroll_offset, pressed_id=pressed_id
+        )
+        _atc_picker_hits = hits
+        _atc_picker_list_rect = list_rect
+        return max_scroll
     if kind in TIME_PICKER_KINDS:
         return _draw_time_picker(surface, kind)
     if kind in TARGETS_EDITOR_KINDS:
@@ -1709,7 +1718,7 @@ def atc_picker_list_rect() -> pygame.Rect | None:
 
 def _system_button_label(action: str) -> str:
     if action == "wifi_setup":
-        return tr("settings.system.wifi_setup")
+        return tr("settings.system.wifi")
     if action == "restart":
         return tr("settings.system.restart")
     if action == "reboot":
@@ -1795,9 +1804,36 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     copy = _SYSTEM_CONFIRM_COPY.get(action)
     if copy is None:
         return
-    title_text, detail_text = tr(copy[0]), tr(copy[1])
-    danger = action in ("reboot", "shutdown")
+    cancel_rect, confirm_rect = draw_confirm_panel(
+        surface,
+        tr(copy[0]),
+        tr(copy[1]),
+        danger=action in ("reboot", "shutdown"),
+        cancel_text=(
+            tr("location.consent.cancel") if action == "location_wifi" else "Cancel"
+        ),
+        confirm_text=(
+            tr("location.consent.enable")
+            if action == "location_wifi"
+            else ("OK" if action.startswith("renderer_") else "Confirm")
+        ),
+    )
+    _system_confirm_buttons = [
+        ("cancel", cancel_rect.copy()),
+        ("confirm", confirm_rect.copy()),
+    ]
 
+
+def draw_confirm_panel(
+    surface,
+    title_text: str,
+    detail_text: str,
+    *,
+    danger: bool = False,
+    cancel_text: str = "Cancel",
+    confirm_text: str = "Confirm",
+) -> tuple[pygame.Rect, pygame.Rect]:
+    """Centred title/detail panel with two buttons. Returns (cancel, confirm) rects."""
     # Opaque cover — SRCALPHA dims are unreliable on the Pi framebuffer.
     draw.fill_background_textured(surface)
 
@@ -1865,7 +1901,7 @@ def draw_system_confirm_popup(surface, action: str) -> None:
     pygame.draw.rect(
         surface, theme.GRID, cancel_rect, max(1, theme.s(1)), border_radius=theme.s(8)
     )
-    cancel_label = btn_font.render(tr("location.consent.cancel") if action == "location_wifi" else "Cancel", True, theme.LABEL)
+    cancel_label = btn_font.render(cancel_text, True, theme.LABEL)
     surface.blit(cancel_label, cancel_label.get_rect(center=cancel_rect.center))
 
     confirm_fill = _SYSTEM_BTN_DANGER_FILL if danger else _SYSTEM_BTN_FILL
@@ -1878,14 +1914,9 @@ def draw_system_confirm_popup(surface, action: str) -> None:
         max(1, theme.s(2)),
         border_radius=theme.s(8),
     )
-    confirm_text = tr("location.consent.enable") if action == "location_wifi" else ("OK" if action.startswith("renderer_") else "Confirm")
     confirm_label = btn_font.render(confirm_text, True, theme.LABEL)
     surface.blit(confirm_label, confirm_label.get_rect(center=confirm_rect.center))
-
-    _system_confirm_buttons = [
-        ("cancel", cancel_rect.copy()),
-        ("confirm", confirm_rect.copy()),
-    ]
+    return cancel_rect, confirm_rect
 
 
 def draw_reboot_progress_popup(
