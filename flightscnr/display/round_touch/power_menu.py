@@ -247,6 +247,12 @@ def draw_icon(surface, cx: int, cy: int) -> None:
     _icon_rect.center = (cx, cy)
 
 
+def register_icon(rect) -> None:
+    """Use a power button a screen drew itself (forecast header) as the hit area."""
+    global _icon_rect
+    _icon_rect = pygame.Rect(rect)
+
+
 def clear_icon() -> None:
     global _icon_rect
     _icon_rect = pygame.Rect(0, 0, 0, 0)
