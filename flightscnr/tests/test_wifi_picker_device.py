@@ -33,6 +33,11 @@ OVERVIEW = {
         {"ssid": "Cafe", "profile": "flightscnr-Cafe", "active": False,
          "in_range": True, "signal": 40, "secured": False},
     ],
+    "others": [
+        {"ssid": "Cafe", "signal": 40, "secured": False},
+        {"ssid": "Library", "signal": 30, "secured": False},
+        {"ssid": "Neighbour", "signal": 70, "secured": True},
+    ],
 }
 
 
@@ -45,19 +50,22 @@ def _reset(overview=OVERVIEW):
     wp._joining = False
     wp._join_ssid = ""
     wp._redraw = False
+    wp._kb = None
 
 
 class TestRows(unittest.TestCase):
     def test_order_current_then_in_range_then_out_of_range(self):
         rows = wp.build_rows(OVERVIEW)
-        nets = [r for r in rows if r["type"] == "net"]
+        nets = [r for r in rows if r["type"] == "net" and r["id"].startswith("net:")]
         self.assertEqual([r["ssid"] for r in nets], ["Home", "Cafe", "Away"])
         self.assertTrue(nets[0]["active"])
         self.assertFalse(nets[2]["in_range"])
         self.assertEqual(nets[0]["bars"], 3)
         self.assertEqual(nets[1]["bars"], 2)
         ids = [r.get("id") for r in rows if r["type"] == "action"]
-        self.assertEqual(ids, ["scan", "qr"])
+        self.assertEqual(ids, ["other", "scan", "qr"])
+        new = [r["ssid"] for r in rows if r["type"] == "net" and r["id"].startswith("new:")]
+        self.assertEqual(new, ["Neighbour", "Library"])  # saved Cafe not repeated
 
     def test_no_data_shows_scanning(self):
         rows = wp.build_rows(None)
@@ -130,6 +138,62 @@ class TestTaps(unittest.TestCase):
             wp._forget_worker("Cafe")
         self.assertEqual(wp._notice, "busy")
         self.assertFalse(wp._notice_ok)
+
+
+class TestNewNetworks(unittest.TestCase):
+    def setUp(self):
+        _reset()
+
+    def _type(self, text):
+        for ch in text:
+            wp.handle_tap("key", ch)
+
+    def test_secured_network_opens_keyboard_and_joins_with_password(self):
+        wp.handle_tap("item", "new:Neighbour")
+        self.assertEqual(wp._kb.extra["stage"], "password")
+        self._type("short")
+        wp.handle_tap("key", "@done")  # too short: ignored
+        self.assertIsNotNone(wp._kb)
+        self._type("pass1")
+        with mock.patch.object(wp.wifi_setup, "start_join",
+                               return_value=(True, "")) as join:
+            wp.handle_tap("key", "@done")
+        join.assert_called_once_with("Neighbour", "shortpass1")
+        self.assertIsNone(wp._kb)
+        self.assertTrue(wp._joining)
+
+    def test_open_network_confirms_then_joins_without_password(self):
+        wp.handle_tap("item", "new:Library")
+        self.assertEqual(wp._confirm["kind"], "switch")
+        with mock.patch.object(wp.wifi_setup, "start_join",
+                               return_value=(True, "")) as join:
+            wp.handle_tap("wifi_btn", "join")
+        join.assert_called_once_with("Library", "")
+
+    def test_other_asks_name_then_optional_password(self):
+        wp.handle_tap("item", "other")
+        self.assertEqual(wp._kb.extra["stage"], "ssid")
+        wp.handle_tap("key", "@done")  # empty name: ignored
+        self.assertEqual(wp._kb.extra["stage"], "ssid")
+        self._type("Hidden")
+        wp.handle_tap("key", "@done")
+        self.assertEqual(wp._kb.extra["stage"], "password")
+        self.assertEqual(wp._kb.extra["ssid"], "Hidden")
+        self.assertTrue(wp.keyboard_valid(wp._kb))  # empty = open network
+
+    def test_keyboard_close_returns_to_list(self):
+        wp.handle_tap("item", "new:Neighbour")
+        self.assertIsNone(wp.handle_tap("close", ""))
+        self.assertIsNone(wp._kb)
+        self.assertIsNone(wp.handle_tap("wifi_noop", ""))
+
+    def test_keyboard_sheet_draws(self):
+        pygame.init()
+        wp.handle_tap("item", "new:Neighbour")
+        surf = pygame.Surface((theme.SIZE, theme.SIZE))
+        _m, hits, _ = wp.draw_sheet(surf)
+        values = {v for a, v, _ in hits if a == "key"}
+        self.assertTrue({"q", "@done", "@eye", "@del"} <= values)
 
 
 class TestDraw(unittest.TestCase):
