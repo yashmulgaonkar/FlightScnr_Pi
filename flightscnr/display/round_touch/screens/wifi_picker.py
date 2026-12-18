@@ -633,8 +633,7 @@ def _draw_keyboard_sheet(surface, state: keyboard.KeyboardState, hits: list) -> 
     field = pygame.Rect(0, 0, int(theme.VISIBLE_RADIUS * 1.25), field_h)
     field.midbottom = (theme.CENTER_X, lay.top - theme.s(12))
     radius = field_h // 2
-    pygame.draw.rect(surface, (10, 16, 12), field, border_radius=radius)
-    pygame.draw.rect(surface, theme.SWEEP, field, max(1, theme.s(2)), border_radius=radius)
+    keyboard.draw_field(surface, field)
 
     # Title row: prompt plus a close X (back to the list), above the field.
     close_size = theme.s(26)

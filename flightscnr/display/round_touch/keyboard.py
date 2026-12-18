@@ -198,79 +198,176 @@ def layout(page: str, *, cx: int | None = None, cy: int | None = None,
     return Layout(keys, cy + top_off)
 
 
-_FILL = (22, 30, 25)
-_FILL_SPECIAL = (14, 20, 16)
-_BORDER = (52, 70, 58)
+# ------------------------------------------------------------- graphics ---
+# Keys are drawn 3x oversize and smooth-scaled down (anti-aliased corners and
+# icons), then cached: a keyboard frame is just blits.
+_SS = 3
+_STYLES = {
+    # (gradient top, gradient bottom, border, top highlight alpha)
+    "char": ((46, 60, 51), (27, 36, 30), (78, 102, 86), 40),
+    "special": ((28, 37, 31), (17, 23, 19), (58, 76, 64), 22),
+    "pressed": ((120, 255, 150), (40, 190, 80), (150, 255, 170), 90),
+    "accent": ((70, 235, 110), (25, 165, 60), (120, 255, 150), 80),
+    "on": ((225, 245, 230), (170, 200, 180), (240, 255, 245), 90),
+    "field": ((8, 14, 10), (14, 22, 17), (60, 210, 100), 0),
+    "bubble": ((240, 255, 244), (195, 225, 205), (255, 255, 255), 0),
+}
+_cap_cache: dict[tuple, pygame.Surface] = {}
+_icon_cache: dict[tuple, pygame.Surface] = {}
 
 
-def _draw_glyph(surface, value: str, rect: pygame.Rect, color, font) -> bool:
-    """Geometric shift/delete glyphs (unicode arrows are missing on the Pi)."""
-    cx, cy = rect.center
-    u = max(3, rect.height // 6)
-    w = max(2, theme.s(2))
-    if value == "@shift":
-        pts = [(cx, cy - u * 2), (cx + u * 2, cy), (cx + u, cy), (cx + u, cy + u * 2),
-               (cx - u, cy + u * 2), (cx - u, cy), (cx - u * 2, cy)]
-        pygame.draw.polygon(surface, color, pts, 0 if color == theme.LABEL else w)
-        return True
-    if value == "@del":
-        pts = [(cx - u * 3, cy), (cx - u, cy - u * 3 // 2), (cx + u * 2, cy - u * 3 // 2),
-               (cx + u * 2, cy + u * 3 // 2), (cx - u, cy + u * 3 // 2)]
-        pygame.draw.polygon(surface, color, pts, w)
-        pygame.draw.line(surface, color, (cx - u // 3, cy - u // 2), (cx + u, cy + u // 2), w)
-        pygame.draw.line(surface, color, (cx - u // 3, cy + u // 2), (cx + u, cy - u // 2), w)
-        return True
-    return False
+def _gradient(w: int, h: int, top, bottom) -> pygame.Surface:
+    surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    for y in range(h):
+        t = y / max(1, h - 1)
+        col = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+        pygame.draw.line(surf, col + (255,), (0, y), (w, y))
+    return surf
+
+
+def render_cap(w: int, h: int, style: str, *, radius: int | None = None,
+               border_w: int = 1, shadow: bool = True) -> pygame.Surface:
+    """Anti-aliased rounded key (gradient, rim light, shadow). Cached."""
+    radius = max(3, theme.s(6)) if radius is None else radius
+    sh = max(1, theme.s(2)) if shadow else 0
+    key = (w, h, style, radius, border_w, sh)
+    cached = _cap_cache.get(key)
+    if cached is not None:
+        return cached
+    top, bottom, border, hi = _STYLES[style]
+    W, H, R, SH = w * _SS, h * _SS, radius * _SS, sh * _SS
+    big = pygame.Surface((W, H + SH), pygame.SRCALPHA)
+    if SH:
+        pygame.draw.rect(big, (0, 0, 0, 150), (0, SH, W, H), border_radius=R)
+    body = _gradient(W, H, top, bottom)
+    mask = pygame.Surface((W, H), pygame.SRCALPHA)
+    pygame.draw.rect(mask, (255, 255, 255, 255), (0, 0, W, H), border_radius=R)
+    body.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    big.blit(body, (0, 0))
+    if hi:
+        pygame.draw.line(big, (255, 255, 255, hi), (R, _SS * 2), (W - R, _SS * 2), _SS)
+    pygame.draw.rect(big, border + (255,), (0, 0, W, H), border_w * _SS, border_radius=R)
+    out = pygame.transform.smoothscale(big, (w, h + sh))
+    if len(_cap_cache) > 400:
+        _cap_cache.clear()
+    _cap_cache[key] = out
+    return out
+
+
+def _icon(kind: str, size: int, color, filled: bool = False) -> pygame.Surface:
+    key = (kind, size, tuple(color), filled)
+    cached = _icon_cache.get(key)
+    if cached is not None:
+        return cached
+    S = size * _SS
+    big = pygame.Surface((S, S), pygame.SRCALPHA)
+    c = S / 2
+    lw = max(_SS * 2, int(S * 0.085))
+    col = tuple(color)
+    if kind == "shift":
+        u = S * 0.36
+        pts = [(c, c - u * 1.05), (c + u, c + u * 0.05), (c + u * 0.45, c + u * 0.05),
+               (c + u * 0.45, c + u * 0.95), (c - u * 0.45, c + u * 0.95),
+               (c - u * 0.45, c + u * 0.05), (c - u, c + u * 0.05)]
+        pygame.draw.polygon(big, col, pts, 0 if filled else lw)
+        if not filled:
+            for pt in pts:
+                pygame.draw.circle(big, col, pt, lw // 2)
+    elif kind == "del":
+        u = S * 0.36
+        pts = [(c - u * 1.15, c), (c - u * 0.45, c - u * 0.75), (c + u * 1.05, c - u * 0.75),
+               (c + u * 1.05, c + u * 0.75), (c - u * 0.45, c + u * 0.75)]
+        pygame.draw.polygon(big, col, pts, lw)
+        for pt in pts:
+            pygame.draw.circle(big, col, pt, lw // 2)
+        x0, x1 = c - u * 0.05, c + u * 0.6
+        y0, y1 = c - u * 0.33, c + u * 0.33
+        pygame.draw.line(big, col, (x0, y0), (x1, y1), lw)
+        pygame.draw.line(big, col, (x0, y1), (x1, y0), lw)
+    elif kind in ("eye", "eye_off"):
+        rx, ry = S * 0.40, S * 0.24
+        upper = [(c + rx * math.cos(t), c - ry * math.sin(t))
+                 for t in [math.pi * i / 24 for i in range(25)]]
+        lower = [(c + rx * math.cos(t), c + ry * math.sin(t))
+                 for t in [math.pi * i / 24 for i in range(25)]]
+        pygame.draw.lines(big, col, False, upper, lw)
+        pygame.draw.lines(big, col, False, lower, lw)
+        pygame.draw.circle(big, col, (c, c), S * 0.12)
+        if kind == "eye_off":
+            pygame.draw.line(big, (0, 0, 0, 0), (c - rx, c + rx * 0.8), (c + rx, c - rx * 0.8), lw * 3)
+            pygame.draw.line(big, col, (c - rx * 0.85, c + rx * 0.7), (c + rx * 0.85, c - rx * 0.7), lw)
+    out = pygame.transform.smoothscale(big, (size, size))
+    _icon_cache[key] = out
+    return out
+
+
+_TEXT = (215, 245, 222)
+_TEXT_SPECIAL = (150, 205, 165)
+_TEXT_DARK = (6, 30, 12)
 
 
 def draw_eye(surface, rect: pygame.Rect, color, *, crossed: bool) -> None:
-    cx, cy = rect.center
-    w, h = rect.width * 2 // 3, rect.height // 3
-    eye = pygame.Rect(0, 0, w, h)
-    eye.center = (cx, cy)
-    lw = max(2, theme.s(2))
-    pygame.draw.ellipse(surface, color, eye, lw)
-    pygame.draw.circle(surface, color, (cx, cy), max(2, h // 3))
-    if crossed:
-        pygame.draw.line(surface, color, (eye.left, eye.bottom + lw), (eye.right, eye.top - lw), lw)
+    size = int(min(rect.width, rect.height) * 0.9)
+    img = _icon("eye_off" if crossed else "eye", size, color)
+    surface.blit(img, img.get_rect(center=rect.center))
+
+
+def draw_field(surface, rect: pygame.Rect) -> None:
+    """Text field: dark inset pill with an accent rim and a soft glow."""
+    glow = render_cap(rect.width + theme.s(6), rect.height + theme.s(6), "field",
+                      radius=(rect.height + theme.s(6)) // 2, border_w=1, shadow=False)
+    glow = glow.copy()
+    glow.set_alpha(70)
+    surface.blit(glow, glow.get_rect(center=rect.center))
+    cap = render_cap(rect.width, rect.height, "field", radius=rect.height // 2,
+                     border_w=max(1, theme.s(1)), shadow=False)
+    surface.blit(cap, rect.topleft)
 
 
 def draw_keys(surface, state: KeyboardState, lay: Layout, *, done_enabled: bool,
               hits: list) -> None:
-    font = draw.load_font(theme.s(13))
-    small = draw.load_font(theme.s(10), bold=True)
+    font = draw.load_font(theme.s(15))
+    small = draw.load_font(theme.s(11), bold=True)
     flash = state.flashing()
-    radius = max(3, theme.s(5))
     for key in lay.keys:
         special = is_special(key.value)
         pressed = flash == key.value
+        label = key.label
         if key.value == "@done":
-            fill = theme.SWEEP if done_enabled else _FILL_SPECIAL
-            text_color = (0, 0, 0) if done_enabled else theme.HINT
+            style = "accent" if done_enabled else "special"
+            text_color = _TEXT_DARK if done_enabled else (90, 110, 98)
             label = state.done_label
+        elif key.value == "@shift" and state.shift:
+            style, text_color = "on", _TEXT_DARK
+        elif pressed:
+            style, text_color = "pressed", _TEXT_DARK
         else:
-            fill = theme.SWEEP if pressed else (_FILL_SPECIAL if special else _FILL)
-            text_color = (0, 0, 0) if pressed else theme.LABEL
-            label = key.label
-            if not special and state.page == "abc" and state.shift:
-                label = label.upper()
-            if key.value == "@shift" and state.shift:
-                fill, text_color = theme.LABEL, (0, 0, 0)
-        pygame.draw.rect(surface, fill, key.rect, border_radius=radius)
-        pygame.draw.rect(surface, _BORDER, key.rect, 1, border_radius=radius)
-        if not _draw_glyph(surface, key.value, key.rect, text_color, font):
+            style = "special" if special else "char"
+            text_color = _TEXT_SPECIAL if special else _TEXT
+        if not special and state.page == "abc" and state.shift:
+            label = label.upper()
+        surface.blit(render_cap(key.rect.width, key.rect.height, style), key.rect.topleft)
+        if key.value in ("@shift", "@del"):
+            size = int(min(key.rect.width, key.rect.height) * 0.62)
+            img = _icon("shift" if key.value == "@shift" else "del", size, text_color,
+                        filled=key.value == "@shift" and state.shift)
+            surface.blit(img, img.get_rect(center=key.rect.center))
+        else:
             f = small if special else font
             img = f.render(label, True, text_color)
-            surface.blit(img, img.get_rect(center=key.rect.center))
+            # Optical centre: lowercase sits a touch high in most fonts.
+            surface.blit(img, img.get_rect(center=(key.rect.centerx,
+                                                   key.rect.centery - theme.s(1))))
         hits.append(("key", key.value, key.rect.copy()))
     # Pop-up preview above a pressed character key (as on a phone).
     for key in lay.keys:
         if flash == key.value and not is_special(key.value):
-            big = draw.load_font(theme.s(20), bold=True)
+            big = draw.load_font(theme.s(24), bold=True)
             ch = key.label.upper() if (state.page == "abc" and state.shift) else key.label
-            bub = key.rect.inflate(key.rect.width // 2, 0)
-            bub.bottom = key.rect.top - theme.s(2)
-            pygame.draw.rect(surface, theme.LABEL, bub, border_radius=radius)
-            img = big.render(ch, True, (0, 0, 0))
+            bub = key.rect.inflate(key.rect.width * 2 // 5, key.rect.height // 6)
+            bub.bottom = key.rect.top + theme.s(4)
+            surface.blit(render_cap(bub.width, bub.height, "bubble",
+                                    radius=max(4, theme.s(9))), bub.topleft)
+            img = big.render(ch, True, _TEXT_DARK)
             surface.blit(img, img.get_rect(center=bub.center))
             break
