@@ -201,7 +201,23 @@
         .search-hit{animation:searchflash 2s ease-out;border-radius:6px}
         @keyframes searchflash{0%,55%{background:rgba(34,194,76,.28);box-shadow:0 0 0 2px var(--accent2)}
         100%{background:transparent;box-shadow:none}}
-    </style>
+
+.desktop-nav{display:flex;flex-wrap:wrap;gap:.35rem;padding:.55rem;background:#141b18;border:1px solid #34443b;border-radius:12px;margin:0 0 1rem;font:600 14px system-ui;text-align:left;position:sticky;top:0;z-index:60;}
+.wrap>.card[open]>summary{top:var(--portal-nav-offset,0px);}
+.wrap>.card{scroll-margin-top:var(--portal-nav-offset,0px);}
+.desktop-nav a{padding:.65rem .9rem;color:#dce8df;text-decoration:none;border-radius:7px;white-space:nowrap;}
+.desktop-nav a:hover,.desktop-nav a[aria-current=page]{background:#225b38;color:#fff;}
+
+.wrap{max-width:76rem;padding:1.5rem 2rem;}
+.desktop-tabs{display:flex;flex-wrap:wrap;gap:.45rem;margin:0 0 1rem;}
+.desktop-tabs button{background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:.65rem .9rem;cursor:pointer;font-size:.9rem;}
+.desktop-tabs button[aria-pressed=true]{border-color:var(--accent2);background:#163c24;}
+.desktop-heading{font-size:1.15rem;margin:1rem 0 .7rem;}
+[data-desktop-group][hidden]{display:none!important;}
+@media(min-width:850px){.wrap>.card{max-width:60rem}.wrap>.card>.body{padding: .65rem 1.5rem 1.5rem}.wrap>.card>.body>.save-bar{margin-left:-1.5rem;margin-right:-1.5rem;padding-left:1.5rem;padding-right:1.5rem}.search-wrap{max-width:40rem}.card>summary{padding:1rem 1.25rem}.wrap>.card input:not([type=checkbox]):not([type=color]):not([type=range]),.wrap>.card select{max-width:100%}}
+@media(max-width:600px){.wrap{padding:1rem}.desktop-nav{position:static}.desktop-nav a{padding:.5rem}.desktop-tabs button{font-size:.8rem}}
+</style>
+<link rel="stylesheet" href="/static/guide/guide.css">
 </head>
 <body>
 <div class="wrap">
@@ -211,12 +227,14 @@
     </div>
     <p class="subtitle" data-i18n="portal.page.subtitle">Portal settings for radar, local ADS-B, display, alerts, tracking, and API keys.</p>
 
+{% include 'navigation.html' %}
     <div class="search-wrap">
         <input id="setting_search" type="search" placeholder="Search settings…" data-i18n-placeholder="portal.search.placeholder" autocomplete="off">
         <div id="setting_search_results" class="search-results hidden"></div>
     </div>
 
-    <details class="card" id="language-region-card">
+<div class="desktop-tabs" role="group" aria-label="Settings categories"><button type="button" data-category="0" aria-pressed="false">Radar & location</button><button type="button" data-category="1" aria-pressed="false">Flight tracking</button><button type="button" data-category="2" aria-pressed="false">Display</button><button type="button" data-category="3" aria-pressed="false">Audio</button><button type="button" data-category="4" aria-pressed="false">Data & APIs</button><button type="button" data-category="5" aria-pressed="false">System</button><button type="button" data-category="all" aria-pressed="false">All settings</button></div><h2 class="desktop-heading" id="desktop-heading">Radar &amp; location</h2>
+    <details data-desktop-group="5" class="card" id="language-region-card">
         <summary><span class="ico">Aa</span><span data-i18n="portal.language_region.title">Language and Region</span><span class="sum" data-i18n="portal.language_region.summary">language and date order</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <label for="display_language" data-i18n="portal.language_region.language">Display language</label>
@@ -233,7 +251,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="0" class="card">
         <summary><span class="ico">&#9678;</span><span data-i18n="portal.section.radar.title">Radar</span><span class="sum" data-i18n="portal.section.radar.summary">center, range, units</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <label for="location_source" data-i18n="location.mode.title">Location source</label>
@@ -557,7 +575,7 @@
         </div>
     </details>
 
-    <details class="card santa-card" id="santa-card">
+    <details data-desktop-group="0" class="card santa-card" id="santa-card">
         <summary><span class="ico">&#127877;</span><span data-i18n="portal.section.santa.title">Santa Tracker</span><span class="sum" data-i18n="portal.section.santa.summary">Christmas Eve, Dec 24-25</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <div class="chk">
@@ -637,7 +655,7 @@
         <form method="dialog"><button class="btn btn-primary" type="submit" data-i18n="portal.radar.santa.joke.ok">OK</button></form>
     </dialog>
 
-    <details class="card">
+    <details data-desktop-group="0" class="card">
         <summary><span class="ico">&#9873;</span><span data-i18n="portal.section.favorites.title">Favorite Locations</span><span class="sum" data-i18n="portal.section.favorites.summary">saved centers, up to 10</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <details class="card" style="margin:0 0 .75rem;border-color:var(--fline)">
@@ -665,7 +683,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="4" class="card">
         <summary><span class="ico">&#128225;</span><span data-i18n="portal.section.local_adsb.title">Local ADS-B</span><span class="sum" data-i18n="portal.section.local_adsb.summary">dump1090 / readsb</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <div class="chk">
@@ -681,7 +699,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="4" class="card">
         <summary><span class="ico">&#128225;</span><span data-i18n="portal.section.route_sources.title">Route Sources</span><span class="sum" data-i18n="portal.section.route_sources.summary">order &amp; fallback</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <label for="route_source_order">Route lookup order</label>
@@ -692,7 +710,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="4" class="card">
         <summary><span class="ico">&#128506;</span><span data-i18n="portal.section.position_sources.title">Position Sources</span><span class="sum" data-i18n="portal.section.position_sources.summary">extended tracking map</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <p class="hint"><span data-i18n="portal.position_sources.hint_before_path">Fallback order for the live-centered map (</span><span data-i18n="common.radar">Radar</span> &gt; <span data-i18n="portal.tracking.track">Track</span> &gt; <span data-i18n="portal.position_sources.path_live">Live</span><span data-i18n="portal.position_sources.hint_after_path">). First source that has a fresh position for the tracked aircraft wins. Drag to reorder; a source with no key/URL configured is skipped automatically even if left in the list.</span></p>
@@ -721,7 +739,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="1" class="card">
         <summary><span class="ico">&#9888;</span><span data-i18n="portal.section.alerts.title">Alerts</span><span class="sum" data-i18n="portal.section.alerts.summary">flight #, type, registration</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <div class="chk"><label for="alert-mil">Alert on military aircraft</label><span class="switch"><input id="alert-mil" type="checkbox"><span class="track"></span></span></div>
@@ -738,7 +756,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="1" class="card">
         <summary><span class="ico">&#9992;</span><span data-i18n="portal.section.tracking.title">Tracking</span><span class="sum" data-i18n="portal.section.tracking.summary">one flight # or tail worldwide</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <label for="callsign-input">Track flight number or registration</label>
@@ -764,7 +782,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="2" class="card">
         <summary><span class="ico">&#9788;</span><span data-i18n="portal.section.display.title">Display, screens &amp; volume</span><span class="sum" data-i18n="portal.section.display.summary">brightness, rotation, timeouts, volume</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <label for="bright_pct">Screen brightness <span id="bright_pct_label">100%</span></label>
@@ -980,7 +998,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="3" class="card">
         <summary><span class="ico">&#9835;</span><span data-i18n="portal.section.lofi.title">LoFi Beats</span><span class="sum" data-i18n="portal.section.lofi.summary">background music, playlist, uploads</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <div class="chk">
@@ -1038,7 +1056,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="2" class="card">
         <summary><span class="ico">&#9790;</span><span data-i18n="portal.section.off_hours.title">Off-Hours</span><span class="sum" data-i18n="portal.section.off_hours.summary">night mode schedule</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <div class="chk">
@@ -1068,7 +1086,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="0" class="card">
         <summary><span class="ico">&#9678;</span><span data-i18n="portal.section.targets.title">Targets</span><span class="sum" data-i18n="portal.section.targets.summary">colors, sizes, symbols</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <p class="hint">Per-category visibility for the radar: accent color, size, and symbol for planes, helicopters, drones, and vessels, plus compass rose and blip styling. Same as Settings &rarr; Targets on the device. Auto keeps today's default look.</p>
@@ -1078,7 +1096,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="0" class="card">
         <summary><span class="ico">&#9729;</span><span data-i18n="portal.section.weather.title">Weather</span><span class="sum" data-i18n="portal.section.weather.summary">units</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <label for="weather_units">Units</label>
@@ -1093,7 +1111,7 @@
         </div>
     </details>
 
-    <details class="card atc-card">
+    <details data-desktop-group="3" class="card atc-card">
         <summary><span class="ico">&#9835;</span><span data-i18n="portal.section.atc.title">ATC Audio</span><span class="sum" data-i18n="portal.section.atc.summary">LiveATC</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <p class="hint">Manual LiveATC stream to the Pi’s USB or Bluetooth speaker via <code>mpv</code> (<code>sudo apt install mpv</code>). Pair a Bluetooth speaker in the card below. Airport lists every large/medium field in radar range. Channel loads local seed/index immediately, then auto-fetches the full LiveATC feed list in the background (Cloudflare-bypass search). Enable ATC audio to start playback; disable to stop. Changing airport or moving the map while ATC is enabled selects that area’s Tower and keeps playing. Playback resumes after reboot/app restart when it was left enabled. Quiet hours stop playback on schedule and block auto-resume. Listen until the quiet window ends for one night, or turn on Always play during quiet hours to keep ATC on through every quiet window.</p>
@@ -1143,7 +1161,7 @@
         </div>
     </details>
 
-    <details class="card bluetooth-card">
+    <details data-desktop-group="3" class="card bluetooth-card">
         <summary><span class="ico">&#9834;</span><span data-i18n="portal.section.bluetooth.title">Bluetooth Speaker</span><span class="sum" id="bt-sum" data-i18n="portal.section.bluetooth.summary">ATC &amp; chime</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <p class="hint">Scan, pair, and select a Bluetooth speaker for ATC audio and the hourly chime. On the round display, Settings → ATC shows status and a quick Use Bluetooth reconnect for the speaker paired here. Put the speaker in pairing mode before Scan / Pair &amp; Connect. Requires <code>bluez</code> on the Pi.</p>
@@ -1161,7 +1179,7 @@
         </div>
     </details>
 
-    <details class="card">
+    <details data-desktop-group="4" class="card">
         <summary><span class="ico">&#128273;</span><span data-i18n="portal.section.api_keys.title">API Keys</span><span class="sum" data-i18n="portal.section.api_keys.summary">FR24, Tomorrow.io, AirLabs, AIS, FlightAware, FIRMS, Stadia</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <div class="chk">
@@ -1258,7 +1276,7 @@
         </div>
     </details>
 
-    <details class="card update-card">
+    <details data-desktop-group="5" class="card update-card">
         <summary><span class="ico">&#8635;</span><span data-i18n="portal.section.updates.title">Updates</span><span class="sum" data-i18n="portal.section.updates.summary">version, install</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <div class="update-row">
@@ -1300,7 +1318,7 @@
         </div>
     </details>
 
-    <details class="card wifi-card" id="wifi-card">
+    <details data-desktop-group="5" class="card wifi-card" id="wifi-card">
         <summary><span class="ico">&#128246;</span><span data-i18n="portal.section.wifi.title">Wi-Fi</span><span class="sum" id="wifi-card-sum"></span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <div class="wifi-picker" id="wifi-picker"></div>
@@ -1308,7 +1326,7 @@
         </div>
     </details>
 
-    <details class="card system-card">
+    <details data-desktop-group="5" class="card system-card">
         <summary><span class="ico">&#9881;</span><span data-i18n="portal.section.system.title">System</span><span class="sum" data-i18n="portal.section.system.summary">power, Wi-Fi</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <p class="hint" data-i18n="portal.system.wifi_setup.hint">When enabled (default), FlightScnr opens the setup hotspot if the network stays down past a short grace period. Turn this off on mesh or always-on Wi-Fi so NetworkManager can keep reconnecting. First-time setup with no saved Wi-Fi still uses the QR hotspot. Use Start Wi-Fi setup for recovery.</p>
@@ -1357,7 +1375,7 @@
         </div>
     </details>
 
-    <details class="card irreversible-card">
+    <details data-desktop-group="5" class="card irreversible-card">
         <summary><span class="ico">&#9888;</span><span data-i18n="portal.section.master_caution.title">Master Caution</span><span class="sum" data-i18n="portal.section.master_caution.summary">wipe, reinstall</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <p class="hint">Download settings from <strong data-i18n="portal.master_caution.system">System</strong> first if you want to keep radar prefs and API keys. Wi-Fi and dump1090 are not touched. If this button fails with a sudo error, tap <strong>Update Now</strong> or <strong>Finish install</strong> once so sudoers is updated.</p>
@@ -5146,6 +5164,8 @@ document.addEventListener("DOMContentLoaded", () => {
         function sectionTitle(det) {
             const sum = det.querySelector(":scope > summary");
             if (!sum) return "";
+            const title = sum.querySelector("[data-i18n]");
+            if (title) return title.textContent.trim();
             let t = "";
             for (const n of sum.childNodes) if (n.nodeType === 3) t += n.textContent;
             return t.replace(/\s+/g, " ").trim();
@@ -5176,6 +5196,7 @@ document.addEventListener("DOMContentLoaded", () => {
             inp.blur();
             for (let n = entry.el; n; n = n.parentElement)
                 if (n.tagName === "DETAILS") n.open = true;
+            if (window.desktopRevealSetting) window.desktopRevealSetting(entry.el);
             entry.el.scrollIntoView({ behavior: "smooth", block: "center" });
             entry.el.classList.remove("search-hit");
             void entry.el.offsetWidth;
@@ -5460,5 +5481,30 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     })();
 </script>
+<script>
+(function(){
+ const nav=document.querySelector('.desktop-nav');
+ function updateNavOffset(){
+  const offset=nav&&getComputedStyle(nav).position==='sticky'?nav.getBoundingClientRect().height:0;
+  document.documentElement.style.setProperty('--portal-nav-offset',offset+'px');
+ }
+ updateNavOffset();
+ window.addEventListener('resize',updateNavOffset);
+ if(nav&&window.ResizeObserver)new ResizeObserver(updateNavOffset).observe(nav);
+ const cards=[...document.querySelectorAll('[data-desktop-group]')];
+ const buttons=[...document.querySelectorAll('[data-category]')];
+ function select(key){
+  if(!buttons.some(b=>b.dataset.category===key)) key='0';
+  cards.forEach(c=>c.hidden=key!=='all'&&c.dataset.desktopGroup!==key);
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.category===key)));
+  document.getElementById('desktop-heading').textContent=buttons.find(b=>b.dataset.category===key).textContent;
+  try{sessionStorage.setItem('flightscnrDesktopCategory',key)}catch(e){}
+ }
+ buttons.forEach(b=>b.addEventListener('click',()=>select(b.dataset.category)));
+ window.desktopRevealSetting=el=>{const card=el.closest('[data-desktop-group]');if(card&&card.hidden)select(card.dataset.desktopGroup);};
+ let initial='0';try{initial=sessionStorage.getItem('flightscnrDesktopCategory')||'0'}catch(e){} select(initial);
+})();
+</script>
+<script src="/static/guide/guide.js" defer></script>
 </body>
 </html>

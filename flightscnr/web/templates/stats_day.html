@@ -21,9 +21,18 @@
         th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #eee; font-size: 13px; }
         th { color: #888; font-size: 11px; text-transform: uppercase; }
         .scroll-table { max-height: 300px; overflow-y: auto; }
-    </style>
+
+.desktop-nav{display:flex;flex-wrap:wrap;gap:.35rem;padding:.55rem;background:#141b18;border:1px solid #34443b;border-radius:12px;margin:0 0 1rem;font:600 14px system-ui;text-align:left;position:sticky;top:0;z-index:60;}
+.desktop-nav a{padding:.65rem .9rem;color:#dce8df;text-decoration:none;border-radius:7px;white-space:nowrap;}
+.desktop-nav a:hover,.desktop-nav a[aria-current=page]{background:#225b38;color:#fff;}
+
+body{max-width:1200px;margin:0 auto;padding:16px;box-sizing:border-box;}
+iframe{box-sizing:border-box;height:calc(100vh - 155px);}
+</style>
+<link rel="stylesheet" href="/static/guide/guide.css">
 </head>
 <body>
+{% include 'navigation.html' %}
     <div>
         <a class="back" href="/stats">← Stats</a>
         <a class="back" href="/">← Dashboard</a>

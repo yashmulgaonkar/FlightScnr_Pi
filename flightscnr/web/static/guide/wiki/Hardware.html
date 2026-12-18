@@ -1,0 +1,113 @@
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../guide.css"><style>img{max-width:100%;height:auto}table{display:block;overflow:auto}td,th{padding:8px;border:1px solid #456252}pre{overflow:auto}</style><body class="guide-page"><main><p><a href="/guide">← User Guide</a></p><h1 id="hardware">Hardware</h1>
+<p>[Image unavailable offline]</p>
+<p><strong>Pages in this section</strong></p>
+<ul>
+<li><strong>Hardware</strong> (this page) - bill of materials and links</li>
+<li><a href="Hardware-Assembly.html">Assembly</a> - physical build with or without USB speaker</li>
+</ul>
+<p>For OS install, display overlay, and software setup, see <a href="Software-Setup.html">Software Setup</a>.</p>
+<h2 id="bill-of-materials">Bill of materials</h2>
+<table>
+<thead>
+<tr>
+<th>Qty</th>
+<th>Item</th>
+<th>Notes</th>
+<th>Link</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><strong>Raspberry Pi 4 Model B</strong> (2 GB or 4 GB RAM)</td>
+<td>Tested on Pi 4; Pi 3B+/Pi 5 also work with the Waveshare panel. Needs desktop OS for pygame/X11.</td>
+<td><a href="https://www.raspberrypi.com/products/raspberry-pi-4-model-b/">raspberrypi.com</a></td>
+</tr>
+<tr>
+<td>1</td>
+<td><strong>Waveshare 4″ round DSI panel</strong></td>
+<td>720×720, capacitive touch. Either the original <a href="https://www.waveshare.com/4inch-dsi-lcd-c.htm?&amp;aff_id=108718">4inch DSI LCD (C)</a> or the newer <a href="https://www.waveshare.com/4-dsi-touch-c.htm?&amp;aff_id=108718">4-DSI-TOUCH-C</a> (different bezel, same housing). Not the 480×800 or HDMI round variants. The newer panel needs a different boot overlay and its <strong>power cable is mandatory</strong>. See <a href="Software-Setup.html#3-enable-the-panel-in-firmware">Software Setup#3-Enable-the-panel-in-firmware</a>. <strong>Or</strong> use the 7″ panel below instead.</td>
+<td><a href="https://www.waveshare.com/4inch-dsi-lcd-c.htm?&amp;aff_id=108718">LCD (C)</a> · <a href="https://www.waveshare.com/4-dsi-touch-c.htm?&amp;aff_id=108718">4-DSI-TOUCH-C</a></td>
+</tr>
+<tr>
+<td>0–1</td>
+<td><strong>Waveshare 7″ round 1080×1080 LCD</strong> (alternative to the 4″ panel)</td>
+<td>1080×1080 round touch display over <strong>HDMI</strong> (no DSI overlay). Needs HDMI timings in <code>config.txt</code> and <code>DISPLAY_WIDTH</code> / <code>DISPLAY_HEIGHT</code> set to 1080. The 4″ enclosure does not fit this panel. See <a href="Software-Setup.html#7-inch-1080x1080-hdmi-panel">Software Setup#7-inch-1080x1080-HDMI-panel</a>.</td>
+<td><a href="https://www.waveshare.com/7inch-1080x1080-lcd.htm?&amp;aff_id=108718">Waveshare</a></td>
+</tr>
+<tr>
+<td>1</td>
+<td><strong>microSD card</strong> (32 GB+, A2 recommended)</td>
+<td>Flash <strong>Raspberry Pi OS (64-bit) with desktop</strong>.</td>
+<td></td>
+</tr>
+<tr>
+<td>1</td>
+<td><strong>USB-C power supply</strong> (5 V, <strong>3 A</strong> minimum)</td>
+<td>Official Pi 4 PSU or equivalent. Plugs into the cable on the display USB-C pigtail to power the <strong>entire device</strong>.</td>
+<td></td>
+</tr>
+<tr>
+<td>1</td>
+<td><strong>Enclosure / Stand</strong> (no speaker)</td>
+<td>3D-printed desktop enclosure <strong>without</strong> USB-speaker bay.</td>
+<td><a href="https://makerworld.com/en/models/3024952-flightscnrpi-large-ads-b-traffic-sweeping-radar#profileId-3399104">MakerWorld</a></td>
+</tr>
+<tr>
+<td>0–1</td>
+<td><strong>Enclosure / Stand</strong> (with speaker)</td>
+<td>Alternate print profile <strong>with</strong> USB-speaker bay - use instead of the no-speaker enclosure for Option B.</td>
+<td><a href="https://makerworld.com/en/models/3024952-flightscnrpi-large-ads-b-traffic-sweeping-radar#profileId-3532792">MakerWorld</a></td>
+</tr>
+<tr>
+<td>4</td>
+<td>M4×8mm button head screws</td>
+<td>Attach screen to the enclosure</td>
+<td></td>
+</tr>
+<tr>
+<td>2</td>
+<td>M2.5×10mm button head screws</td>
+<td>Attach the fan heat sink to the Raspberry Pi</td>
+<td></td>
+</tr>
+<tr>
+<td>0–1</td>
+<td><strong>Heatsink + fan</strong> (optional)</td>
+<td>Recommended for 24/7 operation on Pi 4. Bore out the screw holes on the heat sink with a 3 mm drill bit to convert them into clearance holes for the M2.5 screws. After install, <code>install-pi.sh</code> enables <code>gpio-fan</code> on <strong>GPIO 14</strong> (on at <strong>60°C</strong>).</td>
+<td><a href="https://www.waveshare.com/pi4-fan-pwm.htm?&amp;aff_id=108718">Waveshare</a></td>
+</tr>
+<tr>
+<td>1</td>
+<td>90° USB-C connector</td>
+<td>Onto the <strong>USB-C port on the display backpanel PCBA</strong> - device power input.</td>
+<td><a href="https://www.amazon.com/dp/B07JK2PM7B">Amazon</a> or <a href="https://www.amazon.com/CableCreation-Degree-Adapter-Compatible-Notebook/dp/B0DCFTSKM4">Amazon</a></td>
+</tr>
+<tr>
+<td>1</td>
+<td>USB A-C or USB C-C cable</td>
+<td>From the 90° USB-C adapter to the <strong>5 V / 3 A</strong> power supply (powers the entire device).</td>
+<td></td>
+</tr>
+<tr>
+<td>0–1</td>
+<td><strong>USB speaker</strong> (optional)</td>
+<td>For built-in ATC / hourly chime with the speaker enclosure. Tested: <a href="https://www.amazon.com/HONKYOB-Speaker-Computer-Multimedia-Notebook/dp/B075M7FHM1">HONKYOB USB Mini Speaker</a>. See <a href="Hardware-Assembly.html#Option-B---With-USB-speaker">Hardware Assembly - Option B</a>. Bluetooth is an alternative without a wired speaker.</td>
+<td><a href="https://www.amazon.com/HONKYOB-Speaker-Computer-Multimedia-Notebook/dp/B075M7FHM1">Amazon</a></td>
+</tr>
+<tr>
+<td>0–1</td>
+<td><strong>180° USB-A adapter</strong> (Option B only)</td>
+<td>Male-to-female Type-A, 180° up-angled - connects the <strong>USB speaker</strong> to a Pi USB-A port. Not used for device power.</td>
+<td><a href="https://www.amazon.com/dp/B0C2CBZ28B">Amazon B0C2CBZ28B</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="build-options">Build options</h2>
+<p>See <a href="Hardware-Assembly.html">Hardware Assembly</a> for two paths:</p>
+<ul>
+<li><strong>Without USB speaker</strong> - print the <a href="https://makerworld.com/en/models/3024952-flightscnrpi-large-ads-b-traffic-sweeping-radar#profileId-3399104">no-speaker enclosure</a>; optional Bluetooth audio later</li>
+<li><strong>With USB speaker</strong> - print the <a href="https://makerworld.com/en/models/3024952-flightscnrpi-large-ads-b-traffic-sweeping-radar#profileId-3532792">speaker enclosure</a> and install a USB speaker (e.g. <a href="https://www.amazon.com/HONKYOB-Speaker-Computer-Multimedia-Notebook/dp/B075M7FHM1">HONKYOB</a>) before closing the case</li>
+</ul>
+<h2 id="enclosure-license-note">Enclosure license note</h2>
+<p>The 3D-printed enclosure is <strong>not</strong> part of the firmware repository. See <a href="Credits-and-License.html">Credits and License</a> and the license on the MakerWorld model page (both print profiles) before downloading, printing, or sharing.</p><hr><p>FlightScnr Pi by Yash Mulgaonkar · <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/wiki/Hardware">Original wiki</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>; third-party assets retain their respective terms. Adapted for offline display.</p></main></body></html>
