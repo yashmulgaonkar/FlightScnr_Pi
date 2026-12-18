@@ -374,7 +374,7 @@ TEMPERATURE_LOCATION = _require("TEMPERATURE_LOCATION")
 if not TEMPERATURE_LOCATION and location_configured():
     TEMPERATURE_LOCATION = f"{LOCATION_HOME[0]},{LOCATION_HOME[1]}"
 TEMPERATURE_UNITS = os.environ.get("TEMPERATURE_UNITS", "imperial")
-FORECAST_DAYS = int(os.environ.get("FORECAST_DAYS", "3"))
+FORECAST_DAYS = int(os.environ.get("FORECAST_DAYS", "6"))
 
 # --- Web portal ---
 WEB_PORT = int(os.environ.get("WEB_PORT", "80"))

@@ -101,14 +101,22 @@ class TestDetailScreenDots:
 
 class TestCurvedChromeBreadcrumb:
     def test_curved_chrome_screens_use_the_rim_band(self):
-        from display.round_touch.app import RoundTouchDisplay, SCREEN_FORECAST, SCREEN_SETTINGS
+        from display.round_touch.app import RoundTouchDisplay, SCREEN_SETTINGS
 
         x = theme.CENTER_X
         y = theme.CENTER_Y - int(theme.VISIBLE_RADIUS * 0.90)
-        for screen in (SCREEN_FORECAST, SCREEN_SETTINGS):
-            fake = type("F", (), {})()
-            fake.screen = screen
-            assert RoundTouchDisplay._breadcrumb_tapped(fake, x, y), screen
+        fake = type("F", (), {})()
+        fake.screen = SCREEN_SETTINGS
+        assert RoundTouchDisplay._breadcrumb_tapped(fake, x, y)
+
+    def test_clock_header_is_not_a_breadcrumb(self):
+        # Its clock header owns the top: time -> clock, bell -> alarm.
+        from display.round_touch.app import RoundTouchDisplay, SCREEN_CLOCK
+
+        fake = type("F", (), {})()
+        fake.screen = SCREEN_CLOCK
+        y = theme.CENTER_Y - int(theme.VISIBLE_RADIUS * 0.90)
+        assert not RoundTouchDisplay._breadcrumb_tapped(fake, theme.CENTER_X, y)
 
     def test_flip_board_never_treats_the_rim_as_breadcrumb(self):
         from display.round_touch.app import RoundTouchDisplay, SCREEN_FLIP_BOARD

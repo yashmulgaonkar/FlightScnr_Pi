@@ -65,7 +65,7 @@ def open_payload():
     return {
         "timezone": PROVIDER_TZ,
         "current": {"temperature_2m": 20, "relative_humidity_2m": 55,
-                    "weather_code": 0, "wind_speed_10m": 4, "wind_direction_10m": 0},
+                    "apparent_temperature": 18, "weather_code": 0, "wind_speed_10m": 4, "wind_direction_10m": 0},
         "daily": {"time": [int((day + timedelta(days=i)).timestamp()) for i in range(3)],
                   "temperature_2m_min": [10, 11, 12], "temperature_2m_max": [20, 21, 22],
                   "weather_code": [0, 61, 95], "precipitation_probability_mean": [0, 20, 50],
@@ -75,7 +75,7 @@ def open_payload():
 
 def tomorrow_current():
     return Response({"data": {"values": {"temperature": 22, "humidity": 40,
-                                         "weatherCode": 1101, "windSpeed": 3,
+                                         "temperatureApparent": 21, "weatherCode": 1101, "windSpeed": 3,
                                          "windDirection": 90}}})
 
 
@@ -124,7 +124,8 @@ def isolated_weather(monkeypatch, tmp_path, provider_local_time):
     for name, value in {
         "_cached_temp": None, "_cached_temp_ts": 0, "_cached_temp_units": None,
         "_cached_forecast": None, "_cached_forecast_ts": 0, "_cached_forecast_units": None,
-        "_cached_weather_code": None, "_cached_wind_speed": None,
+        "_cached_weather_code": None, "_cached_wind_speed": None, "_cached_feels_like": None,
+        "_cached_forecast_days": None,
         "_cached_wind_direction": None, "_wind_fetch_ts": 0,
         "_current_source": None, "_forecast_source": None, "_wind_source": None,
     }.items():
@@ -472,3 +473,52 @@ def test_new_messages_fall_back_to_english(tmp_path):
         assert tr("weather.attribution.icons") == "Icônes : Tomorrow.io"
     finally:
         activate("en")
+
+
+def test_feels_like_from_tomorrow_realtime(isolated_weather):
+    assert t.grab_temperature_and_humidity() == (22, 40)
+    assert t.current_feels_like() == 21
+    assert wd.refresh()["feels_like"] == 21
+
+
+def test_feels_like_from_open_meteo_fallback(isolated_weather):
+    isolated_weather.responses["realtime"] = Response({}, 500)
+    assert t.grab_temperature_and_humidity() == (20, 55)
+    assert t.current_feels_like() == 18
+    params = [kw for route, kw in isolated_weather.calls if route == "open"][0]["params"]
+    assert "apparent_temperature" in params["current"]
+
+
+def test_feels_like_survives_restart_cache(isolated_weather):
+    t.grab_temperature_and_humidity()
+    with open(t._TEMP_CACHE_FILE, encoding="utf-8") as fh:
+        assert "\"feels_like\": 21" in fh.read()
+
+
+def test_feels_like_absent_is_none(isolated_weather):
+    current = tomorrow_current().payload
+    del current["data"]["values"]["temperatureApparent"]
+    isolated_weather.responses["realtime"] = Response(current)
+    t.grab_temperature_and_humidity()
+    assert t.current_feels_like() is None
+
+
+def test_forecast_cache_for_other_day_count_is_refetched(monkeypatch, isolated_weather):
+    # Fresh cache, but fetched while FORECAST_DAYS was 3 (e.g. before an update).
+    assert len(t.grab_forecast()) == 1
+    calls = len(isolated_weather.calls)
+    assert t.grab_forecast() and len(isolated_weather.calls) == calls  # cached
+    monkeypatch.setattr(t, "FORECAST_DAYS", 6)
+    t.grab_forecast()
+    assert len(isolated_weather.calls) == calls + 1
+    assert t._cached_forecast_days == 6
+    with open(t._FORECAST_CACHE_FILE, encoding="utf-8") as fh:
+        assert json.load(fh)["days"] == 6
+
+
+def test_display_cache_for_other_day_count_is_rebuilt(monkeypatch, isolated_weather):
+    assert wd.refresh()["forecast_days"] == 3
+    monkeypatch.setattr(t, "FORECAST_DAYS", 6)
+    calls = len(isolated_weather.calls)
+    assert wd.refresh()["forecast_days"] == 6
+    assert len(isolated_weather.calls) > calls

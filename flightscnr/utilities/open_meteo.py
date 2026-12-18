@@ -86,6 +86,7 @@ def normalize(payload: dict) -> dict:
     current = {
         "temperature": number(raw.get("temperature_2m")),
         "humidity": number(raw.get("relative_humidity_2m")),
+        "apparent_temperature": number(raw.get("apparent_temperature")),
         "weather_code": weather_code(raw.get("weather_code")),
         "wind_speed": number(raw.get("wind_speed_10m")),
         "wind_direction": number(raw.get("wind_direction_10m")),
@@ -200,7 +201,7 @@ def fetch(coords, forecast_days: int = 3, *, force: bool = False) -> dict | None
             response = get_session().get(API_URL, params={
                 "latitude": lat,
                 "longitude": lon,
-                "current": "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m",
+                "current": "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m",
                 "daily": "temperature_2m_min,temperature_2m_max,weather_code,precipitation_probability_mean,sunrise,sunset",
                 "temperature_unit": "celsius",
                 "wind_speed_unit": "ms",

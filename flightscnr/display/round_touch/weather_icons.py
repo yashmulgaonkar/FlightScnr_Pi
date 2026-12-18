@@ -321,13 +321,35 @@ def draw_attribution(
         font = draw.load_font(max(8, theme.s(10)))
     if color is None:
         color = theme.HINT
-    providers = []
-    for source, name in (("tomorrow", "Tomorrow.io"), ("open-meteo", "Open-Meteo")):
-        if source in (sources or {}).values():
-            providers.append(name)
-    if providers:
+    data_line = data_attribution(sources)
+    if data_line:
         y = draw.draw_center_line(
-            surface, tr("weather.attribution.data", providers=" + ".join(providers)),
-            y - font.get_height() - theme.s(2), font, color,
+            surface, data_line, y - font.get_height() - theme.s(2), font, color,
         )
     return draw.draw_center_line(surface, tr("weather.attribution.icons"), y, font, color)
+
+
+def data_providers(sources: dict | None) -> list[str]:
+    """Display names of the weather data sources in use."""
+    used = (sources or {}).values()
+    return [name for source, name in (("tomorrow", "Tomorrow.io"), ("open-meteo", "Open-Meteo"))
+            if source in used]
+
+
+def credit_names(sources: dict | None) -> str:
+    """Data providers and the icon source (Tomorrow.io, CC BY 4.0) on one line,
+    each named once: 'Open-Meteo · Tomorrow.io'."""
+    names = data_providers(sources)
+    if "Tomorrow.io" not in names:
+        names.append("Tomorrow.io")
+    return " · ".join(names)
+
+
+def data_attribution(sources: dict | None) -> str | None:
+    """'Weather: <providers>' for the sources in use, or None when unknown."""
+    from i18n import tr
+
+    providers = data_providers(sources)
+    if not providers:
+        return None
+    return tr("weather.attribution.data", providers=" + ".join(providers))

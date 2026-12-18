@@ -43,7 +43,7 @@ try:
     from config import TEMPERATURE_LOCATION as _BOOT_TEMPERATURE_LOCATION
 except (ModuleNotFoundError, NameError, ImportError):
     TOMORROW_API_KEY = None
-    FORECAST_DAYS = 3
+    FORECAST_DAYS = 6
     _BOOT_TEMPERATURE_LOCATION = ""
 
 logger = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ def invalidate_caches() -> None:
     """Clear in-memory and file weather caches after portal unit change."""
     global _cached_temp, _cached_temp_ts, _cached_forecast, _cached_forecast_ts
     global _cached_temp_units, _cached_forecast_units, _cached_weather_code
-    global _cached_wind_speed, _cached_wind_direction
+    global _cached_wind_speed, _cached_wind_direction, _cached_feels_like
     global _current_source, _forecast_source, _wind_source, _wind_fetch_ts
     _cached_temp = None
     _cached_temp_ts = 0.0
@@ -105,6 +105,7 @@ def invalidate_caches() -> None:
     _cached_weather_code = None
     _cached_wind_speed = None
     _cached_wind_direction = None
+    _cached_feels_like = None
     _current_source = _forecast_source = _wind_source = None
     _wind_fetch_ts = 0.0
     for path in (_TEMP_CACHE_FILE, _FORECAST_CACHE_FILE):
@@ -538,11 +539,12 @@ def invalidate_temp_cache() -> None:
     """Clear realtime temp/wind caches only (keep forecast)."""
     global _cached_temp, _cached_temp_ts, _cached_temp_units, _cached_weather_code
     global _cached_wind_speed, _cached_wind_direction, _wind_fetch_ts
-    global _current_source, _wind_source
+    global _current_source, _wind_source, _cached_feels_like
     _cached_temp = None
     _cached_temp_ts = 0.0
     _cached_temp_units = None
     _cached_weather_code = None
+    _cached_feels_like = None
     _cached_wind_speed = None
     _cached_wind_direction = None
     _wind_fetch_ts = 0.0
@@ -566,12 +568,13 @@ def _load_file_cache(path):
         return None, 0, None
 
 
-def _save_file_cache(path, data, units: str | None = None, *, stamp=None, source=None):
-    """Save data + timestamp + units to file cache."""
+def _save_file_cache(path, data, units: str | None = None, *, stamp=None, source=None,
+                     days: int | None = None):
+    """Save data + timestamp + units to file cache (``days``: forecast length asked for)."""
     try:
         with open(path, "w") as f:
             _json.dump({"data": data, "ts": time.time() if stamp is None else stamp,
-                        "units": units, "source": source,
+                        "units": units, "source": source, "days": days,
                         "location": _temperature_location()}, f)
     except (PermissionError, OSError) as e:
         logger.warning(f"Cannot write cache {path}: {e}")
@@ -582,6 +585,7 @@ _cached_temp = None
 _cached_temp_ts = 0.0
 _cached_temp_units: str | None = None
 _cached_weather_code = None
+_cached_feels_like = None  # apparent temperature, metric (°C)
 _cached_wind_speed = None
 _cached_wind_direction = None
 _wind_fetch_ts = 0.0
@@ -630,6 +634,7 @@ def _save_temperature() -> None:
     _save_file_cache(_TEMP_CACHE_FILE, {
         "temperature": temp, "humidity": humidity,
         "weather_code": _cached_weather_code,
+        "feels_like": _cached_feels_like,
         "wind_speed": _cached_wind_speed, "wind_direction": _cached_wind_direction,
         "wind_source": _wind_source,
     }, "metric", stamp=_cached_temp_ts, source=_current_source)
@@ -657,6 +662,7 @@ if _startup_temp and (time.time() - _startup_temp_ts) < _TEMP_CACHE_TTL * 2:
     if isinstance(_startup_temp, dict):
         _cached_temp = (_startup_temp.get("temperature"), _startup_temp.get("humidity"))
         _cached_weather_code = _startup_temp.get("weather_code")
+        _cached_feels_like = number(_startup_temp.get("feels_like"))
         _store_wind(_startup_temp.get("wind_speed"), _startup_temp.get("wind_direction"))
         _wind_source = _startup_temp.get("wind_source")
     else:
@@ -670,6 +676,14 @@ def current_weather_code():
     """Latest weather code from realtime (may be None)."""
     _check_location()
     return _cached_weather_code
+
+
+def current_feels_like():
+    """Latest apparent ("feels like") temperature in display units, or None."""
+    _check_location()
+    if _cached_feels_like is None:
+        return None
+    return _convert_temperature(_cached_feels_like, "metric")
 
 
 def current_wind():
@@ -711,6 +725,11 @@ def _parse_lat_lon() -> tuple[float, float] | None:
         return None
 
 
+def weather_coords() -> tuple[float, float] | None:
+    """(lat, lon) the weather is fetched for, or None when unset."""
+    return _parse_lat_lon()
+
+
 def _open_meteo_weather(*, force=False):
     from utilities import open_meteo
 
@@ -740,7 +759,7 @@ def _return_temperature():
 
 def _fallback_temperature(*, force=False):
     global _cached_temp, _cached_temp_ts, _cached_temp_units, _cached_weather_code
-    global _current_source, _wind_source
+    global _current_source, _wind_source, _cached_feels_like
     result = _open_meteo_weather(force=force)
     if result:
         cur = result.get("current") or {}
@@ -751,6 +770,7 @@ def _fallback_temperature(*, force=False):
             _cached_temp_ts = stamp
             _cached_temp_units = "metric"
             _cached_weather_code = cur.get("weather_code")
+            _cached_feels_like = number(cur.get("apparent_temperature"))
             _current_source = "open-meteo"
             _store_wind(cur.get("wind_speed"), cur.get("wind_direction"))
             _wind_source = "open-meteo" if (
@@ -773,7 +793,7 @@ def grab_temperature_and_humidity(*, force: bool = False):
 
 def _grab_current(*, force=False):
     global _cached_temp, _cached_temp_ts, _cached_temp_units, _cached_weather_code
-    global _current_source, _wind_source
+    global _current_source, _wind_source, _cached_feels_like
     _check_location()
     if not force and _cached_temp and time.time() - _cached_temp_ts < _TEMP_CACHE_TTL:
         _ensure_wind()
@@ -801,6 +821,7 @@ def _grab_current(*, force=False):
         _cached_temp_units = "metric"
         code = number(values.get("weatherCode"))
         _cached_weather_code = int(code) if code is not None else None
+        _cached_feels_like = number(values.get("temperatureApparent"))
         _current_source = "tomorrow"
         _store_wind(values.get("windSpeed"), values.get("windDirection"))
         _wind_source = "tomorrow" if (
@@ -822,6 +843,7 @@ _cached_forecast = None
 _cached_forecast_ts = 0.0
 _cached_forecast_units: str | None = None
 _FORECAST_CACHE_TTL = 3600  # 1 hour
+_cached_forecast_days: int | None = None  # FORECAST_DAYS the cached forecast was fetched for
 
 
 def _interval_local_date(start: str) -> date | None:
@@ -879,6 +901,7 @@ if _startup_fc and (time.time() - _startup_fc_ts) < _FORECAST_CACHE_TTL * 2:
     _forecast_source = _startup_fc_meta.get("source") or "tomorrow"
     _cached_forecast_ts = _startup_fc_ts
     _cached_forecast_units = _startup_fc_units or "metric"
+    _cached_forecast_days = _startup_fc_meta.get("days")
     logger.info(f"Loaded cached forecast from file ({len(_startup_fc)} intervals)")
 
 
@@ -925,6 +948,7 @@ def _intervals_from_weather_forecast_payload(payload: dict) -> list:
 
 def _store_forecast_intervals(intervals: list, *, source="tomorrow", stamp=None) -> list:
     global _cached_forecast, _cached_forecast_ts, _cached_forecast_units, _forecast_source
+    global _cached_forecast_days
     usable = []
     for item in intervals:
         if not isinstance(item, dict) or not isinstance(item.get("values"), dict):
@@ -944,8 +968,9 @@ def _store_forecast_intervals(intervals: list, *, source="tomorrow", stamp=None)
     _cached_forecast_ts = time.time() if stamp is None else stamp
     _cached_forecast_units = "metric"
     _forecast_source = source
+    _cached_forecast_days = int(FORECAST_DAYS)
     _save_file_cache(_FORECAST_CACHE_FILE, intervals, "metric",
-                     stamp=_cached_forecast_ts, source=source)
+                     stamp=_cached_forecast_ts, source=source, days=_cached_forecast_days)
     return _return_forecast()
 
 
@@ -991,7 +1016,10 @@ def grab_forecast(tag="unknown", *, force: bool = False):
 
 def _grab_forecast(tag, *, force=False):
     _check_location()
-    if not force and _cached_forecast and time.time() - _cached_forecast_ts < _FORECAST_CACHE_TTL:
+    # A cache fetched for a different FORECAST_DAYS (e.g. before an update raised
+    # it) is stale: refetch once rather than show the short forecast for an hour.
+    if (not force and _cached_forecast and _cached_forecast_days == int(FORECAST_DAYS)
+            and time.time() - _cached_forecast_ts < _FORECAST_CACHE_TTL):
         if _forecast_from_today(_cached_forecast):
             return _return_forecast()
     if not _weather_enabled() or not TOMORROW_API_KEY or _rate_limited("forecast"):

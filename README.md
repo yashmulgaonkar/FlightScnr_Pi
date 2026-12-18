@@ -23,7 +23,7 @@ Current release: **2026.10.1.1** on `main`.
 
 ### Screens
 
-Radar home, flight detail, **tracked flight** with route map, **Follow / Live** map, clock faces (digital, analog, night altimeter, Flieger) plus moon and forecast, an airport METAR card, and a split-flap **arrivals / departures** board — swipe between them on the round touch display (720×720 on 4″, 1080×1080 on 7″). **Swipe right** on radar opens Tracked (when a track is active), then again for Follow / Live. **Swipe left** opens the arrivals board. Saved favorite locations open from the HUD **Home** icon or Settings → Options.
+Radar home, flight detail, **tracked flight** with route map, **Follow / Live** map, clock faces (digital with weather and a 5-day forecast, analog, night altimeter, Flieger) plus moon, an airport METAR card, and a split-flap **arrivals / departures** board — swipe between them on the round touch display (720×720 on 4″, 1080×1080 on 7″). **Swipe right** on radar opens Tracked (when a track is active), then again for Follow / Live. **Swipe left** opens the arrivals board. Saved favorite locations open from the HUD **Home** icon or Settings → Options.
 
 <table>
 <tr>

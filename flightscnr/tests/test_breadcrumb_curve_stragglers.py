@@ -61,11 +61,12 @@ def crumb_spy(monkeypatch):
 
 @pytest.mark.skipif(not _FONT_OK, reason="pygame.font unavailable")
 class TestCurvedBreadcrumbStragglers:
-    def test_forecast_uses_curved(self, crumb_spy):
-        from display.round_touch.screens import forecast
+    def test_clock_has_header_not_breadcrumb(self, crumb_spy):
+        # The clock screen's header (power, time, alarm) replaces the breadcrumb.
+        from display.round_touch.screens import clock
 
-        forecast.draw_forecast(_surface())
-        assert ["Radar", "Clock", "Forecast"] in crumb_spy["curved"]
+        clock.draw_clock(_surface())
+        assert not crumb_spy["curved"]
         assert not crumb_spy["straight"]
 
     def test_update_notes_uses_curved(self, crumb_spy):
@@ -120,5 +121,5 @@ class TestCurvedTapBand:
         import inspect
 
         src = inspect.getsource(app_mod.RoundTouchDisplay._breadcrumb_tapped)
-        for const in ("SCREEN_FORECAST", "SCREEN_UPDATE_NOTES", "SCREEN_TRACKED"):
+        for const in ("SCREEN_CLOCK", "SCREEN_UPDATE_NOTES", "SCREEN_TRACKED"):
             assert const in src, f"{const} missing from curved tap band"

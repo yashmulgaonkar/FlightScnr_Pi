@@ -185,7 +185,7 @@ def _fmt_time(value) -> str:
         return "—"
 
 
-def _parse_days(intervals: list, max_days: int = 3) -> list[dict]:
+def _parse_days(intervals: list, max_days: int = 6) -> list[dict]:
     """Normalize provider intervals without caching localized presentation."""
     days = []
     today = _today()
@@ -253,7 +253,18 @@ def _localized_payload(payload: dict | None) -> dict | None:
     out["weather_label"] = weather_code_label(
         payload.get("weather_code"), catalog=selected
     )
+    out["feels_like"] = _feels_like() if payload.get("temp") is not None else None
     return out
+
+
+def _feels_like():
+    """Apparent temperature from the latest realtime reading (display units)."""
+    try:
+        from utilities.temperature import current_feels_like
+
+        return current_feels_like()
+    except Exception:
+        return None
 
 
 def _merge_aqi(payload: dict, *, force: bool = False) -> dict:
@@ -296,6 +307,16 @@ def _provider_metadata(base=None, *, include_forecast=True) -> dict:
     for section in ("current", "forecast", "wind"):
         sources.setdefault(section, None)
     return {"sources": sources, "timestamps": stamps}
+
+
+def _forecast_days() -> int | None:
+    """Forecast length the provider layer fetches; a cached payload must match it."""
+    try:
+        from utilities import temperature
+
+        return int(temperature.FORECAST_DAYS)
+    except Exception:
+        return None
 
 
 def _payload_timestamp(payload) -> float:
@@ -354,7 +375,8 @@ def refresh(force: bool = False) -> dict | None:
     units = unit_symbol()
     today = _today()
     cached = _CACHE.get("payload")
-    if not force and cached and cached.get("unit") == units and _CACHE.get("date") == today:
+    if (not force and cached and cached.get("unit") == units and _CACHE.get("date") == today
+            and cached.get("forecast_days") == _forecast_days()):
         ttl = _CACHE_TTL_S if cached.get("ready") else _FAIL_RETRY_S
         if now - _CACHE["ts"] < ttl:
             # Keep wind / AQI fresh even when the rest of the payload is TTL-cached.
@@ -409,6 +431,7 @@ def refresh(force: bool = False) -> dict | None:
             "wind_speed": None,
             "wind_direction": None,
             "wind_unit": "m/s",
+            "forecast_days": _forecast_days(),
             "aqi": None,
             "ready": False,
         }
@@ -446,6 +469,7 @@ def refresh(force: bool = False) -> dict | None:
         "wind_speed": wind_speed,
         "wind_direction": wind_direction,
         "wind_unit": wind_unit,
+        "forecast_days": _forecast_days(),
         "aqi": None,
         "ready": temp is not None or bool(days),
     }
@@ -585,6 +609,7 @@ def refresh_current(force: bool = False) -> dict | None:
         "wind_speed": wind_speed,
         "wind_direction": wind_direction,
         "wind_unit": wind_unit,
+        "forecast_days": base.get("forecast_days"),
         "aqi": None,
         "ready": temp is not None or bool(days),
     }
