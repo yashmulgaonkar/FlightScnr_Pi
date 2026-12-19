@@ -27,7 +27,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Iterator, Literal
+from typing import Callable, Iterator, Literal
 
 logger = logging.getLogger("flightscnr.wifi_setup")
 
@@ -176,11 +176,25 @@ def force_requested() -> bool:
     )
 
 
+def _wired_ignored() -> set[str]:
+    """Interfaces named in FLIGHTSCNR_WIRED_IGNORE (a service/debug cable)."""
+    raw = os.environ.get("FLIGHTSCNR_WIRED_IGNORE", "") or ""
+    return {n.strip() for n in raw.split(",") if n.strip()}
+
+
 def ethernet_up() -> bool:
-    """True when a wired interface has carrier (setup not needed)."""
+    """True when a wired interface has carrier (setup not needed).
+
+    Interfaces in FLIGHTSCNR_WIRED_IGNORE don't count: a laptop on a USB
+    ethernet adapter for SSH has carrier but no internet, and would otherwise
+    keep the device from ever opening Wi-Fi setup.
+    """
+    ignored = _wired_ignored()
     try:
         for name in os.listdir("/sys/class/net"):
             if name == "lo" or name.startswith(("wlan", "p2p-", "docker", "veth", "br")):
+                continue
+            if name in ignored:
                 continue
             carrier = f"/sys/class/net/{name}/carrier"
             oper = f"/sys/class/net/{name}/operstate"
@@ -548,6 +562,10 @@ def should_enter_setup_after_offline(offline_s: float) -> bool:
         return True
     if not _portal_auto_wifi_setup_hotspot():
         return False
+    # A join (device picker, portal, try-saved) takes the link down on
+    # purpose and can run past the grace; it ends by restoring something.
+    if client_join_busy():
+        return False
     if link_up():
         return False
     if setup_mode_active() and ap_radio_active():
@@ -587,6 +605,65 @@ def clear_wifi_connected_flag() -> None:
 
 def wifi_connect_signaled() -> bool:
     return os.path.isfile(CONNECTED_FLAG_PATH)
+
+
+def wifi_connect_signal_ssid() -> str:
+    """The SSID a successful join wrote into the connected flag ('' if none)."""
+    try:
+        with open(CONNECTED_FLAG_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return str(data.get("ssid") or "") if isinstance(data, dict) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def setup_radio_state() -> tuple[LinkState, bool]:
+    """``(link, hotspot_on)`` from one fresh nmcli pass, for the setup screen.
+
+    The setup screen used to read the link from the 2 s cache and the
+    hotspot straight from nmcli, at different moments. Right after a join
+    finished it could see "hotspot off" (true) with "link down" (stale) and
+    restart the hotspot over the network that had just connected. One pass
+    keeps the two answers consistent, and it also refreshes the shared cache.
+    """
+    global _link_up_cache, _link_up_cache_at, _link_probe_state
+    if ethernet_up():
+        state: LinkState = "up"
+        hotspot = False
+    else:
+        timeout = max(0.5, float(_LINK_PROBE_TIMEOUT_S))
+        state, hotspot = "unknown", False
+        proc = _nmcli("-t", "-f", "DEVICE,TYPE,STATE", "device", "status", timeout=timeout)
+        if proc.returncode == 0:
+            state = "down"
+            for line in (proc.stdout or "").splitlines():
+                parts = line.split(":")
+                if len(parts) < 3 or parts[0] != WLAN_IFACE or parts[1] != "wifi":
+                    continue
+                if not parts[2].startswith("connected"):
+                    break
+                con_proc = _nmcli("-g", "GENERAL.CONNECTION", "device", "show",
+                                  WLAN_IFACE, timeout=timeout)
+                con = (con_proc.stdout or "").strip()
+                if con_proc.returncode != 0 or not con:
+                    state = "unknown"
+                elif con == AP_CONNECTION_NAME:
+                    hotspot = True
+                else:
+                    mode = _nmcli("-g", "802-11-wireless.mode", "connection", "show",
+                                  con, timeout=timeout)
+                    if mode.returncode != 0:
+                        state = "unknown"
+                    elif (mode.stdout or "").strip().lower() == "ap":
+                        hotspot = True
+                    else:
+                        state = "up"
+                break
+    _link_probe_state = state
+    if state in ("up", "down"):
+        _link_up_cache = state == "up"
+        _link_up_cache_at = time.time()
+    return state, hotspot
 
 
 def request_enter_wifi_setup() -> bool:
@@ -713,9 +790,37 @@ def _radio_lock(timeout_s: float = 90.0) -> Iterator[None]:
             pass
 
 
+_AP_RADIO_TTL_S = 2.0
+_ap_radio_cache: tuple[float, bool] | None = None
+
+
+def _forget_ap_radio_cache() -> None:
+    global _ap_radio_cache
+    _ap_radio_cache = None
+
+
 def setup_mode_active() -> bool:
-    with _lock:
-        return _ap_active
+    """True while the setup hotspot is on the radio, in any process.
+
+    The display process starts the hotspot, so an in-memory flag is never set
+    in the portal process. Reading it there sent portal joins down the
+    "already online" path and switched the captive redirect off whenever a
+    network was saved (phones got a 404 instead of the setup page). The radio
+    is the one shared truth; the answer is cached briefly because the portal
+    asks on every request.
+    """
+    global _ap_radio_cache
+    now = time.monotonic()
+    cached = _ap_radio_cache
+    if cached is not None and now - cached[0] < _AP_RADIO_TTL_S:
+        return cached[1]
+    try:
+        active = bool(ap_radio_active())
+    except Exception:
+        logger.debug("Setup hotspot radio check failed", exc_info=True)
+        active = False
+    _ap_radio_cache = (now, active)
+    return active
 
 
 def status_message() -> str:
@@ -825,10 +930,16 @@ def _detect_gateway() -> str:
     return "10.42.0.1"
 
 
-def ensure_setup_ap() -> ApCredentials:
-    """Bring up the setup hotspot; idempotent."""
+def ensure_setup_ap(still_wanted: Callable[[], bool] | None = None) -> ApCredentials:
+    """Bring up the setup hotspot; idempotent.
+
+    ``still_wanted`` is asked once the radio lock is held, right before the
+    radio is touched: the display may have left setup while this call waited
+    for the lock, and starting the hotspot then cuts off a working network.
+    """
     global _ap_active
     invalidate_link_probe()
+    _forget_ap_radio_cache()
     # Portal join owns the radio — do not yank it back into AP mode mid-connect.
     if client_join_busy():
         creds = _load_or_create_ap_creds()
@@ -853,6 +964,9 @@ def ensure_setup_ap() -> ApCredentials:
         if client_join_busy():
             logger.info("Skipping setup AP start — client join in progress")
             return creds
+        if still_wanted is not None and not still_wanted():
+            logger.info("Skipping setup AP start — setup was left meanwhile")
+            return creds
         if ap_radio_active():
             with _lock:
                 _ap_active = True
@@ -867,6 +981,13 @@ def ensure_setup_ap() -> ApCredentials:
 
         _set_status("Starting setup Wi-Fi hotspot…")
         _write_captive_dns(creds.gateway)
+
+        # The radio cannot scan while it is a hotspot. Keep what it can see
+        # now so the device picker and portal still list nearby networks.
+        try:
+            list_wifi_networks(rescan=False)
+        except Exception:
+            logger.debug("Pre-hotspot scan failed", exc_info=True)
 
         # Free the radio from any lingering client association (common after a drop).
         _nmcli("device", "disconnect", WLAN_IFACE, timeout=20.0)
@@ -954,20 +1075,29 @@ def ensure_setup_ap() -> ApCredentials:
 
         with _lock:
             _ap_active = True
+        _forget_ap_radio_cache()
         _set_status(f"Setup hotspot ready: {creds.ssid}")
         return creds
 
 
 def stop_setup_ap() -> None:
-    """Tear down the setup hotspot and captive DNS."""
+    """Tear down the setup hotspot and captive DNS.
+
+    ``ensure_setup_ap`` frees the radio with ``nmcli device disconnect``,
+    which also blocks NetworkManager from auto-connecting wlan0 until it is
+    told otherwise. Allow it again here, or a saved network that is in range
+    never comes back after the hotspot stops.
+    """
     global _ap_active
     invalidate_link_probe()
     with _radio_lock():
         _remove_captive_dns()
         _nmcli("connection", "down", AP_CONNECTION_NAME, timeout=20.0)
         _nmcli("connection", "delete", AP_CONNECTION_NAME, timeout=20.0)
+        _nmcli("device", "set", WLAN_IFACE, "autoconnect", "yes", timeout=10.0)
         with _lock:
             _ap_active = False
+        _forget_ap_radio_cache()
         _set_status("Setup hotspot stopped")
 
 
@@ -1150,7 +1280,6 @@ def try_saved_wifi(*, timeout_s: float | None = None) -> tuple[bool, str]:
             or offline_grace_s()
         )
     )
-    restore_ap = True
     mark_client_join_busy("try-saved")
     try:
         _set_status("Trying saved Wi-Fi…")
@@ -1167,14 +1296,36 @@ def try_saved_wifi(*, timeout_s: float | None = None) -> tuple[bool, str]:
                 timeout=15.0,
             )
 
-        first = names[0]
+        per_try = min(45.0, max(15.0, wait_s))
+        plan = _saved_join_plan(names)
+        if plan:
+            # Saved networks the radio can see, strongest first. Only the
+            # first saved name used to get an explicit join, so a second
+            # network in range waited on NetworkManager's own timing.
+            first_failure = ""
+            for profile, ssid in plan[:3]:
+                _set_status(f"Trying “{ssid}”…")
+                with _radio_lock():
+                    up = _nmcli("connection", "up", profile, timeout=per_try)
+                if up.returncode == 0 and _wait_for_client_wifi(10.0):
+                    return _try_saved_connected(ssid)
+                if up.returncode == 0:
+                    _note_join_reason("no_ip")
+                    failure = f"Joined “{ssid}” but got no address"
+                else:
+                    failure = _join_failure_message(ssid, up, setup=True)
+                first_failure = first_failure or failure
+            if _wait_for_client_wifi(5.0):
+                return _try_saved_connected("")
+            msg = f"{first_failure} — setup hotspot restored"
+            _set_error(msg)
+            return False, msg
+
+        # Nothing saved is visible (or the scan failed): give NetworkManager
+        # one autoconnect window on the preferred profile, as before.
+        first = sorted(names, key=lambda n: not n.startswith(PROFILE_PREFIX))[0]
         with _radio_lock():
-            up = _nmcli(
-                "connection",
-                "up",
-                first,
-                timeout=min(45.0, max(15.0, wait_s)),
-            )
+            up = _nmcli("connection", "up", first, timeout=per_try)
         if up.returncode != 0:
             logger.info(
                 "Primary saved profile %r did not come up (rc=%s) — waiting %.0fs",
@@ -1184,12 +1335,10 @@ def try_saved_wifi(*, timeout_s: float | None = None) -> tuple[bool, str]:
             )
 
         if _wait_for_client_wifi(wait_s):
-            _set_status("Connected via saved Wi-Fi")
-            mark_wifi_connected()
-            restore_ap = False
-            return True, "Connected via saved Wi-Fi"
+            return _try_saved_connected("")
 
-        msg = "Saved Wi-Fi not found — setup hotspot restored"
+        _note_join_reason("not_found")
+        msg = "Saved Wi-Fi not in range — setup hotspot restored"
         _set_error(msg)
         return False, msg
     except Exception as exc:
@@ -1198,7 +1347,8 @@ def try_saved_wifi(*, timeout_s: float | None = None) -> tuple[bool, str]:
         _set_error(msg)
         return False, msg
     finally:
-        if restore_ap and not link_up():
+        # A fresh check: the cached link answer can be seconds old here.
+        if not link_up_blocking(fresh=True):
             try:
                 # Clear busy before restore so ensure_setup_ap is allowed.
                 clear_client_join_busy()
@@ -1208,6 +1358,26 @@ def try_saved_wifi(*, timeout_s: float | None = None) -> tuple[bool, str]:
         clear_client_join_busy()
         with _lock:
             _try_saved_busy = False
+
+
+def _try_saved_connected(ssid: str) -> tuple[bool, str]:
+    msg = f"Connected to “{ssid}”" if ssid else "Connected via saved Wi-Fi"
+    _set_status(msg)
+    mark_wifi_connected(ssid)
+    return True, msg
+
+
+def _saved_join_plan(names: list[str]) -> list[tuple[str, str]]:
+    """``[(profile, ssid)]`` for saved networks in range, strongest first."""
+    try:
+        scan = list_wifi_networks(rescan=True)
+        wanted = set(names)
+        profiles = [p for p in known_wifi_profiles() if p["name"] in wanted]
+        rows = known_wifi_networks(scan, profiles)
+    except Exception:
+        logger.debug("Saved Wi-Fi plan failed", exc_info=True)
+        return []
+    return [(r["profile"], r["ssid"]) for r in rows if r["in_range"]]
 
 
 def _split_terse(line: str) -> list[str]:
@@ -1244,7 +1414,7 @@ def list_wifi_networks(*, rescan: bool = True) -> list[dict]:
     proc = _nmcli(*args, timeout=45.0)
     if proc.returncode != 0:
         _set_error((proc.stderr or "Wi-Fi scan failed").strip())
-        return []
+        return _cached_scan_if_hotspot()
     by_ssid: dict[str, dict] = {}
     for line in (proc.stdout or "").splitlines():
         parts = _split_terse(line)
@@ -1272,6 +1442,46 @@ def list_wifi_networks(*, rescan: bool = True) -> list[dict]:
             row["in_use"] = row["in_use"] or in_use
     rows = list(by_ssid.values())
     rows.sort(key=lambda r: (-r["signal"], r["ssid"].lower()))
+    if not rows:
+        return _cached_scan_if_hotspot()
+    _save_scan_cache(rows)
+    return rows
+
+
+SCAN_CACHE_PATH = os.path.join(DATA_DIR, "wifi_scan_cache.json")
+_SCAN_CACHE_MAX_AGE_S = 3600.0
+
+
+def _save_scan_cache(rows: list[dict]) -> None:
+    """Remember the last real scan for when the radio is a hotspot."""
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        tmp = SCAN_CACHE_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"at": time.time(), "rows": rows}, fh)
+        os.replace(tmp, SCAN_CACHE_PATH)
+    except OSError:
+        logger.debug("Could not save Wi-Fi scan cache", exc_info=True)
+
+
+def _cached_scan_if_hotspot() -> list[dict]:
+    """The last real scan, marked ``cached``, while the setup hotspot is up.
+
+    In hotspot mode the radio returns nothing, so without this the device
+    picker and portal would show no nearby networks and every saved one as
+    "not in range". Outside hotspot mode an empty scan is the real answer.
+    """
+    if not setup_mode_active():
+        return []
+    try:
+        with open(SCAN_CACHE_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if time.time() - float(data.get("at") or 0.0) > _SCAN_CACHE_MAX_AGE_S:
+            return []
+        rows = [dict(r, in_use=False, cached=True) for r in data.get("rows") or []
+                if isinstance(r, dict) and r.get("ssid")]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
     return rows
 
 
@@ -1295,10 +1505,15 @@ def connect_to_wifi(ssid: str, password: str = "") -> tuple[bool, str]:
         stop_setup_ap()
         time.sleep(1.0)
 
-        # Delete any prior profile with the same name to avoid stale PSKs.
+        # A saved profile with this name may be the only working copy of the
+        # password. It used to be deleted before the new one was tried, so a
+        # mistyped password (or a network not in range) lost it. Build the new
+        # profile under a temporary name and swap only once it connects.
         safe_name = re.sub(r"[^\w.\-]+", "_", ssid)[:48] or "wifi"
-        con_name = f"flightscnr-{safe_name}"
-        _nmcli("connection", "delete", con_name)
+        final_name = f"{PROFILE_PREFIX}{safe_name}"
+        existing = {p["name"] for p in known_wifi_profiles()}
+        con_name = final_name + "-new" if final_name in existing else final_name
+        _nmcli("connection", "delete", final_name + "-new")
 
         # autoconnect=no until after an explicit `connection up`. Adding with
         # autoconnect=yes lets NM auto-activate while we also call up — that
@@ -1345,11 +1560,10 @@ def connect_to_wifi(ssid: str, password: str = "") -> tuple[bool, str]:
 
             proc = _nmcli("connection", "up", con_name, timeout=60.0)
             if proc.returncode != 0:
-                msg = (
-                    proc.stderr or proc.stdout or f"Could not join “{ssid}”"
-                ).strip()
+                msg = _join_failure_message(ssid, proc, setup=True)
                 _set_error(msg)
                 _nmcli("connection", "delete", con_name)
+                _flush_profiles()
                 return False, msg
 
         # Wait briefly for an address.
@@ -1368,13 +1582,24 @@ def connect_to_wifi(ssid: str, password: str = "") -> tuple[bool, str]:
                 *wifi_powersave_nmcli_args(),
                 timeout=15.0,
             )
+            if con_name != final_name:
+                _nmcli("connection", "delete", final_name)
+                _nmcli("connection", "modify", con_name, "connection.id", final_name,
+                       timeout=15.0)
+                con_name = final_name
+            _promote_profile(con_name)
+            _drop_other_profiles(ssid, keep=con_name)
+            _flush_profiles()
             _set_status(f"Connected to “{ssid}”")
             mark_wifi_connected(ssid)
             restore_ap = False
             return True, f"Connected to “{ssid}”"
 
+        _note_join_reason("no_ip")
         msg = f"Joined “{ssid}” but no IP yet — check the password and try again"
         _set_error(msg)
+        _nmcli("connection", "delete", con_name)
+        _flush_profiles()
         return False, msg
     except Exception as exc:
         logger.exception("connect_to_wifi failed")
@@ -1384,7 +1609,7 @@ def connect_to_wifi(ssid: str, password: str = "") -> tuple[bool, str]:
             _nmcli("connection", "delete", con_name)
         return False, msg
     finally:
-        if restore_ap and not link_up():
+        if restore_ap and not link_up_blocking(fresh=True):
             try:
                 clear_client_join_busy()
                 ensure_setup_ap()
@@ -1406,8 +1631,147 @@ def portal_ready() -> bool:
 # network it was on.
 
 PROFILE_PREFIX = "flightscnr-"
+# NetworkManager tries higher priorities first at boot. Profiles we made (from
+# a password someone just typed) beat older ones the OS image left behind.
+PROFILE_PRIORITY = 10
 _job_lock = threading.Lock()
-_job: dict = {"state": "idle", "ssid": "", "message": "", "at": 0.0}
+_job: dict = {"state": "idle", "ssid": "", "message": "", "at": 0.0, "reason": ""}
+# Why the most recent join failed: auth / not_found / timeout / no_ip / other.
+# Joins are serialized by the join-busy flag, so one slot is enough.
+_last_join_reason = ""
+
+_AUTH_HINTS = (
+    "secrets were required",
+    "no-secrets",
+    "802-1x",
+    "802.1x",
+    "4-way handshake",
+    "wrong password",
+    "wifi-sec.psk",
+    "invalid password",
+)
+_NOT_FOUND_HINTS = (
+    "no network with ssid",
+    "could not be found",
+    "ssid-not-found",
+    "ssid not found",
+)
+
+
+def classify_join_failure(detail: str, returncode: int = 1) -> str:
+    """Sort an ``nmcli connection up`` failure into a reason the UI can act on."""
+    if returncode == 124:
+        return "timeout"
+    text = (detail or "").lower()
+    if any(h in text for h in _AUTH_HINTS):
+        return "auth"
+    if any(h in text for h in _NOT_FOUND_HINTS):
+        return "not_found"
+    if "timed out" in text or "timeout" in text:
+        return "timeout"
+    return "other"
+
+
+def _note_join_reason(reason: str) -> None:
+    global _last_join_reason
+    _last_join_reason = reason or ""
+
+
+def take_join_reason() -> str:
+    """Return and clear the reason the last join failed ('' if none)."""
+    global _last_join_reason
+    reason, _last_join_reason = _last_join_reason, ""
+    return reason
+
+
+def _ssid_visible(ssid: str) -> bool | None:
+    """Whether a fresh scan sees ``ssid``; None when the scan itself failed."""
+    try:
+        proc = _nmcli("-t", "-f", "SSID", "device", "wifi", "list", "--rescan", "yes",
+                      timeout=20.0)
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    names = {_split_terse(line)[0].strip() for line in (proc.stdout or "").splitlines()}
+    names.discard("")
+    if not names:
+        return None
+    return ssid in names
+
+
+_PHONE_HOTSPOT_HINT = " — if it's a phone's hotspot, scan the QR with a different phone"
+
+
+def _join_failure_message(
+    ssid: str, proc: subprocess.CompletedProcess, *, setup: bool = False
+) -> str:
+    """User-facing reason for a failed ``connection up``.
+
+    NetworkManager reports a network that never answers ("association took
+    too long") the same way as a wrong password ("asking for new secrets").
+    A phone acting as the hotspot stops broadcasting while it is itself on
+    the setup hotspot, which made every such join read "password may have
+    changed". A fresh scan tells the two apart. ``setup``: the radio just
+    left the setup hotspot, so the phone-hotspot hint applies.
+    """
+    detail = (proc.stderr or proc.stdout or "").strip()
+    reason = classify_join_failure(detail, proc.returncode)
+    if reason in ("auth", "timeout") and _ssid_visible(ssid) is False:
+        reason = "not_found"
+    _note_join_reason(reason)
+    logger.info("Wi-Fi join of %r failed (%s): %s", ssid, reason,
+                detail.splitlines()[-1] if detail else f"rc={proc.returncode}")
+    if reason == "auth":
+        return f"Couldn't join “{ssid}” — the password may have changed"
+    if reason == "not_found":
+        return f"“{ssid}” isn't in range right now" + (_PHONE_HOTSPOT_HINT if setup else "")
+    if reason == "timeout":
+        return f"“{ssid}” didn't answer in time"
+    msg = f"Could not join “{ssid}”"
+    if detail:
+        msg += f": {detail.splitlines()[-1]}"
+    return msg
+
+
+def _flush_profiles() -> None:
+    """Push NetworkManager's profile writes to disk.
+
+    NM rewrites the keyfile on every add/modify. A power cut seconds later
+    left a 0-byte keyfile (2026-12-18 16:12), NM refused it at boot, and the
+    device had no saved network at all. Only after changes; cheap.
+    """
+    try:
+        os.sync()
+    except Exception:
+        logger.debug("sync after Wi-Fi profile change failed", exc_info=True)
+
+
+def _promote_profile(name: str) -> None:
+    """Autoconnect a profile we made, ahead of older ones for the same SSID."""
+    if not name or not name.startswith(PROFILE_PREFIX):
+        return
+    _nmcli(
+        "connection", "modify", name,
+        "connection.autoconnect", "yes",
+        "connection.autoconnect-priority", str(PROFILE_PRIORITY),
+        timeout=15.0,
+    )
+
+
+def _drop_other_profiles(ssid: str, keep: str) -> None:
+    """After a typed password works, delete older profiles for that SSID.
+
+    An image-made profile with an old password would otherwise keep winning
+    at boot and strand the device on the setup screen.
+    """
+    try:
+        for p in known_wifi_profiles():
+            if p["ssid"] == ssid and p["name"] != keep and not p["active"]:
+                logger.info("Wi-Fi: removing older profile %r for %r", p["name"], ssid)
+                _nmcli("connection", "delete", p["name"], timeout=20.0)
+    except Exception:
+        logger.debug("Old Wi-Fi profile cleanup failed", exc_info=True)
 
 
 def known_wifi_profiles() -> list[dict]:
@@ -1474,9 +1838,9 @@ def job_state() -> dict:
         return dict(_job)
 
 
-def _set_job(state: str, ssid: str, message: str) -> None:
+def _set_job(state: str, ssid: str, message: str, reason: str = "") -> None:
     with _job_lock:
-        _job.update(state=state, ssid=ssid, message=message, at=time.time())
+        _job.update(state=state, ssid=ssid, message=message, at=time.time(), reason=reason)
 
 
 def wifi_overview(*, rescan: bool = False) -> dict:
@@ -1553,6 +1917,7 @@ def switch_wifi(ssid: str, password: str = "", *, profile: str | None = None) ->
     previous = _active_wifi_profile()
     mark_client_join_busy(f"switch:{ssid or profile}")
     invalidate_link_probe()
+    logger.info("Wi-Fi: switching to %r (from %r)", ssid or profile, previous or "nothing")
     temp = ""
     try:
         if profile:
@@ -1574,21 +1939,33 @@ def switch_wifi(ssid: str, password: str = "", *, profile: str | None = None) ->
                 add += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
             proc = _nmcli(*add, timeout=30.0)
             if proc.returncode != 0:
+                _note_join_reason("other")
                 return False, (proc.stderr or proc.stdout or "Could not create Wi-Fi profile").strip()
         with _radio_lock():
             up = _nmcli("connection", "up", target, timeout=60.0)
         if up.returncode == 0 and _wait_ip():
+            kept = target
             if temp:
                 if previous == final:
                     previous = ""
                 _nmcli("connection", "delete", final)
                 _nmcli("connection", "modify", temp, "connection.id", final,
                        "connection.autoconnect", "yes", timeout=15.0)
+                kept = final
+                _drop_other_profiles(ssid, keep=final)
+            _promote_profile(kept)
+            _flush_profiles()
+            logger.info("Wi-Fi: connected to %r", ssid or target)
+            # The display may be on the setup screen (a phone joined through
+            # the portal); this is how it learns the join worked.
+            mark_wifi_connected(ssid or target)
             return True, f"Connected to “{ssid or target}”"
-        msg = f"Could not join “{ssid or target}”"
-        detail = (up.stderr or up.stdout or "").strip()
-        if detail:
-            msg += f": {detail.splitlines()[-1]}"
+        name = ssid or target
+        if up.returncode == 0:
+            _note_join_reason("no_ip")
+            msg = f"Joined “{name}” but got no address"
+        else:
+            msg = _join_failure_message(name, up)
         if temp:
             _nmcli("connection", "delete", temp)
         if previous and previous != target:
@@ -1606,26 +1983,36 @@ def switch_wifi(ssid: str, password: str = "", *, profile: str | None = None) ->
         invalidate_link_probe()
 
 
-def join_saved_in_setup(profile: str) -> tuple[bool, str]:
+def join_saved_in_setup(profile: str, ssid: str = "") -> tuple[bool, str]:
     """Setup hotspot mode: leave the hotspot for one saved network, and bring
     the hotspot back if it does not connect."""
     if client_join_busy():
         return False, "Another Wi-Fi join is already in progress — wait a moment"
+    name = ssid or profile
     mark_client_join_busy(f"saved:{profile}")
+    logger.info("Wi-Fi: leaving the setup hotspot for saved %r", name)
     restore_ap = True
     try:
         stop_setup_ap()
         time.sleep(1.0)
         with _radio_lock():
             _nmcli("connection", "modify", profile, "connection.autoconnect", "yes", timeout=15.0)
-            _nmcli("connection", "up", profile, timeout=60.0)
+            up = _nmcli("connection", "up", profile, timeout=60.0)
         if _wait_ip():
-            mark_wifi_connected()
+            _promote_profile(profile)
+            _flush_profiles()
+            mark_wifi_connected(name)
             restore_ap = False
-            return True, f"Connected via “{profile}”"
-        return False, f"Could not join “{profile}” — setup hotspot restored"
+            logger.info("Wi-Fi: connected to %r", name)
+            return True, f"Connected to “{name}”"
+        if up.returncode == 0:
+            _note_join_reason("no_ip")
+            msg = f"Joined “{name}” but got no address"
+        else:
+            msg = _join_failure_message(name, up, setup=True)
+        return False, msg
     finally:
-        if restore_ap and not link_up():
+        if restore_ap and not link_up_blocking(fresh=True):
             try:
                 clear_client_join_busy()
                 ensure_setup_ap()
@@ -1635,10 +2022,11 @@ def join_saved_in_setup(profile: str) -> tuple[bool, str]:
 
 
 def _run_join(ssid: str, password: str, profile: str | None) -> None:
+    take_join_reason()
     try:
         if setup_mode_active():
             if profile:
-                ok, msg = join_saved_in_setup(profile)
+                ok, msg = join_saved_in_setup(profile, ssid)
             else:
                 ok, msg = connect_to_wifi(ssid, password)
         else:
@@ -1646,7 +2034,8 @@ def _run_join(ssid: str, password: str, profile: str | None) -> None:
     except Exception as exc:
         logger.exception("Wi-Fi join failed")
         ok, msg = False, str(exc)
-    _set_job("ok" if ok else "error", ssid or profile or "", msg)
+    reason = "" if ok else (take_join_reason() or "other")
+    _set_job("ok" if ok else "error", ssid or profile or "", msg, reason)
 
 
 def start_join(ssid: str, password: str = "", *, profile: str | None = None) -> tuple[bool, str]:
@@ -1654,7 +2043,8 @@ def start_join(ssid: str, password: str = "", *, profile: str | None = None) -> 
     with _job_lock:
         if _job["state"] == "running":
             return False, "Already joining a network — wait a moment"
-        _job.update(state="running", ssid=ssid or profile or "", message="", at=time.time())
+        _job.update(state="running", ssid=ssid or profile or "", message="", at=time.time(),
+                    reason="")
     threading.Thread(
         target=_run_join, args=(ssid, password, profile), name="wifi-join", daemon=True
     ).start()
@@ -1673,6 +2063,7 @@ def forget_wifi(ssid: str) -> tuple[bool, str]:
     for p in profiles:
         if _nmcli("connection", "delete", p["name"], timeout=20.0).returncode != 0:
             failed.append(p["name"])
+    _flush_profiles()
     if failed:
         return False, f"Could not forget {', '.join(failed)}"
     return True, f"Forgot “{ssid}”"
