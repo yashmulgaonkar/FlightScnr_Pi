@@ -220,7 +220,7 @@ def test_setup_mode_uses_the_hotspot_paths():
         w._run_join("Home", "longenough", None)
         w._run_join("", "", "flightscnr-Cabin")
     new.assert_called_once_with("Home", "longenough")
-    saved.assert_called_once_with("flightscnr-Cabin")
+    saved.assert_called_once_with("flightscnr-Cabin", "")
 
 
 # --- routes -------------------------------------------------------------------

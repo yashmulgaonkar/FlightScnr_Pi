@@ -184,6 +184,25 @@ RADAR_PEEK_S = 20.0
 
 
 class RoundTouchDisplay:
+    # Wi-Fi setup session defaults (set again in __init__); tests build bare
+    # instances with object.__new__ and set only what they exercise.
+    _wifi_setup_origin = "auto"
+    _wifi_setup_session = 0
+    _wifi_offline_dismissed = False
+    _wifi_picker_from_setup = False
+    _wifi_try_saved_result = None
+    _wifi_snapshot = None
+    _wifi_snapshot_busy = False
+    _wifi_snapshot_requested_at = 0.0
+    _wifi_snapshot_seq = 0
+    _wifi_quiet_since = 0.0
+    _wifi_join_busy = False
+    _wifi_ap_idle_streak = 0
+    _wifi_ap_idle_seq = -1
+    _wifi_setup_heartbeat_at = 0.0
+    _wifi_setup_mode = False
+    _atc_picker = None
+
     # Class-level defaults so helpers that build the display via
     # object.__new__ (tests) still have the power-menu state __init__ sets.
     _power_menu_open = False
@@ -301,6 +320,20 @@ class RoundTouchDisplay:
         self._last_wifi_link_poll = 0.0
         self._last_map_refetch_poll = 0.0
         self._wifi_ap_starting = False
+        self._wifi_setup_origin = wifi_setup_screen.ORIGIN_AUTO
+        self._wifi_setup_session = 0
+        self._wifi_offline_dismissed = False
+        self._wifi_picker_from_setup = False
+        self._wifi_try_saved_result: tuple[bool, str, float] | None = None
+        self._wifi_snapshot: dict | None = None
+        self._wifi_snapshot_busy = False
+        self._wifi_snapshot_requested_at = 0.0
+        self._wifi_snapshot_seq = 0
+        self._wifi_quiet_since = 0.0
+        self._wifi_join_busy = False
+        self._wifi_ap_idle_streak = 0
+        self._wifi_ap_idle_seq = -1
+        self._wifi_setup_heartbeat_at = 0.0
         self._last_clock_minute = -1
         self._flip_board_sampled_at = 0.0
         self._flip_board_saved_at = 0.0
@@ -572,28 +605,46 @@ class RoundTouchDisplay:
                 logger.debug("Post-disclaimer timezone lookup failed", exc_info=True)
         Thread(target=self._resume_atc_after_boot, name="atc-resume", daemon=True).start()
 
-    def _enter_wifi_setup(self, *, reason: str = "") -> None:
-        """Show the QR screen and start the captive hotspot (idempotent)."""
-        if self._wifi_setup_mode and self.screen == SCREEN_WIFI_SETUP:
-            if (
-                not self._wifi_ap_starting
-                and not wifi_setup_util.client_join_busy()
-                and not wifi_setup_util.ap_radio_active()
-            ):
-                self._wifi_ap_starting = True
-                Thread(
-                    target=self._ensure_wifi_setup_ap,
-                    name="wifi-setup-ap",
-                    daemon=True,
-                ).start()
+    def _enter_wifi_setup(self, *, reason: str = "", origin: str = "auto") -> None:
+        """Show the QR screen and start the captive hotspot (idempotent).
+
+        ``origin`` is "manual" when the user asked for it (Wi-Fi picker,
+        portal request): the screen then offers Back. "auto" (boot, offline)
+        offers Choose network and Continue offline instead.
+        """
+        if self._wifi_setup_mode:
+            if self.screen != SCREEN_WIFI_SETUP:
+                # The picker was opened from setup; its QR row comes back here.
+                if self._atc_picker is not None:
+                    self._close_atc_picker()
+                self._wifi_picker_from_setup = False
+                self.screen = SCREEN_WIFI_SETUP
+            self._start_setup_ap_thread("wifi-setup-ap")
+            self._wifi_setup_redraw = True
             return
         if wifi_setup_util.skip_requested():
             return
         logger.info(
-            "Entering Wi-Fi setup hotspot mode%s",
+            "Entering Wi-Fi setup hotspot mode%s [%s]",
             f" ({reason})" if reason else "",
+            origin,
         )
+        if self._atc_picker is not None:
+            # Never leave a picker sheet stale behind the QR screen.
+            self._close_atc_picker()
         self._wifi_setup_mode = True
+        self._wifi_setup_origin = origin
+        self._wifi_setup_session += 1
+        self._wifi_picker_from_setup = False
+        self._wifi_offline_dismissed = False
+        update_bubble.set_offline(False)
+        self._wifi_try_saved_result = None
+        self._wifi_snapshot = None
+        self._wifi_join_busy = False
+        self._wifi_ap_idle_streak = 0
+        self._wifi_quiet_since = time.time()
+        # A fresh session: the gap since the last one is not a stall.
+        self._last_wifi_setup_poll = 0.0
         self._wifi_offline_since = None
         self._wifi_down_streak = 0
         self._wifi_try_saved_busy = False
@@ -604,18 +655,24 @@ class RoundTouchDisplay:
         except Exception:
             pass
         # The hotspot may already be up (started behind the disclaimer).
-        if (
-            not self._wifi_ap_starting
-            and not wifi_setup_util.client_join_busy()
-            and not wifi_setup_util.ap_radio_active()
-        ):
-            self._wifi_ap_starting = True
-            Thread(
-                target=self._ensure_wifi_setup_ap,
-                name="wifi-setup-ap",
-                daemon=True,
-            ).start()
+        self._start_setup_ap_thread("wifi-setup-ap")
         self._wifi_setup_redraw = True
+
+    def _start_setup_ap_thread(self, name: str) -> None:
+        """Start the hotspot for this setup session unless it is up or busy."""
+        if (
+            self._wifi_ap_starting
+            or wifi_setup_util.client_join_busy()
+            or wifi_setup_util.ap_radio_active()
+        ):
+            return
+        self._wifi_ap_starting = True
+        Thread(
+            target=self._ensure_wifi_setup_ap,
+            args=(self._wifi_setup_session,),
+            name=name,
+            daemon=True,
+        ).start()
 
     def _run_boot_wifi_probe(self) -> None:
         """Decide whether this boot needs the setup hotspot (worker thread).
@@ -648,46 +705,134 @@ class RoundTouchDisplay:
         self._wifi_probe_late = False
         want = self._pending_wifi_setup
         self._pending_wifi_setup = False
-        if want and not self._wifi_setup_mode and self.screen != SCREEN_WIFI_SETUP:
+        if (
+            want
+            and not self._wifi_setup_mode
+            and not self._wifi_offline_dismissed
+            and self.screen != SCREEN_WIFI_SETUP
+        ):
             self._enter_wifi_setup(reason="boot-probe")
             self._safe_draw()
 
-    def _ensure_wifi_setup_ap(self) -> None:
-        """Start the setup hotspot off the UI thread (never call pygame here)."""
+    def _ensure_wifi_setup_ap(self, session: int | None = None) -> None:
+        """Start the setup hotspot off the UI thread (never call pygame here).
+
+        ``session`` ties the start to one setup visit. If setup ends while the
+        start waits for the radio, it is skipped; if setup ends while the
+        hotspot comes up, it is taken down again. A late start once switched
+        the hotspot on right after the display had left setup, cutting the
+        network that had just connected. ``None`` (boot, behind the
+        disclaimer) always starts.
+        """
+        def wanted() -> bool:
+            return session is None or (
+                self._wifi_setup_mode and self._wifi_setup_session == session
+            )
+
         try:
-            wifi_setup_util.ensure_setup_ap()
+            wifi_setup_util.ensure_setup_ap(
+                still_wanted=None if session is None else wanted
+            )
+            if not wanted() and wifi_setup_util.ap_radio_active():
+                logger.info("Wi-Fi setup ended while the hotspot started — stopping it")
+                wifi_setup_util.stop_setup_ap()
         except Exception:
             logger.exception("Failed to start Wi-Fi setup hotspot")
         finally:
             self._wifi_ap_starting = False
+            self._wifi_quiet_since = time.time()
         self._wifi_setup_redraw = True
 
-    def _leave_wifi_setup(self) -> None:
-        """Exit QR/setup screen after home Wi-Fi is up."""
-        if self.screen != SCREEN_WIFI_SETUP and not self._wifi_setup_mode:
-            return
-        logger.info("Wi-Fi client connected — leaving setup mode")
+    def _stop_setup_ap_worker(self) -> None:
         try:
             wifi_setup_util.stop_setup_ap()
         except Exception:
-            logger.debug("Setup AP stop after connect", exc_info=True)
+            logger.debug("Setup hotspot stop failed", exc_info=True)
         try:
             wifi_setup_util.clear_wifi_connected_flag()
         except Exception:
             pass
+
+    def _end_wifi_setup(self, why: str) -> None:
+        """Leave setup mode: stop the hotspot off the UI thread, reset state.
+
+        The caller picks the next screen. Stopping the hotspot also lets
+        NetworkManager reconnect saved networks on its own.
+        """
+        logger.info("Leaving Wi-Fi setup (%s)", why)
         self._wifi_setup_mode = False
+        self._wifi_setup_session += 1
+        self._wifi_picker_from_setup = False
+        if self._atc_picker is not None:
+            self._close_atc_picker()
         self._wifi_try_saved_busy = False
-        self._wifi_ap_starting = False
         self._wifi_retry.reset(time.time())
         self._wifi_offline_since = None
         self._wifi_down_streak = 0
+        self._wifi_snapshot = None
+        self._wifi_ap_idle_streak = 0
+        self._last_wifi_setup_poll = 0.0
         self._fatal_error = None
+        Thread(target=self._stop_setup_ap_worker, name="wifi-setup-stop", daemon=True).start()
+
+    def _request_session_backgrounds(self) -> None:
         map_bg.request_background()
         map_bg.prewarm_all_scales()
         rainviewer_overlay.request_overlay()
         wildfire_overlay.request_refresh(force=True)
         earthquake_overlay.request_refresh(force=True)
+
+    def _leave_wifi_setup(self) -> None:
+        """Exit QR/setup screen after home Wi-Fi is up."""
+        if self.screen != SCREEN_WIFI_SETUP and not self._wifi_setup_mode:
+            return
+        ssid = wifi_setup_util.wifi_connect_signal_ssid()
+        logger.info("Wi-Fi client connected — leaving setup mode")
+        self._end_wifi_setup("connected")
+        self._wifi_offline_dismissed = False
+        update_bubble.set_offline(False)
+        self._request_session_backgrounds()
         self._open_screen(SCREEN_RADAR)
+        # A phone that joined through the portal loses the hotspot and never
+        # sees the result; say it here.
+        radar.show_location_toast(
+            tr("wifi.connected_to", ssid=ssid) if ssid else tr("wifi.connected")
+        )
+
+    def _open_wifi_picker_screen(self, *, from_setup: bool = False) -> None:
+        """Settings › System with the Wi-Fi picker sheet open."""
+        self._open_screen(SCREEN_SETTINGS)
+        self._set_settings_page(info.PAGE_SYSTEM)
+        self._open_atc_picker(wifi_picker.KIND)
+        self._wifi_picker_from_setup = from_setup
+        self._note_activity()
+
+    def _wifi_setup_back(self) -> None:
+        """Back (setup opened from the picker): stop the hotspot, return there."""
+        self._end_wifi_setup("back")
+        self._open_wifi_picker_screen()
+
+    def _wifi_choose_network(self) -> None:
+        """Choose network (device-opened setup): the picker over a live hotspot.
+
+        Setup stays on, so a phone can still use the QR while the picker is
+        open, and closing the picker comes back to the QR screen.
+        """
+        logger.info("Wi-Fi setup: opening the network picker")
+        self._open_wifi_picker_screen(from_setup=True)
+
+    def _wifi_continue_offline(self) -> None:
+        """Continue offline: radar without a network, with a marker to come back.
+
+        The device does not reopen setup by itself until the link has been up
+        once (or after a reboot, or when asked from the picker/portal).
+        """
+        self._end_wifi_setup("continue offline")
+        self._wifi_offline_dismissed = True
+        update_bubble.set_offline(True)
+        self._request_session_backgrounds()
+        self._open_screen(SCREEN_RADAR)
+        radar.invalidate_frame_layer()
 
     def _disclaimer_countdown_remaining(self) -> int | None:
         """Whole seconds left on remembered auto-continue, or None if inactive."""
@@ -775,11 +920,7 @@ class RoundTouchDisplay:
         if want_wifi:
             self._enter_wifi_setup(reason="post-disclaimer")
         else:
-            map_bg.request_background()
-            map_bg.prewarm_all_scales()
-            rainviewer_overlay.request_overlay()
-            wildfire_overlay.request_refresh(force=True)
-            earthquake_overlay.request_refresh(force=True)
+            self._request_session_backgrounds()
             self._open_screen(SCREEN_RADAR)
         self._safe_draw()
 
@@ -822,21 +963,28 @@ class RoundTouchDisplay:
             self._wifi_retry.defer(time.time())
             return
         self._wifi_try_saved_busy = True
+        self._wifi_try_saved_result = None
+        self._wifi_quiet_since = time.time()
         self._wifi_setup_redraw = True
 
         def _worker():
-            ok = False
+            ok, msg = False, ""
             try:
                 if action is None:
-                    ok, _msg = wifi_setup_util.try_saved_wifi()
+                    ok, msg = wifi_setup_util.try_saved_wifi()
                 else:
                     logger.info("Wi-Fi setup: automatic saved-network retry (%s)", action)
-                    ok, _msg = wifi_setup_util.auto_retry_saved_wifi(action)
-            except Exception:
+                    ok, msg = wifi_setup_util.auto_retry_saved_wifi(action)
+            except Exception as exc:
                 logger.exception("Try-saved Wi-Fi failed")
+                msg = str(exc)
             finally:
                 self._wifi_retry.note_attempt(time.time(), ok=ok)
+                # Kept until the next attempt: the hotspot status line that
+                # follows a failure used to hide it within a second.
+                self._wifi_try_saved_result = (bool(ok), str(msg or ""), time.time())
                 self._wifi_try_saved_busy = False
+                self._wifi_quiet_since = time.time()
                 self._wifi_setup_redraw = True
 
         Thread(target=_worker, name="wifi-try-saved", daemon=True).start()
@@ -859,7 +1007,7 @@ class RoundTouchDisplay:
             logger.debug("Wi-Fi enter-request poll failed", exc_info=True)
             return
         if want:
-            self._enter_wifi_setup(reason="manual")
+            self._enter_wifi_setup(reason="manual", origin=wifi_setup_screen.ORIGIN_MANUAL)
             self._safe_draw()
 
     def _tick_map_refetch_request(self) -> None:
@@ -884,6 +1032,9 @@ class RoundTouchDisplay:
             or self.screen in (SCREEN_WIFI_SETUP, SCREEN_DISCLAIMER)
         ):
             return
+        if self._wifi_offline_dismissed:
+            self._tick_offline_marker()
+            return
         if (
             not wifi_setup_util.auto_hotspot_enabled()
             and not wifi_setup_util.force_requested()
@@ -895,6 +1046,23 @@ class RoundTouchDisplay:
         if now - self._last_wifi_link_poll < 2.0:
             return
         self._last_wifi_link_poll = now
+        # A join takes the link down on purpose and can outlast the grace (a
+        # saved network that is out of range); the picker open means someone
+        # is choosing a network right now. Either way, don't pull the QR
+        # screen over them; the countdown starts again afterwards.
+        try:
+            joining = wifi_setup_util.client_join_busy()
+        except Exception:
+            joining = False
+        if joining or self._atc_picker == wifi_picker.KIND:
+            if self._wifi_offline_since is not None:
+                logger.info(
+                    "Wi-Fi %s — offline countdown paused",
+                    "join in progress" if joining else "picker open",
+                )
+            self._wifi_offline_since = None
+            self._wifi_down_streak = 0
+            return
         try:
             # Kick/refresh cache; probe state distinguishes down vs nmcli flakiness.
             wifi_setup_util.link_up()
@@ -938,65 +1106,187 @@ class RoundTouchDisplay:
             self._enter_wifi_setup(reason=f"offline {offline_s:.0f}s")
             self._safe_draw()
 
-    def _tick_wifi_setup(self) -> None:
-        if self.screen != SCREEN_WIFI_SETUP:
+    def _tick_offline_marker(self) -> None:
+        """After Continue offline: clear the marker once the link is back."""
+        now = time.time()
+        if now - self._last_wifi_link_poll < 2.0:
             return
+        self._last_wifi_link_poll = now
+        try:
+            wifi_setup_util.link_up()  # kicks the background refresh
+            state = wifi_setup_util.last_link_probe_state()
+        except Exception:
+            logger.debug("Offline marker link poll failed", exc_info=True)
+            return
+        if state == "up":
+            logger.info("Network link restored — clearing the offline marker")
+            self._wifi_offline_dismissed = False
+            update_bubble.set_offline(False)
+            radar.invalidate_frame_layer()
+            self._safe_draw()
+
+    # Seconds between setup-screen radio readings (each is 2–3 nmcli calls).
+    _WIFI_SNAPSHOT_EVERY_S = 2.0
+
+    def _request_wifi_snapshot(self) -> None:
+        """Read link + hotspot state together, off the UI thread."""
+        now = time.time()
+        if self._wifi_snapshot_busy or now - self._wifi_snapshot_requested_at < self._WIFI_SNAPSHOT_EVERY_S:
+            return
+        self._wifi_snapshot_busy = True
+        self._wifi_snapshot_requested_at = now
+
+        def _work() -> None:
+            started = time.time()
+            try:
+                link, ap = wifi_setup_util.setup_radio_state()
+                took = time.time() - started
+                if took > 5.0:
+                    logger.warning("Wi-Fi setup radio check took %.1fs", took)
+                prev = self._wifi_snapshot
+                self._wifi_snapshot_seq += 1
+                self._wifi_snapshot = {
+                    "link": link, "ap": bool(ap), "started": started,
+                    "seq": self._wifi_snapshot_seq,
+                }
+                if prev is None or prev["ap"] != bool(ap) or prev["link"] != link:
+                    self._wifi_setup_redraw = True
+            except Exception:
+                logger.debug("Wi-Fi setup radio check failed", exc_info=True)
+            finally:
+                self._wifi_snapshot_busy = False
+
+        Thread(target=_work, name="wifi-setup-probe", daemon=True).start()
+
+    def _wifi_snapshot_fresh(self, snap: dict | None) -> bool:
+        """Taken after the radio last changed (join, hotspot start, try-saved)."""
+        return snap is not None and snap["started"] > self._wifi_quiet_since
+
+    def _wifi_setup_heartbeat(self, now: float, snap: dict | None) -> None:
+        """One status line a minute while setup is on, for field diagnosis."""
+        if now - self._wifi_setup_heartbeat_at < 60.0:
+            return
+        self._wifi_setup_heartbeat_at = now
+        logger.info(
+            "Wi-Fi setup: link=%s hotspot=%s join_busy=%s try_saved=%s "
+            "ap_starting=%s origin=%s picker=%s",
+            snap["link"] if snap else "?",
+            snap["ap"] if snap else "?",
+            self._wifi_join_busy,
+            self._wifi_try_saved_busy,
+            self._wifi_ap_starting,
+            self._wifi_setup_origin,
+            self._wifi_picker_from_setup,
+        )
+
+    def _tick_wifi_setup(self) -> None:
+        """Setup-mode upkeep: leave when online, retry saved Wi-Fi, keep the
+        hotspot up. Runs while the QR screen is up and while the picker is
+        open over setup.
+
+        Every radio decision uses one snapshot taken after the radio last
+        changed. Decisions on mixed-age readings caused the worst failure:
+        just after a phone's join had connected, a stale "link down" next to
+        a fresh "hotspot off" restarted the hotspot over the new network.
+        """
+        if not self._wifi_setup_mode and self.screen != SCREEN_WIFI_SETUP:
+            return
+        on_screen = self.screen == SCREEN_WIFI_SETUP
         if self._wifi_setup_redraw:
             self._wifi_setup_redraw = False
-            self._safe_draw()
+            if on_screen:
+                self._safe_draw()
         now = time.time()
-        if now - self._last_wifi_setup_poll < 1.0:
+        last = self._last_wifi_setup_poll
+        if now - last < 1.0:
             return
+        if last > 0.0 and now - last > 15.0:
+            # The UI thread was blocked; this was invisible before.
+            logger.warning("Wi-Fi setup checks were stalled for %.0fs", now - last)
         self._last_wifi_setup_poll = now
         try:
-            connected = (
-                wifi_setup_util.wifi_connect_signaled()
-                or wifi_setup_util.link_up()
-            )
+            if wifi_setup_util.wifi_connect_signaled():
+                self._leave_wifi_setup()
+                return
+            busy = bool(wifi_setup_util.client_join_busy())
         except Exception:
             logger.debug("Wi-Fi setup poll failed", exc_info=True)
             return
-        if connected:
+        if busy != self._wifi_join_busy:
+            self._wifi_join_busy = busy
+            self._wifi_setup_redraw = True
+        if busy or self._wifi_ap_starting or self._wifi_try_saved_busy:
+            self._wifi_quiet_since = now
+        self._request_wifi_snapshot()
+        snap = self._wifi_snapshot
+        self._wifi_setup_heartbeat(now, snap)
+        if not self._wifi_snapshot_fresh(snap):
+            self._wifi_ap_idle_streak = 0
+            return
+        if snap["link"] == "up":
             self._leave_wifi_setup()
             return
         if (
             wifi_setup_util.auto_retry_enabled()
-            and not self._wifi_ap_starting
-            and not self._wifi_try_saved_busy
+            and not self._wifi_picker_from_setup
         ):
             action = self._wifi_retry.poll(
                 now,
-                blocked=lambda: (
-                    wifi_setup_util.client_join_busy()
-                    or wifi_setup_util.hotspot_clients_present()
-                ),
+                blocked=lambda: busy or wifi_setup_util.hotspot_clients_present(),
             )
             if action is not None:
                 self._start_try_saved_wifi(action)
                 return
-        # Keep the radio in AP mode while the QR screen is up. try-saved used
-        # to stop the hotspot and then time out without restoring it. Skip while
-        # the portal is mid-join — otherwise we interrupt NM client activation.
-        if (
-            not self._wifi_ap_starting
-            and not self._wifi_try_saved_busy
-            and not wifi_setup_util.client_join_busy()
-            and not wifi_setup_util.ap_radio_active()
-        ):
-            logger.warning("Setup screen up but AP radio idle — restarting hotspot")
-            self._wifi_ap_starting = True
-            Thread(
-                target=self._ensure_wifi_setup_ap,
-                name="wifi-setup-ap-watchdog",
-                daemon=True,
-            ).start()
+        # Keep the radio in AP mode while setup is on: try-saved or a join
+        # can end with nothing up. Only on a confirmed "down", seen in two
+        # separate readings, so a join that just connected is never undone.
+        if snap["link"] == "down" and not snap["ap"]:
+            if snap["seq"] != self._wifi_ap_idle_seq:
+                self._wifi_ap_idle_seq = snap["seq"]
+                self._wifi_ap_idle_streak += 1
+            if self._wifi_ap_idle_streak >= 2:
+                logger.warning("Setup screen up but AP radio idle — restarting hotspot")
+                self._wifi_ap_idle_streak = 0
+                self._start_setup_ap_thread("wifi-setup-ap-watchdog")
+        else:
+            self._wifi_ap_idle_streak = 0
+
+    def _wifi_setup_radio(self) -> str:
+        """What the hotspot is doing, for the QR screen."""
+        if self._wifi_try_saved_busy:
+            return wifi_setup_screen.RADIO_TRYING
+        if self._wifi_join_busy:
+            return wifi_setup_screen.RADIO_PHONE
+        if self._wifi_ap_starting:
+            return wifi_setup_screen.RADIO_STARTING
+        snap = self._wifi_snapshot
+        if self._wifi_snapshot_fresh(snap) and not snap["ap"]:
+            return wifi_setup_screen.RADIO_STARTING
+        return wifi_setup_screen.RADIO_READY
+
+    def _wifi_setup_notice(self) -> tuple[str, bool]:
+        """The last try-saved result, while no new attempt has started."""
+        res = self._wifi_try_saved_result
+        if res is None or res[0]:
+            return "", False
+        msg = res[1].replace(" — setup hotspot restored", "").strip()
+        return msg, False
 
     def _handle_wifi_setup_tap(self, x: float, y: float) -> bool:
         """Handle taps on the QR setup screen. Returns True if consumed."""
-        rect = wifi_setup_screen.try_saved_button_rect()
-        if rect is None or not rect.collidepoint(int(x), int(y)):
+        action = wifi_setup_screen.hit(x, y)
+        if action is None:
             return False
-        self._start_try_saved_wifi()
+        if action == "try_saved":
+            self._start_try_saved_wifi()
+        elif action == "back":
+            self._wifi_setup_back()
+        elif action == "choose":
+            self._wifi_choose_network()
+        elif action == "offline":
+            self._wifi_continue_offline()
+        else:
+            return False
         self._safe_draw()
         return True
 
@@ -1218,8 +1508,15 @@ class RoundTouchDisplay:
                 countdown_s=self._disclaimer_countdown_remaining(),
             )
         elif self.screen == SCREEN_WIFI_SETUP:
+            notice, notice_ok = self._wifi_setup_notice()
             wifi_setup_screen.draw_wifi_setup(
-                self.surface, try_saved_busy=self._wifi_try_saved_busy
+                self.surface,
+                try_saved_busy=self._wifi_try_saved_busy,
+                origin=self._wifi_setup_origin,
+                radio=self._wifi_setup_radio(),
+                notice=notice,
+                notice_ok=notice_ok,
+                buttons_enabled=not (self._wifi_join_busy or self._wifi_try_saved_busy),
             )
         elif self.screen == SCREEN_RADAR:
             _t = time.perf_counter()
@@ -2028,6 +2325,15 @@ class RoundTouchDisplay:
     def _return_to_radar(self):
         if self.screen == SCREEN_DISCLAIMER:
             return
+        if self._wifi_setup_mode:
+            # Setup owns the display until it ends: a timeout or Home from the
+            # picker opened over setup lands back on the QR screen.
+            if self._atc_picker is not None:
+                self._close_atc_picker()
+            self._wifi_picker_from_setup = False
+            self.screen = SCREEN_WIFI_SETUP
+            self._wifi_setup_redraw = True
+            return
         self._fatal_error = None
         if self._calibrating_facing:
             self._cancel_facing_calibrate()
@@ -2099,6 +2405,9 @@ class RoundTouchDisplay:
             logger.debug("Alert reflash on radar entry failed", exc_info=True)
 
     def _open_screen(self, screen: str):
+        if self._wifi_setup_mode and screen not in (SCREEN_WIFI_SETUP, SCREEN_SETTINGS):
+            # Only the QR screen and the picker over it while setup is on.
+            screen = SCREEN_WIFI_SETUP
         if screen in (SCREEN_ANALOG_CLOCK, SCREEN_ANALOG_NIGHT, SCREEN_FLIEGER_CLOCK, SCREEN_MOON, SCREEN_FLIP_BOARD, SCREEN_CLOCK, SCREEN_ISS):
             self._last_clock_minute = -1
             self._last_clock_draw = 0.0
@@ -2407,13 +2716,19 @@ class RoundTouchDisplay:
         self._atc_picker_pressed_id = None
 
     def _close_atc_picker(self) -> None:
-        if self._atc_picker == wifi_picker.KIND:
+        was_wifi = self._atc_picker == wifi_picker.KIND
+        if was_wifi:
             wifi_picker.close_sheet()
         self._atc_picker = None
         self._atc_picker_scroll.reset()
         self._atc_picker_drag_y = None
         self._atc_picker_pressed_id = None
         info.invalidate_atc_labels()
+        if was_wifi and self._wifi_picker_from_setup and self._wifi_setup_mode:
+            # Choose network was opened from the QR screen: go back to it.
+            self._wifi_picker_from_setup = False
+            self.screen = SCREEN_WIFI_SETUP
+            self._wifi_setup_redraw = True
 
     def _open_favourite_tile_from_hud(self) -> None:
         """Home HUD icon: METAR-style location picker over the radar."""
@@ -4998,7 +5313,10 @@ class RoundTouchDisplay:
         if wifi_setup_util.skip_requested():
             logger.info("Start Wi-Fi setup ignored — FLIGHTSCNR_SKIP_WIFI_SETUP set")
             return
-        self._enter_wifi_setup(reason="manual-settings")
+        # Over a running setup this just returns to its QR screen.
+        self._enter_wifi_setup(
+            reason="manual-settings", origin=wifi_setup_screen.ORIGIN_MANUAL
+        )
         self._safe_draw()
 
     def _execute_system_action(self, action: str):
@@ -5152,7 +5470,7 @@ class RoundTouchDisplay:
                     self._accept_safety_disclaimer()
             return
         if self.screen == SCREEN_WIFI_SETUP:
-            # Only the try-saved control is interactive; portal owns new joins.
+            # Buttons only: Try saved, Back or Choose network / Continue offline.
             gesture = self.input.consume_gesture()
             if gesture and gesture[0] == "tap":
                 tap = gesture[1]
@@ -5459,6 +5777,10 @@ class RoundTouchDisplay:
                     elif bubble_action == "progress":
                         # In-progress bubble is not dismissible; ignore underlying taps.
                         self._note_activity()
+                    elif bubble_action == "wifi":
+                        # Offline marker (after Continue offline).
+                        self._open_wifi_picker_screen()
+                        self._safe_draw()
                     else:
                         hud_action = radar_hud.handle_tap(tap[0], tap[1])
                         if hud_action is not None:
@@ -7530,6 +7852,9 @@ class RoundTouchDisplay:
                 # Re-open captive setup if known Wi-Fi stays down past the grace window.
                 self._tick_boot_wifi_probe()
                 self._tick_wifi_link()
+                if self._wifi_setup_mode and self.screen != SCREEN_WIFI_SETUP:
+                    # Picker open over setup: keep leaving/retrying/watchdog.
+                    self._tick_wifi_setup()
                 self._tick_wifi_enter_request()
                 self._tick_map_refetch_request()
 

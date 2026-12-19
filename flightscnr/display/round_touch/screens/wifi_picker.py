@@ -39,6 +39,8 @@ _notice = ""
 _notice_ok = True
 _joining = False
 _join_ssid = ""
+# The saved row being joined, so a wrong-password failure can offer to retype.
+_join_row: dict | None = None
 _last_job_poll = 0.0
 _redraw = False
 _kb: keyboard.KeyboardState | None = None
@@ -196,8 +198,8 @@ def _current_ssid() -> str:
 # --------------------------------------------------------------- actions ---
 
 def _start_join(row: dict, password: str = "") -> None:
-    global _joining, _join_ssid, _notice, _notice_ok, _last_job_poll
-    if row.get("profile"):
+    global _joining, _join_ssid, _join_row, _notice, _notice_ok, _last_job_poll
+    if row.get("profile") and not password:
         ok, msg = wifi_setup.start_join(row["ssid"], profile=row["profile"])
     else:
         ok, msg = wifi_setup.start_join(row["ssid"], password)
@@ -205,6 +207,7 @@ def _start_join(row: dict, password: str = "") -> None:
         _notice, _notice_ok = msg or tr("settings.wifi.failed"), False
         return
     _joining, _join_ssid = True, row["ssid"]
+    _join_row = dict(row) if row.get("profile") and not password else None
     _notice, _notice_ok = tr("settings.wifi.joining", ssid=row["ssid"]), True
     _last_job_poll = time.monotonic()
 
@@ -293,6 +296,8 @@ def handle_tap(action: str, value: str) -> str | None:
             return None
         if value == "join":
             _start_join(conf)
+        elif value == "reenter":
+            _open_keyboard("password", ssid=conf["ssid"], secured=True)
         elif value == "forget_ask":
             _confirm = dict(conf, kind="forget")
         elif value == "forget":
@@ -336,7 +341,12 @@ def handle_tap(action: str, value: str) -> str | None:
         else:
             _notice, _notice_ok = tr("settings.wifi.connected_to", ssid=row["ssid"]), True
         return None
-    _confirm = dict(row, kind="switch" if row["in_range"] else "forget")
+    with _lock:
+        setup = bool((_overview or {}).get("setup_mode"))
+    # In setup mode the radio is a hotspot and can't scan, so "not in range"
+    # only means "not seen before the hotspot started": let it be tried.
+    joinable = row["in_range"] or setup
+    _confirm = dict(row, kind="switch" if joinable else "forget")
     return None
 
 
@@ -362,9 +372,16 @@ def tick() -> bool:
                 else:
                     _notice = job.get("message") or tr("settings.wifi.failed")
                     _notice_ok = False
+                    if job.get("reason") == "auth" and _join_row is not None and _kb is None:
+                        _set_auth_confirm(_join_row)
                 refresh(rescan=False)
                 redraw = True
     return redraw
+
+
+def _set_auth_confirm(row: dict) -> None:
+    global _confirm
+    _confirm = dict(row, kind="auth")
 
 
 def state_key() -> tuple:
@@ -439,7 +456,16 @@ def _draw_confirm(surface, hits: list) -> None:
 
     conf = _confirm or {}
     ssid = conf.get("ssid", "")
-    if conf.get("kind") == "switch":
+    if conf.get("kind") == "auth":
+        left, right = info.draw_confirm_panel(
+            surface, tr("settings.wifi.auth_title"),
+            tr("settings.wifi.auth_detail", ssid=ssid),
+            cancel_text=tr("settings.wifi.cancel"),
+            confirm_text=tr("settings.wifi.reenter"),
+        )
+        hits.append(("wifi_btn", "cancel", left.copy()))
+        hits.append(("wifi_btn", "reenter", right.copy()))
+    elif conf.get("kind") == "switch":
         cur = _current_ssid()
         detail = (
             tr("settings.wifi.switch_detail", ssid=ssid, current=cur)
