@@ -374,7 +374,22 @@ TEMPERATURE_LOCATION = _require("TEMPERATURE_LOCATION")
 if not TEMPERATURE_LOCATION and location_configured():
     TEMPERATURE_LOCATION = f"{LOCATION_HOME[0]},{LOCATION_HOME[1]}"
 TEMPERATURE_UNITS = os.environ.get("TEMPERATURE_UNITS", "imperial")
-FORECAST_DAYS = int(os.environ.get("FORECAST_DAYS", "6"))
+# Days of daily forecast, counting today. At least 6: the Clock screen shows
+# today plus a 5-day trend. Installs before 2026.12.18 copied FORECAST_DAYS=3
+# from .env.example into /etc/flightscnr.env, which would cap the trend at 2 days.
+MIN_FORECAST_DAYS = 6
+MAX_FORECAST_DAYS = 16  # Open-Meteo's limit
+
+
+def _forecast_days() -> int:
+    try:
+        days = int(str(os.environ.get("FORECAST_DAYS", MIN_FORECAST_DAYS)).strip())
+    except ValueError:
+        days = MIN_FORECAST_DAYS
+    return max(MIN_FORECAST_DAYS, min(MAX_FORECAST_DAYS, days))
+
+
+FORECAST_DAYS = _forecast_days()
 
 # --- Web portal ---
 WEB_PORT = int(os.environ.get("WEB_PORT", "80"))

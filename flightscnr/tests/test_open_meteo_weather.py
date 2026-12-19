@@ -522,3 +522,17 @@ def test_display_cache_for_other_day_count_is_rebuilt(monkeypatch, isolated_weat
     calls = len(isolated_weather.calls)
     assert wd.refresh()["forecast_days"] == 6
     assert len(isolated_weather.calls) > calls
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("3", 6),        # old .env.example default still in /etc/flightscnr.env
+    ("6", 6), ("10", 10), ("40", 16), ("", 6), ("abc", 6), (None, 6),
+])
+def test_forecast_days_never_below_the_clock_trend(monkeypatch, raw, expected):
+    import config
+
+    if raw is None:
+        monkeypatch.delenv("FORECAST_DAYS", raising=False)
+    else:
+        monkeypatch.setenv("FORECAST_DAYS", raw)
+    assert config._forecast_days() == expected
