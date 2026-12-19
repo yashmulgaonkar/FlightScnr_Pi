@@ -972,3 +972,21 @@ def test_forget_syncs(monkeypatch):
         ok, _ = w.forget_wifi("Old")
     assert ok
     sync.assert_called_once()
+
+
+def test_gap_between_setup_sessions_is_not_a_stall(caplog):
+    """16:49:00 / 16:54:04: "stalled for 330s" was the time since the previous
+    setup visit ended, not a blocked UI thread."""
+    d = _display(app_mod.SCREEN_RADAR)
+    d._wifi_setup_mode = False
+    d._last_wifi_setup_poll = time.time() - 330
+    with mock.patch(W + "skip_requested", return_value=False), \
+            mock.patch(W + "clear_wifi_connected_flag"), \
+            mock.patch.object(d, "_start_setup_ap_thread"):
+        d._enter_wifi_setup(reason="manual-settings", origin=ws.ORIGIN_MANUAL)
+    with mock.patch(W + "wifi_connect_signaled", return_value=False), \
+            mock.patch(W + "client_join_busy", return_value=False), \
+            mock.patch.object(d, "_request_wifi_snapshot"), \
+            caplog.at_level("WARNING", logger="flightscnr.display"):
+        d._tick_wifi_setup()
+    assert not any("stalled" in r.message for r in caplog.records)

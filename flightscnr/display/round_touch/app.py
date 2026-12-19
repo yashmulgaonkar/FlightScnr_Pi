@@ -643,6 +643,8 @@ class RoundTouchDisplay:
         self._wifi_join_busy = False
         self._wifi_ap_idle_streak = 0
         self._wifi_quiet_since = time.time()
+        # A fresh session: the gap since the last one is not a stall.
+        self._last_wifi_setup_poll = 0.0
         self._wifi_offline_since = None
         self._wifi_down_streak = 0
         self._wifi_try_saved_busy = False
@@ -769,6 +771,7 @@ class RoundTouchDisplay:
         self._wifi_down_streak = 0
         self._wifi_snapshot = None
         self._wifi_ap_idle_streak = 0
+        self._last_wifi_setup_poll = 0.0
         self._fatal_error = None
         Thread(target=self._stop_setup_ap_worker, name="wifi-setup-stop", daemon=True).start()
 
