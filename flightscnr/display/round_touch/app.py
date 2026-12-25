@@ -2232,6 +2232,8 @@ class RoundTouchDisplay:
             bool(self._tracking_cleared_popup),
             bool(self._santa_joke_popup),
             wifi_picker.state_key() if self._atc_picker == wifi_picker.KIND else None,
+            # The flight page's title takes turns: flight number, callsign, tail.
+            flight_detail.identity_phase() if self.screen == SCREEN_FLIGHT else 0,
         )
 
     def _capture_timeout_rot_base(self) -> None:

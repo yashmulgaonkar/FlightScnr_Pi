@@ -11,6 +11,7 @@
 
 import logging
 import re
+import time
 
 import pygame
 
@@ -18,7 +19,7 @@ from display.round_touch import aa_shapes as aa
 from display.round_touch import aircraft, draw, geo, nav, theme
 from display.round_touch.screens import common, detail_style as style
 from i18n import tr
-from utilities.airline_branding import display_flight_id_for_flight
+from utilities.airline_branding import aircraft_tag_identity, display_flight_id_for_flight
 from utilities.icao_types import format_aircraft_type
 from utilities.route_labels import route_endpoint_labels
 
@@ -221,14 +222,37 @@ def _military_operator(callsign: str, f: dict | None = None) -> str:
     return ""
 
 
+# Seconds each identity stays in the hero title. Quicker than the radar tags
+# (settings.AIRCRAFT_TAG_ID_ALTERNATE_S): the title is large and easy to read.
+TITLE_ALTERNATE_S = 1.5
+
+
+def title_identity(f: dict, now: float | None = None) -> str:
+    """Hero title: flight number, callsign and registration, taking turns.
+
+    Same cycle as the radar tag's "alternate" mode, whatever that setting is,
+    at its own pace (TITLE_ALTERNATE_S):
+    the detail page always shows every identity it has, skipping repeats.
+    """
+    return aircraft_tag_identity(
+        f, mode="alternate", now=now, alternate_s=TITLE_ALTERNATE_S
+    )
+
+
+def identity_phase(now: float | None = None) -> int:
+    """Changes when the hero title moves on to the next identity."""
+    t = time.time() if now is None else now
+    return int(t / TITLE_ALTERNATE_S)
+
+
 def _draw_flight_hero(surface, f: dict, y: int, band, *, military: bool, image_frac: float = 0.42) -> int:
     """Aircraft photo card with the callsign and airline over it."""
     if military:
         callsign = (f.get("callsign") or display_flight_id_for_flight(f) or "—").strip()
         airline = _military_operator(callsign, f)
     else:
-        callsign = display_flight_id_for_flight(f)
         airline = f.get("airline") or tr("flight.airline_unknown")
+    title = title_identity(f)
     plane_type = format_aircraft_type(f.get("plane") or "")
     chips = [(plane_type, theme.ALERT_MILITARY if military else None)] if plane_type else []
     try:
@@ -249,7 +273,7 @@ def _draw_flight_hero(surface, f: dict, y: int, band, *, military: bool, image_f
         y,
         band,
         image_path=photo,
-        title=callsign,
+        title=title,
         kicker=airline,
         chips=chips,
         badge=badge,
