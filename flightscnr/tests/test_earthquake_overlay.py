@@ -267,7 +267,7 @@ class TestEarthquakeOverlay(unittest.TestCase):
                     path = earthquake_overlay._satellite_export_map(41.6, -109.5, "us7000abcd")
                 self.assertEqual(get.call_args.args[0].split("/")[-3], "World_Imagery")
                 span = int(round(earthquake_overlay.MAP_SPAN_DEG * 1000))
-                self.assertTrue(path.endswith(f"us7000abcd_esri_sat_{span}.png"), path)
+                self.assertTrue(path.endswith(f"us7000abcd_esri_sat_{span}_live.png"), path)
                 self.assertEqual(earthquake_overlay._cached_map_path("us7000abcd"), path)
 
     def test_the_snapshot_is_centred_and_spans_map_span_deg(self):
@@ -333,7 +333,7 @@ class TestEarthquakeOverlay(unittest.TestCase):
                     fh.write(b"\x89PNG" + b"\x00" * 400)
             with mock.patch.object(earthquake_overlay, "_maps_dir", return_value=tmp):
                 span = int(round(earthquake_overlay.MAP_SPAN_DEG * 1000))
-                self.assertTrue(earthquake_overlay._cached_map_path("us1").endswith(f"_esri_sat_{span}.png"))
+                self.assertTrue(earthquake_overlay._cached_map_path("us1").endswith(f"_esri_sat_{span}_live.png"))
 
     def test_carto_export_map_uses_map_bg_tile_url(self):
         from display.round_touch import earthquake_overlay, map_bg

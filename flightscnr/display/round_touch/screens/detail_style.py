@@ -160,6 +160,39 @@ def _chip(surface, right: int, cy: int, text: str, dot=None) -> int:
     return rect.left
 
 
+_image_sizes: dict[str, tuple[int, int]] = {}
+
+
+def hero_image_centre(
+    y: int, image_path: str, image_frac: float = 0.50, focus_y: float = 0.5
+) -> tuple[int, int] | None:
+    """Where the centre of ``image_path`` lands on a hero card drawn at ``y``.
+
+    Matches draw_hero / aa.load_cover's cover crop. None when the image is not
+    shown (missing or unreadable), since the card is then a placeholder.
+    """
+    if not image_path:
+        return None
+    w = min(px(PHOTO_WIDTH), theme.SIZE)
+    h = hero_height(True, image_frac)
+    if aa.load_cover(image_path, w, h, px(0.06), focus_y) is None:
+        return None
+    size = _image_sizes.get(image_path)
+    if size is None:
+        try:
+            size = pygame.image.load(image_path).get_size()
+        except (pygame.error, OSError):
+            return None
+        if len(_image_sizes) >= 32:
+            _image_sizes.clear()
+        _image_sizes[image_path] = size
+    sw, sh = size
+    scale = max(w / float(max(1, sw)), h / float(max(1, sh)))
+    nh = max(h, int(round(sh * scale)))
+    top = int(max(0, min(nh - h, (nh - h) * focus_y)))
+    return theme.CENTER_X, int(y) + int(round(nh / 2.0)) - top
+
+
 def draw_hero(
     surface,
     y: int,

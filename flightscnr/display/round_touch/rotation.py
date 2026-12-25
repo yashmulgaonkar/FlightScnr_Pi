@@ -1046,6 +1046,11 @@ def _blit_live_rim(display, origin_off, spec) -> list:
     return rects
 
 
+def blit_live_sprites(display, origin_off, rotation: int, sprites) -> list:
+    """Stamp ``[(sprite, x, y), ...]`` (logical centres) on a rotated display."""
+    return _blit_live_icons(display, origin_off, rotation, sprites)
+
+
 def _blit_live_icons(display, origin_off, rotation: int, icons) -> list:
     """Stamp live aircraft icons (logical coords) onto the display; return rects."""
     rects: list = []

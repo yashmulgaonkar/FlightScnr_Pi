@@ -315,6 +315,7 @@ def _publish_frame_layer(build: pygame.Surface, key, *, rim_baked: bool = False)
     _frame_layer_gen += 1
     _rim_baked_in_layer = bool(rim_baked)
     _publish_live_specs()
+    earthquake_overlay.commit_ripple_spots()
     if (
         _layer_cooling is not None
         and _layer_cooling.get_size() == (theme.SIZE, theme.SIZE)
@@ -653,6 +654,10 @@ def draw_radar(
             tfr_overlay.draw_tfrs(surface, pan_offset=offset)
             wildfire_overlay.draw_fires(surface, pan_offset=offset)
             earthquake_overlay.draw_quakes(surface, pan_offset=offset)
+            earthquake_overlay.commit_ripple_spots()
+            # No live layer on this path (e.g. while panning): draw the ripple here.
+            for sprite, qx, qy in earthquake_overlay.live_items():
+                surface.blit(sprite, sprite.get_rect(center=(qx, qy)))
             cyclone_overlay.draw_cyclones(surface, pan_offset=offset)
             santa_overlay.draw_santa(surface, pan_offset=offset)
             _draw_flights(surface, flights)
@@ -1998,8 +2003,8 @@ def live_icon_frame(now: float | None = None) -> list:
         _label_hits.clear()
         _live_frame_cache.clear()
         _live_label_frame_cache.clear()
-        # Santa's home visit glides on the live layer too.
-        return santa_overlay.live_items()
+        # Quake ripples and Santa's home visit animate on the live layer too.
+        return earthquake_overlay.live_items() + santa_overlay.live_items()
     from display.round_touch import position_smooth
 
     _phase_left = _PHASE_BUDGET
@@ -2220,7 +2225,8 @@ def live_icon_frame(now: float | None = None) -> list:
             + held["g"] + held["i"] + held["l"]
         )
         _held_alpha = dict(_held_alpha_next)
-    return out + santa_overlay.live_items()
+    # Ripples under the aircraft; Santa above.
+    return earthquake_overlay.live_items() + out + santa_overlay.live_items()
 
 
 def draw_live_icons(surface) -> None:

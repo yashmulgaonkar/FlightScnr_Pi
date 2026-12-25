@@ -14,6 +14,8 @@ from __future__ import annotations
 import time
 from datetime import datetime, timezone
 
+import pygame
+
 from display.round_touch import aa_shapes as aa
 from display.round_touch import draw, earthquake_overlay, geo, nav, theme
 from i18n import tr
@@ -34,6 +36,38 @@ _PAGER_DOTS = {
     "orange": (255, 150, 50),
     "red": (255, 70, 60),
 }
+
+
+# The epicenter on the hero map gets the radar's disc and ripple. Ring size is
+# in dial radii; the rings reach RIPPLE_GROWTH times it.
+RIPPLE_RADIUS = 0.05
+# (x, y, ring radius) of the ripple to animate, logical px; set by each full draw.
+_live_spots: list[tuple[int, int, int]] = []
+
+
+def live_items(now: float | None = None) -> list:
+    """Per-frame ``[(sprite, x, y), ...]``: the ripple over the hero map."""
+    return earthquake_overlay.ripple_items(_live_spots, now)
+
+
+def _mark_epicenter(surface, quake: dict, y: int, band, hero_frac: float) -> None:
+    """Disc at the map's epicenter, and a ripple spot while it is fully in view."""
+    map_path = (quake.get("map_path") or "").strip()
+    if band is style.NOWHERE or not earthquake_overlay.map_centres_epicenter(map_path):
+        return
+    point = style.hero_image_centre(y, map_path, hero_frac)
+    if point is None:
+        return
+    radius = max(4, style.px(RIPPLE_RADIUS))
+    reach = int(radius * earthquake_overlay.RIPPLE_GROWTH) + 2
+    x, cy = point
+    if cy + reach < band[0] or cy - reach > band[1]:
+        return
+    pygame.draw.circle(
+        surface, earthquake_overlay._ICON_RED, (x, cy), earthquake_overlay._disc_radius(radius)
+    )
+    if band[0] <= cy - reach and cy + reach <= band[1]:
+        _live_spots.append((x, cy, radius))
 
 
 def footer_labels(quakes) -> tuple[str, ...]:
@@ -120,6 +154,7 @@ def _quake_body(surface, quake: dict, y: int, band, hero_frac: float = 0.46) -> 
     mag_type = (quake.get("mag_type") or "").strip()
     kicker = " · ".join(b for b in (mag_type.upper(), _rel_time(quake.get("time_ms"))) if b)
     map_path = (quake.get("map_path") or "").strip()
+    hero_top = y
     y = style.draw_hero(
         surface,
         y,
@@ -131,6 +166,7 @@ def _quake_body(surface, quake: dict, y: int, band, hero_frac: float = 0.46) -> 
         watermark=earthquake_overlay.quake_icon(style.px(0.5)),
         image_frac=hero_frac,
     )
+    _mark_epicenter(surface, quake, hero_top, band, hero_frac)
     when = ""
     try:
         when = datetime.fromtimestamp(int(quake.get("time_ms")) / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -147,6 +183,7 @@ def _quake_body(surface, quake: dict, y: int, band, hero_frac: float = 0.46) -> 
 def draw_earthquake_detail(
     surface, quakes, selected_index, scroll_offset: int = 0
 ) -> int:
+    _live_spots.clear()
     draw.fill_background_textured(surface)
     body_font = draw.load_font(theme.s(14))
     chrome_top = style.detail_top()
