@@ -1700,11 +1700,16 @@ class RoundTouchDisplay:
         else:
             santa_overlay.clear_joke_popup()
         remaining = self._timeout_remaining_fraction()
-        if remaining is not None:
+        ripple_on = self._quake_ripple_on()
+        if remaining is not None or ripple_on:
             # Snapshot content+bezel (no ring) and a pre-rotated display base so
             # ring ticks can blit+arc without another full-frame rotate.
             self._capture_timeout_rot_base()
-            draw.draw_timeout_ring(self.surface, remaining)
+            if ripple_on:
+                for sprite, x, y in earthquake_detail.live_items():
+                    self.surface.blit(sprite, sprite.get_rect(center=(x, y)))
+            if remaining is not None:
+                draw.draw_timeout_ring(self.surface, remaining)
             bezel_applied = True  # already applied inside capture
         else:
             self._invalidate_timeout_content_cache()
@@ -2227,6 +2232,8 @@ class RoundTouchDisplay:
             bool(self._tracking_cleared_popup),
             bool(self._santa_joke_popup),
             wifi_picker.state_key() if self._atc_picker == wifi_picker.KIND else None,
+            # The flight page's title takes turns: flight number, callsign, tail.
+            flight_detail.identity_phase() if self.screen == SCREEN_FLIGHT else 0,
         )
 
     def _capture_timeout_rot_base(self) -> None:
@@ -2248,6 +2255,20 @@ class RoundTouchDisplay:
         except Exception:
             self._invalidate_timeout_content_cache()
 
+    def _quake_ripple_on(self) -> bool:
+        """The earthquake page's map ripple animates (nothing drawn over it)."""
+        if self.screen != SCREEN_QUAKE or not earthquake_detail.live_items():
+            return False
+        from utilities import system_control
+
+        return not (
+            self._alarm_overlay_active()
+            or self._ram_notice_active()
+            or self._tracking_cleared_popup
+            or self._santa_joke_popup
+            or system_control.reboot_progress_copy() is not None
+        )
+
     def _redraw_timeout_ring_only(self) -> None:
         """Advance the countdown ring without re-rotating the full frame.
 
@@ -2260,7 +2281,8 @@ class RoundTouchDisplay:
             self._safe_draw()
             return
         remaining = self._timeout_remaining_fraction()
-        if remaining is None:
+        ripple_on = self._quake_ripple_on()
+        if remaining is None and not ripple_on:
             self._invalidate_timeout_content_cache()
             self._safe_draw()
             return
@@ -2275,7 +2297,10 @@ class RoundTouchDisplay:
                 display.blit(base, origin)
             cx = origin[0] + base.get_width() * 0.5
             cy = origin[1] + base.get_height() * 0.5
-            if remaining > 0.001:
+            if ripple_on:
+                # The earthquake map's ripple, under the ring like a full draw.
+                rotation.blit_live_sprites(display, origin, rot, earthquake_detail.live_items())
+            if remaining is not None and remaining > 0.001:
                 draw.draw_timeout_ring(
                     display,
                     remaining,
@@ -7975,7 +8000,7 @@ class RoundTouchDisplay:
                         self._timeout_remaining_fraction() is not None
                         and not self._alarm_overlay_active()
                         and not self._ram_notice_active()
-                    )
+                    ) or self._quake_ripple_on()
                     if ring_on:
                         # Never timer-refresh content while the ring is crawling —
                         # a full ATC layout blocks the UI thread and the tip jumps.
@@ -7983,6 +8008,11 @@ class RoundTouchDisplay:
                             self._timeout_rot_base is None
                             or self._timeout_content_key
                             != self._timeout_content_cache_key()
+                            # The quake page's "3 min ago" and list still refresh.
+                            or (
+                                self.screen == SCREEN_QUAKE
+                                and now - self._last_timeout_content_draw >= 5.0
+                            )
                         )
                         ring_iv = theme.SWEEP_FRAME_MS / 1000.0
                         if need_content and (

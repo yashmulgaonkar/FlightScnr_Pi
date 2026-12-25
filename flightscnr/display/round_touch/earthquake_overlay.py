@@ -88,6 +88,21 @@ _quakes: list[dict[str, Any]] = []
 _quakes_key: tuple | None = None
 _quakes_ts = 0.0
 _icon_cache: dict[int, pygame.Surface] = {}
+# Ripple: rings expand from each epicenter icon and fade out, drawn per frame
+# on the radar's live layer (the icons themselves stay in the cached layer).
+RIPPLE_PERIOD_S = 2.0      # one ring's grow-and-fade
+RIPPLE_RINGS = 2           # rings in flight at once, evenly staggered
+RIPPLE_GROWTH = 2.6        # final ring radius, in icon radii (rings start at the centre)
+RIPPLE_MAX = 40            # quakes that ripple (strongest first); Pi 3 budget.
+                           # The rest get one static ring (_draw_static_ring).
+_RIPPLE_STEPS = 30         # cached phases per ring size
+_RIPPLE_ALPHA = 210
+RIPPLE_WIDTH = 3.0         # ring thickness, reference units (thins a little as it fades)
+_ripple_spots: list[tuple[int, int, int]] = []   # (x, y, icon radius), logical px
+# Spots of the layer being built; they become _ripple_spots when that layer is
+# published (commit_ripple_spots), so the rings never run ahead of the discs.
+_pending_spots: list[tuple[int, int, int]] = []
+_ripple_cache: dict[tuple[int, int], pygame.Surface] = {}
 _icon_warned = False
 _fetch_thread: threading.Thread | None = None
 _force_refresh = False
@@ -328,7 +343,10 @@ def _do_fetch(key: tuple) -> None:
 
 def invalidate() -> None:
     """Drop cache so the next request_refresh fetches again."""
-    global _quakes, _quakes_key, _quakes_ts, _force_refresh, _voice_seen
+    global _quakes, _quakes_key, _quakes_ts, _force_refresh, _voice_seen, _ripple_spots
+    global _pending_spots
+    _ripple_spots = []
+    _pending_spots = []
     with _lock:
         _quakes = []
         _quakes_key = None
@@ -603,11 +621,19 @@ def _screen_xy(quake: dict[str, Any]) -> tuple[int, int] | None:
 def draw_quakes(
     surface: pygame.Surface, pan_offset: tuple[int, int] | None = None
 ) -> None:
-    """Draw epicenter icons inside the visible radar circle."""
+    """Mark epicenters with a small red disc and record them for the ripple.
+
+    The ripple itself is per frame (``live_items``), growing out of the disc.
+    The PAGER alert ring, and a static ring for quakes past RIPPLE_MAX, are
+    drawn here too.
+    """
+    global _pending_spots
     quakes = get_quakes()
     if not quakes:
+        _pending_spots = []
         return
 
+    spots: list[tuple[float, int, int, int]] = []
     ox = int(pan_offset[0]) if pan_offset else 0
     oy = int(pan_offset[1]) if pan_offset else 0
     max_r = theme.VISIBLE_RADIUS - theme.s(2)
@@ -619,8 +645,89 @@ def draw_quakes(
         x, y = pos[0] + ox, pos[1] + oy
         if math.hypot(x - cx, y - cy) > max_r:
             continue
-        rect = _draw_epicenter(surface, int(x), int(y), _icon_height(quake))
+        radius = max(4, int(_icon_height(quake)) // 2)
+        rect = pygame.Rect(int(x) - radius, int(y) - radius, radius * 2 + 1, radius * 2 + 1)
         _draw_pager_ring(surface, rect, quake)
+        pygame.draw.circle(surface, _ICON_RED, (int(x), int(y)), _disc_radius(radius))
+        spots.append((_mag_value(quake), int(x), int(y), radius))
+    spots.sort(key=lambda s: -s[0])
+    for _m, x, y, radius in spots[RIPPLE_MAX:]:
+        _draw_static_ring(surface, x, y, radius)
+    _pending_spots = [(x, y, r) for _m, x, y, r in spots[:RIPPLE_MAX]]
+
+
+def commit_ripple_spots() -> None:
+    """Ripple around the epicenters of the layer just published (or drawn)."""
+    global _ripple_spots
+    _ripple_spots = _pending_spots
+
+
+def _disc_radius(radius: int) -> int:
+    """Small solid disc marking the epicenter; the ripple grows out of it."""
+    return max(2, int(round(radius * 0.28)))
+
+
+def _draw_static_ring(surface: pygame.Surface, x: int, y: int, radius: int) -> None:
+    """One mid-ripple ring, for quakes beyond the animated budget."""
+    sprite = _ripple_sprite(radius, _RIPPLE_STEPS // 3)
+    surface.blit(sprite, sprite.get_rect(center=(int(x), int(y))))
+
+
+def _mag_value(quake: dict[str, Any]) -> float:
+    try:
+        return float(quake.get("mag") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _ripple_sprite(radius: int, step: int) -> pygame.Surface:
+    """One ring at phase ``step`` / _RIPPLE_STEPS: grown and faded (cached)."""
+    key = (radius, step)
+    sprite = _ripple_cache.get(key)
+    if sprite is not None:
+        return sprite
+    t = step / float(_RIPPLE_STEPS)
+    ease = 1.0 - (1.0 - t) ** 2                      # fast out, slow settle
+    r = _disc_radius(radius) + (radius * RIPPLE_GROWTH - _disc_radius(radius)) * ease
+    alpha = int(_RIPPLE_ALPHA * (1.0 - t) ** 1.5)
+    ss = 3                                           # supersample for a smooth ring
+    # Odd size with the ring on the middle pixel, so get_rect(center=(x, y))
+    # lines it up with the disc pygame.draw.circle puts on pixel (x, y).
+    half = int(math.ceil(radius * RIPPLE_GROWTH)) + 2
+    side = half * 2 + 1
+    big = pygame.Surface((side * ss, side * ss), pygame.SRCALPHA)
+    big.fill((*_ICON_RED, 0))
+    width = max(ss, int(round(max(1.0, theme.s(RIPPLE_WIDTH) * (1.0 - 0.3 * t)) * ss)))
+    mid = half * ss + ss // 2
+    pygame.draw.circle(big, (*_ICON_RED, alpha), (mid, mid), max(width, int(r * ss)), width)
+    sprite = pygame.transform.smoothscale(big, (side, side))
+    _ripple_cache[key] = sprite
+    return sprite
+
+
+def live_items(now: float | None = None) -> list:
+    """Per-frame ``[(sprite, x, y), ...]``: the ripple around each epicenter.
+
+    Positions come from the last ``draw_quakes`` (the cached layer's build),
+    so the rings stay centred on the icons baked into that layer.
+    """
+    return ripple_items(_ripple_spots, now)
+
+
+def ripple_items(spots, now: float | None = None) -> list:
+    """``[(sprite, x, y), ...]`` rings for ``spots`` of ``(x, y, icon radius)``."""
+    if not spots:
+        return []
+    t = time.monotonic() if now is None else now
+    out = []
+    for i, (x, y, radius) in enumerate(spots):
+        # A small per-quake offset so neighbours don't pulse in lockstep.
+        base = (t / RIPPLE_PERIOD_S + i * 0.137) % 1.0
+        for ring in range(RIPPLE_RINGS):
+            phase = (base + ring / RIPPLE_RINGS) % 1.0
+            step = min(_RIPPLE_STEPS - 1, int(phase * _RIPPLE_STEPS))
+            out.append((_ripple_sprite(radius, step), x, y))
+    return out
 
 
 def _draw_pager_ring(
@@ -712,13 +819,25 @@ def _write_map_file(
         return None
 
 
+# Snapshots named with this tag carry no baked marker: the detail page draws the
+# epicenter disc and its ripple live. Older names had static rings in the image.
+_MARK_TAG = "_live"
+
+
+def map_centres_epicenter(path: str | None) -> bool:
+    """True for our own snapshots, whose centre pixel is the epicenter."""
+    name = os.path.basename(path or "")
+    stem = os.path.splitext(name)[0]
+    return stem.endswith(_MARK_TAG) and ("_esri_sat_" in stem or "_carto_" in stem)
+
+
 def _safe_id(quake_id: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "_", quake_id)[:80] or "quake"
 
 
 def _satellite_basename(quake_id: str) -> str:
     # The span is part of the name: a change of zoom must not reuse an older snapshot.
-    return f"{_safe_id(quake_id)}_esri_sat_{int(round(MAP_SPAN_DEG * 1000))}"
+    return f"{_safe_id(quake_id)}_esri_sat_{int(round(MAP_SPAN_DEG * 1000))}{_MARK_TAG}"
 
 
 def _shakemap_basename(quake_id: str) -> str:
@@ -741,7 +860,7 @@ def _cached_map_path(quake_id: str) -> str | None:
     except Exception:
         auth = "k0"
     for suffix in (".png", ".jpg"):
-        path = os.path.join(_maps_dir(), f"{safe}_carto_{auth}{suffix}")
+        path = os.path.join(_maps_dir(), f"{safe}_carto_{auth}{_MARK_TAG}{suffix}")
         if os.path.isfile(path) and os.path.getsize(path) > 200:
             return path
     return None
@@ -752,7 +871,7 @@ def _carto_map_basename(quake_id: str) -> str:
 
     safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", quake_id)[:80] or "quake"
     auth = "k1" if map_bg._carto_api_key() else "k0"
-    return f"{safe}_carto_{auth}"
+    return f"{safe}_carto_{auth}{_MARK_TAG}"
 
 
 def _http_get(
@@ -771,33 +890,8 @@ def _http_get(
     return requests.get(url, params=params, timeout=timeout, headers=headers)
 
 
-def _overlay_epicenter_on_map(
-    image, *, lat: float, lon: float, west: float, south: float, east: float, north: float
-):
-    """Draw the radar-style ripple at the epicenter on a PIL image."""
-    from PIL import ImageDraw
-
-    w, h = image.size
-    x = int((lon - west) / max(1e-9, (east - west)) * (w - 1))
-    y = int((north - lat) / max(1e-9, (north - south)) * (h - 1))
-    outer = max(14, min(w, h) // 12)
-    ring_w = max(2, outer // 10)
-    draw = ImageDraw.Draw(image)
-    color = _ICON_RED + (255,)
-    def _ring(radius: int, fill: bool = False) -> None:
-        box = [x - radius, y - radius, x + radius, y + radius]
-        if fill:
-            draw.ellipse(box, fill=color)
-        else:
-            draw.ellipse(box, outline=color, width=ring_w)
-
-    _ring(max(2, outer // 5), fill=True)
-    _ring(max(6, (outer * 2) // 3))
-    _ring(outer)
-
-
 def _satellite_export_map(lat: float, lon: float, quake_id: str) -> str | None:
-    """Static Esri satellite snapshot with an epicenter marker."""
+    """Static Esri satellite snapshot, centred on the epicenter (no marker baked in)."""
     west, south, east, north = bbox_around(lat, lon)
     try:
         resp = _http_get(
@@ -825,20 +919,6 @@ def _satellite_export_map(lat: float, lon: float, quake_id: str) -> str | None:
     if not data or not data.startswith(b"\x89PNG"):
         logger.warning("Earthquake Esri satellite: unexpected payload for %s", quake_id)
         return None
-    try:
-        from io import BytesIO
-
-        from PIL import Image
-
-        image = Image.open(BytesIO(data)).convert("RGBA")
-        _overlay_epicenter_on_map(
-            image, lat=lat, lon=lon, west=west, south=south, east=east, north=north
-        )
-        buf = BytesIO()
-        image.save(buf, format="PNG")
-        data = buf.getvalue()
-    except Exception:
-        logger.warning("Could not overlay epicenter on Esri satellite for %s", quake_id, exc_info=True)
     return _write_map_file(
         quake_id, data, suffix=".png", basename=_satellite_basename(quake_id)
     )
@@ -953,30 +1033,9 @@ def _carto_export_map(lat: float, lon: float, quake_id: str) -> str | None:
     top = int(py - out_h / 2)
     left = max(0, min(left, canvas.width - out_w))
     top = max(0, min(top, canvas.height - out_h))
+    # The epicenter tile is the middle of three, so this crop is never clamped:
+    # the epicenter is the centre of the snapshot (see map_centres_epicenter).
     image = canvas.crop((left, top, left + out_w, top + out_h))
-    west = (tx - 1) * 360.0 / n - 180.0
-    east = (tx + 2) * 360.0 / n - 180.0
-    def _tile_lat(ty_f: float) -> float:
-        return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * ty_f / n))))
-
-    north = _tile_lat(ty - 1)
-    south = _tile_lat(ty + 2)
-    crop_west = west + (left / canvas.width) * (east - west)
-    crop_east = west + ((left + out_w) / canvas.width) * (east - west)
-    crop_north = north + (top / canvas.height) * (south - north)
-    crop_south = north + ((top + out_h) / canvas.height) * (south - north)
-    try:
-        _overlay_epicenter_on_map(
-            image,
-            lat=lat,
-            lon=lon,
-            west=crop_west,
-            south=crop_south,
-            east=crop_east,
-            north=crop_north,
-        )
-    except Exception:
-        logger.debug("Could not overlay epicenter on CARTO map", exc_info=True)
     buf = BytesIO()
     image.save(buf, format="PNG")
     return _write_map_file(
