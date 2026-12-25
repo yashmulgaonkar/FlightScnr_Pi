@@ -38,10 +38,31 @@ SEED_PATH = Path(__file__).resolve().parents[1] / "assets" / "atc" / "atc_statio
 INDEX_PATH = Path(__file__).resolve().parents[1] / "assets" / "atc" / "atc_feeds_index.json"
 IPC_PATH = os.environ.get("FLIGHTSCNR_ATC_IPC", "/tmp/flightscnr-atc-mpv.sock")
 _MPV_LOG_PATH = os.environ.get("FLIGHTSCNR_ATC_MPV_LOG", "/tmp/flightscnr-atc-mpv.log")
-# UI volume is 0–100. mpv softvol applies SOFTVOL_GAIN so 100% UI → louder output
-# for quiet LiveATC feeds / bone-conduction headphones. PipeWire sink stays at 100%.
-SOFTVOL_GAIN = 2.0
-VOLUME_MAX = 200
+# Output level (#321). LiveATC feeds are quiet, so ATC gets a fixed boost of
+# ATC_GAIN (amplitude, 2.0 = +6 dB) in mpv's filter chain, then a limiter that
+# keeps peaks at ATC_LIMIT of full scale. Clipped full-scale audio makes small
+# USB speakers brown out and drop off USB. The UI slider (0-100) only turns the
+# result down: it is mpv --volume, which mpv applies AFTER --af and on a cubic
+# curve, so it must never go above 100 (the old --volume=200 was 8x, clipped).
+def _env_gain(name: str, default: float, lo: float, hi: float) -> float:
+    try:
+        return max(lo, min(hi, float(str(os.environ.get(name, default)).strip())))
+    except ValueError:
+        return default
+
+
+ATC_GAIN = _env_gain("FLIGHTSCNR_ATC_GAIN", 2.0, 0.25, 8.0)
+ATC_LIMIT = 0.7  # -3 dBFS: headroom for the chime / lofi mixed on top
+VOLUME_MAX = 100
+# Filter chains to try, best first. A filter mpv cannot build means no audio at
+# all, so each is probed once (_atc_audio_filter) and the next one used instead.
+_AF_CHAINS = (
+    f"lavfi=[volume={ATC_GAIN:g}],lavfi=[alimiter=limit={ATC_LIMIT:g}:level=disabled]",
+    # FFmpeg without alimiter's "level" option (it also lacks the auto-level).
+    f"lavfi=[volume={ATC_GAIN:g}],lavfi=[alimiter=limit={ATC_LIMIT:g}]",
+)
+_af_chain: str | None = None
+_af_probed = False
 # On-demand LiveATC feed index (one fetch per ICAO, disk-cached).
 # Mobile host is often unreachable; desktop search is tried as a fallback.
 LIVEATC_FEED_URLS = (
@@ -143,7 +164,8 @@ def _speaker_ready(*, start_watch: bool = True) -> bool:
 def _ensure_system_output_volume(fraction: float = 1.0) -> None:
     """Raise PipeWire/Pulse default sink so mpv softvol is not fighting a quiet OS mixer.
 
-    USB speaker sink was often ~40%, which made even 200% softvol sound soft.
+    USB speaker sink was often ~40%, which made ATC sound soft. The limiter in
+    mpv keeps ATC below full scale, so a full sink cannot clip it.
     """
     if not _speaker_ready(start_watch=False):
         return
@@ -1326,12 +1348,44 @@ def _playing_from_ipc() -> tuple[str | None, str | None]:
 
 
 def _mpv_softvol(ui_percent: float | int) -> float:
-    """Map UI 0–100% to mpv softvol (may exceed 100 via SOFTVOL_GAIN)."""
+    """Map UI 0–100% to mpv --volume, 0–100: attenuation only (see ATC_GAIN)."""
     try:
         ui = float(ui_percent)
     except (TypeError, ValueError):
         ui = 100.0
-    return max(0.0, min(float(VOLUME_MAX), ui * float(SOFTVOL_GAIN)))
+    return max(0.0, min(float(VOLUME_MAX), ui))
+
+
+def _probe_af(chain: str) -> bool:
+    """Can this mpv build ``chain``? A silent 50 ms run, no audio device."""
+    try:
+        done = subprocess.run(
+            [
+                "mpv", "--no-config", "--really-quiet", "--vo=null", "--ao=null",
+                f"--af={chain}", "av://lavfi:anullsrc=d=0.05",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
+def _atc_audio_filter() -> str | None:
+    """ATC gain + limiter chain for mpv --af, or None to play at unity.
+
+    Without a limiter the boost is dropped too: unity cannot clip a feed.
+    """
+    global _af_chain, _af_probed
+    if not _af_probed:
+        _af_chain = next((c for c in _AF_CHAINS if _probe_af(c)), None)
+        _af_probed = True
+        if _af_chain is None:
+            logger.warning("ATC: mpv has no alimiter filter; playing without the boost")
+    return _af_chain
 
 
 def _effective_atc_ui_volume(ui_percent: float | int | None = None) -> float:
@@ -1364,7 +1418,7 @@ def set_volume(percent: int, *, persist: bool = True) -> int:
     """
     value = _settings().set_atc_volume(percent, persist=persist)
     if persist:
-        # Keep OS mixer at full while ATC is in use; softvol handles gain.
+        # Keep OS mixer at full while ATC is in use; mpv's filters set the level.
         _ensure_system_output_volume(1.0)
     _send_ipc(
         ["set_property", "volume", _mpv_softvol(_effective_atc_ui_volume(value))]
@@ -1571,6 +1625,7 @@ def _start_locked(
         "--audio-buffer=0.5",
         f"--volume-max={VOLUME_MAX}",
         f"--volume={softvol:g}",
+        *([f"--af={af}"] if (af := _atc_audio_filter()) else []),
         f"--input-ipc-server={IPC_PATH}",
         # Log file (not stderr) so we can diagnose exit code 2 without flooding journal.
         f"--log-file={_MPV_LOG_PATH}",
@@ -2193,6 +2248,9 @@ def reset_runtime_for_tests() -> None:
     global _discovered, _discover_thread
     global _keepalive_next_at, _keepalive_failures, _orphan_scan_clear_at
     global _orphan_seen, _orphan_scan_background, _orphan_thread
+    global _af_chain, _af_probed
+    _af_chain = None
+    _af_probed = False
     with _lock:
         _orphan_scan_clear_at = 0.0
         _orphan_seen = False

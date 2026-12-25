@@ -475,6 +475,8 @@ class PlayerTests(unittest.TestCase):
             mock.patch("utilities.atc_audio.shutil.which", return_value="/usr/bin/mpv"),
             mock.patch.object(atc_audio, "fetch_liveatc_feeds", return_value=[]),
             mock.patch.object(atc_audio, "_ensure_system_output_volume"),
+            # The filter probe runs mpv for real; its outcome is tested on its own.
+            mock.patch.object(atc_audio, "_probe_af", return_value=True),
             mock.patch.object(atc_audio, "_speaker_ready", return_value=True),
             # Isolate from any host ATC mpv left running during development.
             mock.patch.object(atc_audio, "_atc_mpv_pids", return_value=[]),
@@ -521,6 +523,9 @@ class PlayerTests(unittest.TestCase):
         args = popen.call_args[0][0]
         self.assertEqual(args[0], "mpv")
         self.assertIn("https://d.liveatc.net/ksfo_twr", args)
+        self.assertIn("--volume=70", args)           # slider as-is: never above 100
+        self.assertIn("--volume-max=100", args)
+        self.assertTrue(any(a.startswith("--af=") and "alimiter" in a for a in args))
         self.assertTrue(self._override["on"])
         self.assertRegex(self._override["until"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
 
@@ -767,7 +772,8 @@ class PlayerTests(unittest.TestCase):
         ) as ipc, mock.patch.object(atc_audio, "_ensure_system_output_volume"):
             atc_audio.start(override=True)
             atc_audio.set_volume(40)
-        ipc.assert_called_with(["set_property", "volume", 80.0])
+        # The slider only attenuates (#321); the boost is in mpv's --af chain.
+        ipc.assert_called_with(["set_property", "volume", 40.0])
         self.settings.set_atc_volume.assert_called()
 
     def test_set_volume_ipc_without_local_proc(self):
@@ -778,7 +784,7 @@ class PlayerTests(unittest.TestCase):
             atc_audio, "_send_ipc", return_value=True
         ) as ipc, mock.patch.object(atc_audio, "_ensure_system_output_volume"):
             atc_audio.set_volume(55)
-        ipc.assert_called_with(["set_property", "volume", 110.0])
+        ipc.assert_called_with(["set_property", "volume", 55.0])
 
     def test_status_playing_via_remote_ipc(self):
         """Portal status should show Playing when display-owned mpv IPC is up."""
