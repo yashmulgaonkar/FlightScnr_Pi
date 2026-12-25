@@ -190,7 +190,7 @@ VFR_OPACITY_MAX_PERCENT = 100
 SEAMAP_OPACITY_MIN_PERCENT = 15
 SEAMAP_OPACITY_MAX_PERCENT = 100
 # ATC UI volume is 0–100%. Quiet LiveATC / bone-conduction headphones get a
-# hidden softvol gain in mpv (see utilities.atc_audio.SOFTVOL_GAIN).
+# fixed boost + limiter in mpv (see utilities.atc_audio.ATC_GAIN).
 ATC_VOLUME_MAX = 100
 # Radar clock HUD frosted-pill fill opacity (percent → blit alpha).
 RADAR_HUD_OPACITY_MIN = 0
