@@ -1,0 +1,157 @@
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../guide.css"><style>img{max-width:100%;height:auto}table{display:block;overflow:auto}td,th{padding:8px;border:1px solid #456252}pre{overflow:auto}</style><body class="guide-page"><main><p><a href="/guide">← User Guide</a></p><h1 id="data-sources">Data Sources</h1>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Required?</th>
+<th>Provides</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><a href="https://fr24api.flightradar24.com/docs/getting-started">FR24 API</a></strong></td>
+<td>Yes (full app)</td>
+<td>Routes, airlines, flight details, tracked flights, enriched radar</td>
+</tr>
+<tr>
+<td><strong><a href="https://adsb.fi">adsb.fi</a></strong></td>
+<td>Optional (on by default)</td>
+<td>Free live positions over the internet - merges with FR24 or fills the radar when FR24 is off (<code>ADSB_ENABLED=True</code>). <strong>Not</strong> a USB ADS-B receiver.</td>
+</tr>
+<tr>
+<td><strong>Local dump1090 / readsb / tar1090</strong></td>
+<td>Optional (off by default on fresh install)</td>
+<td>Local <code>aircraft.json</code> positions (<code>DUMP1090_ENABLED</code> + URL). Lower latency near your antenna; preferred over adsb.fi when both match.</td>
+</tr>
+<tr>
+<td><strong><a href="https://aisstream.io/">aisstream.io</a></strong></td>
+<td>Optional</td>
+<td>Live marine AIS when an API key is set (traffic mode marine or both). If the key is missing, the socket fails, or the feed stays silent, the client falls back to Open Waters</td>
+</tr>
+<tr>
+<td><strong><a href="https://openwaters.io/api/ais/">Open Waters AIS</a></strong></td>
+<td>Optional (automatic fallback)</td>
+<td>Anonymous AIS stream used when aisstream.io is unavailable. An optional <code>OPENWATERS_AIS_API_KEY</code> raises the subscription area cap</td>
+</tr>
+<tr>
+<td><strong><a href="https://www.planespotters.net/">planespotters.net</a></strong></td>
+<td>Optional (automatic)</td>
+<td>Aircraft photos on flight detail and Track (by hex / registration). Balloons do not get a photo</td>
+</tr>
+<tr>
+<td><strong><a href="https://commons.wikimedia.org/">Wikimedia Commons</a></strong></td>
+<td>Optional (automatic)</td>
+<td>Vessel photos on marine detail; aircraft photos by airline+type, then generic type (generic type skipped on Track)</td>
+</tr>
+<tr>
+<td><strong><a href="https://app.tomorrow.io/signup">Tomorrow.io</a></strong></td>
+<td>Optional (preferred)</td>
+<td>Clock temperature, wind, and multi-day forecast when a key is set and the source is enabled</td>
+</tr>
+<tr>
+<td><strong><a href="https://open-meteo.com/">Open-Meteo</a></strong></td>
+<td>Automatic</td>
+<td>Current weather and daily forecast when Tomorrow.io is missing, switched off, over quota, or failing. No API key. Public API is non-commercial (<a href="https://open-meteo.com/en/terms">CC BY 4.0</a>)</td>
+</tr>
+<tr>
+<td><strong><a href="https://open-meteo.com/en/docs/air-quality-api">Open-Meteo Air Quality</a></strong></td>
+<td>Optional (automatic)</td>
+<td>Current US AQI for the radar HUD; no API key required</td>
+</tr>
+<tr>
+<td><strong><a href="https://earthquake.usgs.gov/">USGS Earthquake Catalog</a></strong></td>
+<td>Optional (automatic)</td>
+<td>Global M2.5+ epicenters on the radar + detail (magnitude, depth, place, PAGER, tsunami). The on-screen count is Did You Feel It <strong>reports</strong>, not a census of people who felt the quake. No API key</td>
+</tr>
+<tr>
+<td><strong><a href="https://wheretheiss.at/">Where the ISS at?</a></strong> / <strong><a href="http://open-notify.org/">open-notify</a></strong></td>
+<td>Automatic</td>
+<td>ISS position. Crew list from <a href="https://corquaid.github.io/international-space-station-APIs/">people in space</a>. No API key</td>
+</tr>
+<tr>
+<td><strong><a href="https://www.fire.ca.gov/incidents">CAL FIRE</a></strong></td>
+<td>Optional (California)</td>
+<td>Active wildfire incidents on the radar + Fire Details (counties, acres, containment); no API key</td>
+</tr>
+<tr>
+<td><strong><a href="https://data-nifc.opendata.arcgis.com/">NIFC WFIGS</a></strong></td>
+<td>Optional (USA/Canada)</td>
+<td>Current wildland fire incident locations outside California (AirNow large-fire layer); no API key</td>
+</tr>
+<tr>
+<td><strong><a href="https://firms.modaps.eosdis.nasa.gov/api/map_key/">NASA FIRMS</a></strong></td>
+<td>Optional (rest of world)</td>
+<td>Satellite wildfire hotspots when the radar is outside the USA and Canada (free MAP_KEY)</td>
+</tr>
+<tr>
+<td><strong><a href="https://airlabs.co/signup">AirLabs</a></strong></td>
+<td>Optional</td>
+<td>Scheduled departure info when a tracked flight is not yet airborne; route enrichment</td>
+</tr>
+<tr>
+<td><strong><a href="https://www.flightaware.com/commercial/aeroapi/">FlightAware AeroAPI</a></strong></td>
+<td>Optional</td>
+<td>Route fallback when FR24/AirLabs lack origin/destination (capped monthly spend - <strong>not</strong> a live radar feed)</td>
+</tr>
+<tr>
+<td><strong><a href="https://opensky-network.org/">OpenSky Network</a></strong></td>
+<td>Optional</td>
+<td>Further route fallback; also a position fallback for extended Follow / Live tracking</td>
+</tr>
+<tr>
+<td><strong>ADS-B Exchange (RapidAPI)</strong></td>
+<td>Optional</td>
+<td>Optional live-position fallback for extended tracking when configured</td>
+</tr>
+<tr>
+<td><strong><a href="https://www.liveatc.net/">LiveATC</a></strong></td>
+<td>Optional</td>
+<td>Manual ATC audio to a USB or Bluetooth speaker via <code>mpv</code> (portal / Settings → ATC)</td>
+</tr>
+<tr>
+<td><strong><a href="https://librewxr.net/">LibreWXR</a></strong> / <strong><a href="https://www.rainviewer.com/">RainViewer</a></strong></td>
+<td>Optional (automatic)</td>
+<td>Precipitation radar overlay when enabled on the Radar card. <strong>LibreWXR</strong> first (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> API data from <a href="https://api.librewxr.net/"><code>api.librewxr.net</code></a>); <strong>RainViewer</strong> fallback. See <a href="Credits-and-License.html">Credits and License</a> and <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/blob/main/flightscnr/display/round_touch/PRECIP_ATTRIBUTION.md"><code>PRECIP_ATTRIBUTION.md</code></a>.</td>
+</tr>
+<tr>
+<td><strong><a href="https://ourairports.com/">OurAirports</a></strong></td>
+<td>Optional (automatic)</td>
+<td>Runway centerlines and airport icons when enabled. US chart-style icons also use FAA NASR services</td>
+</tr>
+<tr>
+<td><strong><a href="https://aviationweather.gov/">aviationweather.gov</a></strong> METAR</td>
+<td>Optional (automatic)</td>
+<td>Airport info tile when you tap a pin. No API key; cached for a few minutes</td>
+</tr>
+<tr>
+<td><strong>Map tiles</strong></td>
+<td>Optional (automatic)</td>
+<td>CARTO dark/light/Voyager need a free <code>CARTO_BASEMAPS_API_KEY</code> (watermark without it). OSM dark, Esri streets/satellite, FAA VFR, and Dark Flat need no key. <strong>Stadia</strong> dark + Toner need <code>STADIA_MAPS_API_KEY</code>. <strong>Nautical: Seamap</strong> is <a href="https://openwaters.io/charts/seamap">Open Waters Seamap</a> (depths and seamarks — not for navigation)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="precipitation-overlay">Precipitation overlay</h2>
+<p>When <strong>Show precipitation</strong> is enabled, FlightScnr Pi prefers <strong><a href="https://librewxr.net/">LibreWXR</a></strong> (Joshua Kimsey; public API <a href="https://api.librewxr.net/"><code>api.librewxr.net</code></a>). LibreWXR API data is licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> — credit LibreWXR. If LibreWXR is unavailable, the overlay falls back to the <a href="https://www.rainviewer.com/">RainViewer</a> Weather Maps API. The map corner shows <code>© LibreWXR</code> or <code>© RainViewer</code> for the active provider. Details: <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/blob/main/flightscnr/display/round_touch/PRECIP_ATTRIBUTION.md"><code>PRECIP_ATTRIBUTION.md</code></a>.</p>
+<h2 id="route-enrichment-order">Route enrichment order</h2>
+<p>AirLabs, FlightAware, and OpenSky are tried in an order you control from the <a href="Web-Portal.html">web portal</a> → <strong>Route Sources</strong> (saved as <code>ROUTE_SOURCE_ORDER</code> in <code>/etc/flightscnr.env</code>; see <code>.env.example</code>). Default when unset: <code>airlabs,flightaware,opensky</code>.</p>
+<p>Example - fully free/open-source route lookup (never calls AirLabs or FlightAware):</p>
+<pre><code class="language-bash">ROUTE_SOURCE_ORDER=opensky
+</code></pre>
+<p>Omitting a source from the list disables it entirely.</p>
+<h2 id="position-sources-track-follow-live">Position sources (Track / Follow / Live)</h2>
+<p>For the live-centered map after Track (Follow / Live), the portal <strong>Position Sources</strong> card sets the fallback order (default roughly: dump1090 → adsb.fi → OpenSky → ADS-B Exchange → FR24). Drag to reorder. A source with no key/URL configured is skipped automatically. Optional <strong>Rotate map to heading</strong> and the speed-based zoom floor/ceiling are on that card.</p>
+<h2 id="marine-ais-order">Marine AIS order</h2>
+<p>aisstream.io is tried first when its key is enabled. After a failure or a silent socket (about 45 seconds with nothing, then a cooldown of about 3 minutes), the client uses Open Waters. Anonymous Open Waters subscriptions are capped near 90 square degrees; a token raises that cap. Ships drop out of the table after about 12 minutes without a report.</p>
+<h2 id="fr24-and-ads-b-merge">FR24 and ADS-B merge</h2>
+<p>Local dump1090 / adsb.fi positions merge with FR24. Recent firmware prefers FR24 aircraft type when both agree on identity, and dedupes lagged blank-ident ADS-B against FR24 during climb so the same airframe is less likely to appear twice.</p>
+<h2 id="caching-and-offline-data">Caching and offline data</h2>
+<p>API responses are <strong>cached</strong> (e.g. FR24 feed ~90s, flight details ~30 min, weather about 30 minutes, Open-Meteo AQI ~30 min) to reduce quota use during 24/7 operation. Current weather and wind refresh at <code>:01</code> and <code>:31</code>; the daily forecast uses the <code>:01</code> slot. Tomorrow.io stays preferred and is tried again on the next allowed refresh. Manual weather refresh bypasses local cache/rate gates but <strong>keeps the last good reading</strong> if the provider still returns 429.</p>
+<p>Earthquake markers refresh about every minute (and on recenter); events older than about <strong>36 hours</strong> are dropped.</p>
+<p>Offline databases (<code>airports.json</code>, <code>airlines.json</code>, <code>icao_types.json</code>) download on first run.</p>
+<h2 id="minimal-vs-full-setup">Minimal vs full setup</h2>
+<ul>
+<li><strong>Full experience:</strong> <code>FR24_API_KEY</code> plus a Tomorrow.io key if you want that weather provider (Open-Meteo covers weather with no key). Optional keys for AIS, AirLabs, FlightAware, OpenSky, FIRMS, CARTO, Stadia, and ADS-B Exchange. CARTO is required if you want the Carto or Voyager basemaps without a watermark.</li>
+<li><strong>adsb.fi only:</strong> without FR24 you still get radar positions and basic tags - no routes or rich detail screens. Set <code>ADSB_ENABLED=True</code> and your home location.</li>
+<li><strong>ATC audio:</strong> install <code>mpv</code> (and Bluetooth packages if needed); no LiveATC API key required.</li>
+</ul>
+<p>Keys are entered in the <a href="Web-Portal.html">web portal</a> → <strong>API Keys</strong>, or via <code>config.h</code> / <code>/etc/flightscnr.env</code>. See <code>config.h.example</code> and <code>.env.example</code> in the repo.</p><hr><p>FlightScnr Pi by Yash Mulgaonkar · <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/wiki/Data-Sources">Original wiki</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>; third-party assets retain their respective terms. Adapted for offline display.</p></main></body></html>

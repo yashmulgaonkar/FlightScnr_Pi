@@ -1,0 +1,134 @@
+[
+  {
+    "id": "start",
+    "title": "Getting started",
+    "body": "Open the portal URL shown on the device About screen. Accept the safety notice on the device before using radar.",
+    "setting": ""
+  },
+  {
+    "id": "gestures",
+    "title": "Touchscreen and gestures",
+    "body": "From radar, swipe up for About, down for clock, left for airport boards and ISS, or right for an active tracked flight. Pinch to zoom; hold then drag to move the center.",
+    "setting": ""
+  },
+  {
+    "id": "radar",
+    "title": "Radar and maps",
+    "body": "Choose a basemap, range, orientation and traffic filters. Smart AutoFloor requires Auto Idle Clock.",
+    "setting": "radar"
+  },
+  {
+    "id": "favorites",
+    "title": "Favorite locations",
+    "body": "Save up to ten locations; use the HUD Home control to switch centers.",
+    "setting": "favorites"
+  },
+  {
+    "id": "targets",
+    "title": "Targets and labels",
+    "body": "Adjust symbols, sizes and colors by traffic category.",
+    "setting": "targets"
+  },
+  {
+    "id": "tracking",
+    "title": "Flight tracking",
+    "body": "Choose a flight or registration; Follow centers the map on the aircraft.",
+    "setting": "tracking"
+  },
+  {
+    "id": "alerts",
+    "title": "Alerts",
+    "body": "Highlight military, emergency or watched aircraft.",
+    "setting": "alerts"
+  },
+  {
+    "id": "display",
+    "title": "Display and clocks",
+    "body": "Select separate daytime and off-hours faces, HUD and sound preferences.",
+    "setting": "display"
+  },
+  {
+    "id": "off_hours",
+    "title": "Off-hours",
+    "body": "Schedule dimming, screen off or clock display.",
+    "setting": "off_hours"
+  },
+  {
+    "id": "weather",
+    "title": "Weather",
+    "body": "Open-Meteo provides fallback when Tomorrow.io is unavailable.",
+    "setting": "weather"
+  },
+  {
+    "id": "atc",
+    "title": "ATC audio",
+    "body": "Choose an airport and channel, then enable playback through a supported speaker.",
+    "setting": "atc"
+  },
+  {
+    "id": "bluetooth",
+    "title": "Bluetooth speaker",
+    "body": "Pair a speaker before selecting it for audio.",
+    "setting": "bluetooth"
+  },
+  {
+    "id": "lofi",
+    "title": "LoFi beats",
+    "body": "Background music plays with ATC and follows its quiet hours.",
+    "setting": "lofi"
+  },
+  {
+    "id": "local_adsb",
+    "title": "Local ADS-B",
+    "body": "Configure a local dump1090 or readsb receiver if available.",
+    "setting": "local_adsb"
+  },
+  {
+    "id": "route_sources",
+    "title": "Route sources",
+    "body": "Set the priority for origin and destination enrichment.",
+    "setting": "route_sources"
+  },
+  {
+    "id": "position_sources",
+    "title": "Position sources",
+    "body": "Set fallback order for live tracked-aircraft positions.",
+    "setting": "position_sources"
+  },
+  {
+    "id": "api_keys",
+    "title": "API keys",
+    "body": "Configure only the providers needed for your selected features.",
+    "setting": "api_keys"
+  },
+  {
+    "id": "language_region",
+    "title": "Language and region",
+    "body": "Language, date order and measurement units are independent.",
+    "setting": "language_region"
+  },
+  {
+    "id": "updates",
+    "title": "Updates",
+    "body": "Review release notes before installing; custom portal files may be overwritten.",
+    "setting": "updates"
+  },
+  {
+    "id": "system",
+    "title": "System",
+    "body": "Use the power controls or Wi-Fi setup as needed.",
+    "setting": "system"
+  },
+  {
+    "id": "master_caution",
+    "title": "Reset and repair",
+    "body": "Back up configuration before destructive maintenance.",
+    "setting": "master_caution"
+  },
+  {
+    "id": "extras",
+    "title": "Additional screens and layers",
+    "body": "Airport METAR, ISS, marine traffic, wildfire and earthquake layers are available depending on configuration.",
+    "setting": ""
+  }
+]

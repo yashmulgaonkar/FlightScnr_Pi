@@ -1,0 +1,139 @@
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../guide.css"><style>img{max-width:100%;height:auto}table{display:block;overflow:auto}td,th{padding:8px;border:1px solid #456252}pre{overflow:auto}</style><body class="guide-page"><main><p><a href="/guide">← User Guide</a></p><h1 id="web-portal">Web Portal</h1>
+<p>Open from any device on your LAN:</p>
+<p><code>http://&lt;hostname&gt;.local</code> (default port <strong>80</strong>; change with <code>WEB_PORT</code> in <code>/etc/flightscnr.env</code>)</p>
+<p>Portal preferences are stored on the Pi in <code>/var/lib/flightscnr/</code> and apply without wiping on update. Settings sections start collapsed; expand a card to edit. The search box at the top jumps to a matching control. The portal uses the same language catalog as the round display.</p>
+<p><img alt="Web portal home" src="assets/images/placeholder.webp"/></p>
+<h2 id="main-sections">Main sections</h2>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Language and Region</strong></td>
+<td>Display language (English, Dutch, German, French, Spanish, Hungarian, or <strong>System</strong>) and date order (month-day or day-month), with a localized date preview. Saving redraws the display and portal and does not fetch weather. Clock format and measurement units stay in their own sections</td>
+</tr>
+<tr>
+<td><strong>Radar</strong></td>
+<td>Center (lat/lon), range, distance/speed units, altitude floor/ceiling, <strong>Smart AutoFloor</strong> (needs Auto Idle Clock), accent and runway colors (dark and light maps), flight-number colors (dark and light maps), <strong>map style</strong> (Carto / OSM / Stadia / Flat / Toner / VFR / <strong>Seamap</strong> / Esri / Voyager / satellite) with <strong>VFR</strong> and <strong>Seamap opacity</strong>, compass, range rings, <strong>color by altitude</strong>, <strong>tag leaders</strong>, facing direction, sweep, precipitation, wildfires, <strong>earthquakes</strong>, airport overlays (style and minimum size), arrivals-board identity, ground vehicles, traffic mode (aircraft / marine / both), <strong>traffic labels</strong>, <strong>aircraft ID</strong> (flight number, callsign, tail, alternate), min speeds</td>
+</tr>
+<tr>
+<td><strong>Favorite Locations</strong></td>
+<td>Save up to 10 radar centers; search by ICAO; select / update / delete. On the radar, open them from the HUD <strong>Home</strong> icon, or Settings → Options → Favorite Locations</td>
+</tr>
+<tr>
+<td><strong>Local ADS-B</strong></td>
+<td>dump1090 / readsb / tar1090 URL and enable (off by default on fresh installs). The card shows reachability, aircraft in the feed, and feed errors. Local tracks are marked with <code>*</code> on the radar tag</td>
+</tr>
+<tr>
+<td><strong>Route Sources</strong></td>
+<td>Edit / save <code>ROUTE_SOURCE_ORDER</code> (<code>airlabs</code>, <code>flightaware</code>, <code>opensky</code>); omit a source to disable it; leave blank for default</td>
+</tr>
+<tr>
+<td><strong>Position Sources</strong></td>
+<td>Drag-reorder fallbacks for the Follow / Live map; optional rotate-map-to-heading; speed-based zoom bounds; reset to default order</td>
+</tr>
+<tr>
+<td><strong>Alerts</strong></td>
+<td>Military, emergency squawk, flight-number / registration / aircraft-type watch lists, hide non-alerted aircraft</td>
+</tr>
+<tr>
+<td><strong>Tracking</strong></td>
+<td>Follow one flight number or registration worldwide; <strong>route search</strong> (origin + destination) for live flights</td>
+</tr>
+<tr>
+<td><strong>Display, screens &amp; volume</strong></td>
+<td>Brightness, rotation, flight-detail and clock timeouts, auto-return to clock, daytime and off-hours <strong>clock faces</strong>, 12-hour clock, <strong>radar clock HUD</strong> (on/off, position, opacity, <strong>dark mode</strong>), hourly chime, tracked enter-range and military sounds, <strong>ISS sound</strong>, <strong>earthquake voice</strong>, <strong>board flip sound</strong>, each with enable, volume, and preview</td>
+</tr>
+<tr>
+<td><strong>LoFi Beats</strong></td>
+<td>Background music under LiveATC: enable, volume, prev/next pill, scrolling title, starter-playlist download, per-track preview and disable, MP3 upload</td>
+</tr>
+<tr>
+<td><strong>Off-Hours</strong></td>
+<td>Night schedule — <strong>dim</strong> (slider) or <strong>turn off</strong> display; optional <strong>Show clock during off-hours</strong> (can combine with dim/off). Also the default night window for <a href="Updates.html">Updates</a></td>
+</tr>
+<tr>
+<td><strong>Targets</strong></td>
+<td>Color, size, and symbol for planes, helicopters, drones, and vessels, plus compass rose and blip styling. Matches Settings → Targets. <strong>Auto</strong> keeps the default look</td>
+</tr>
+<tr>
+<td><strong>Weather</strong></td>
+<td>°C / °F. Tomorrow.io is preferred when enabled. Open-Meteo supplies weather automatically when Tomorrow.io is off, missing, or failing. Manual fetch bypasses the local cache, clears the Tomorrow.io backoff, and still falls back to Open-Meteo. Scheduled refresh is :01 / :31</td>
+</tr>
+<tr>
+<td><strong>ATC Audio</strong></td>
+<td>Enable LiveATC, airport/channel, volume, quiet hours</td>
+</tr>
+<tr>
+<td><strong>Bluetooth Speaker</strong></td>
+<td>Scan, pair, select, and <strong>Forget</strong> a speaker for ATC, LoFi, and chime; switch USB vs Bluetooth output</td>
+</tr>
+<tr>
+<td><strong>API keys</strong></td>
+<td>FR24, Tomorrow.io, AirLabs, FlightAware / OpenSky (route fallback), ADS-B Exchange (optional position fallback), aisstream.io, optional <strong>Open Waters AIS</strong> token, NASA FIRMS, <strong>CARTO basemaps</strong>, <strong>Stadia Maps</strong> — save or save &amp; restart. Per-source <strong>enable toggles</strong> turn a source off without deleting its key</td>
+</tr>
+<tr>
+<td><strong>Updates</strong></td>
+<td>Check GitHub; <strong>Update Now</strong>; <strong>Later tonight</strong>; <strong>Auto-install during off-hours</strong>; optional <strong>auto-update time</strong>; <strong>Hide update banner</strong>; <strong>Finish install</strong>; <strong>Repair &amp; Update</strong> when needed</td>
+</tr>
+<tr>
+<td><strong>System</strong></td>
+<td><strong>Automatic Wi‑Fi setup hotspot</strong> (default on) and <strong>Start Wi‑Fi setup</strong>; <strong>Download settings</strong> / <strong>Upload &amp; apply</strong>; <strong>Download diagnostics</strong> (keys redacted); view and <strong>clear saved disclaimer acceptance</strong>; <strong>Relaunch app</strong>, <strong>Reboot</strong>, or <strong>Shutdown</strong></td>
+</tr>
+<tr>
+<td><strong>Master Caution</strong></td>
+<td><strong>Wipe &amp; reinstall</strong> (two confirms) — deletes checkout, settings, keys, watch lists, and maps, then reinstalls from GitHub and reboots. Does <strong>not</strong> touch Wi‑Fi or dump1090. Download settings first if you want a backup. If the button fails with a sudo error, run <strong>Update Now</strong> or <strong>Finish install</strong> once so sudoers is updated</td>
+</tr>
+</tbody>
+</table>
+<p><img alt="Route Sources card" src="assets/images/placeholder.webp"/> · <img alt="Position Sources card" src="assets/images/placeholder.webp"/></p>
+<p><img alt="Updates card" src="assets/images/placeholder.webp"/> · <img alt="Master Caution wipe" src="assets/images/placeholder.webp"/></p>
+<h2 id="additional-pages">Additional pages</h2>
+<table>
+<thead>
+<tr>
+<th>URL</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/stats</code></td>
+<td>Overhead statistics: daily counts, daily average, busiest day, peak hour / day-of-week, and hour / day / airline / local-vs-flyover charts, plus a clickable daily log</td>
+</tr>
+<tr>
+<td><code>/stats/&lt;date&gt;</code></td>
+<td>Per-day drill-down for a single date (from the <code>/stats</code> daily log)</td>
+</tr>
+<tr>
+<td><code>/closest</code>, <code>/farthest</code></td>
+<td>Maps and logs for the closest / farthest aircraft seen</td>
+</tr>
+<tr>
+<td><code>/counter</code></td>
+<td>Raw flight counter JSON</td>
+</tr>
+<tr>
+<td><code>/wifi</code></td>
+<td>Captive Wi‑Fi setup page (scan, connect, try saved) shown on the setup hotspot</td>
+</tr>
+</tbody>
+</table>
+<h2 id="settings-backup">Settings backup</h2>
+<p><strong>System → Download settings</strong> exports portal preferences (radar, display, alerts, weather, off-hours, favourites, location, ATC, language, and API keys) as a <code>.config</code> file. The file includes secrets — keep it private. It does <strong>not</strong> include map caches, photos, LoFi uploads, or <code>/etc/flightscnr.env</code>.</p>
+<p><strong>Upload &amp; apply</strong> restores a previous export and relaunches the app. Remembered safety-disclaimer acceptance is intentionally not restored from backups. <code>display_language</code> and date order are kept across a normal update.</p>
+<p><strong>Download diagnostics</strong> builds a zip for support (Pi model, OS, disk, recent logs). API keys are redacted. Attach it on Discord or a GitHub issue.</p>
+<h2 id="safety-disclaimer-reset">Safety disclaimer reset</h2>
+<p>The System card reports whether the current disclaimer version is remembered. <strong>Clear saved disclaimer acceptance</strong> makes the next boot wait for a physical touchscreen Accept.</p>
+<p>For safety, the portal cannot enable or restore <strong>Don't show again</strong>. That choice can only be made on the device.</p>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="Features.html">Features</a> - on-device screens and gestures</li>
+<li><a href="Data-Sources.html">Data Sources</a> - which keys power which features</li>
+<li><a href="Updates.html">Updates</a> - updating from the portal</li>
+<li><a href="Troubleshooting.html">Troubleshooting</a> - stuck updates and touch issues</li>
+</ul><hr><p>FlightScnr Pi by Yash Mulgaonkar · <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/wiki/Web-Portal">Original wiki</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>; third-party assets retain their respective terms. Adapted for offline display.</p></main></body></html>

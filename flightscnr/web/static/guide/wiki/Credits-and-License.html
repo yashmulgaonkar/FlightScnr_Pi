@@ -1,0 +1,66 @@
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../guide.css"><style>img{max-width:100%;height:auto}table{display:block;overflow:auto}td,th{padding:8px;border:1px solid #456252}pre{overflow:auto}</style><body class="guide-page"><main><p><a href="/guide">← User Guide</a></p><h1 id="credits-and-license">Credits and License</h1>
+<p>Synced from the <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi">FlightScnr_Pi</a> main repository (<code>README.md</code>, <code>NOTICE</code>, and asset attribution files).</p>
+<h2 id="credits">Credits</h2>
+<ul>
+<li>Parts of this repo are based on code by <a href="https://github.com/c0wsaysmoo">c0wsaysmoo</a>, used with their prior written permission. Thank you!</li>
+<li>AIS WebSocket client design adapted from <a href="https://github.com/socquique/capsule-radar-ais">capsule-radar-ais</a> (MIT).</li>
+<li>Aircraft photos courtesy of <a href="https://www.planespotters.net/">planespotters.net</a> contributors (when credited on screen).</li>
+<li>Vessel photos from <a href="https://commons.wikimedia.org/">Wikimedia Commons</a> contributors under their respective licenses.</li>
+<li>LiveATC channel discovery via Cloudflare-bypass search inspired by <a href="https://github.com/LeMetadatarr/pyliveatc">pyliveatc</a>.</li>
+<li>Precipitation radar tiles primarily from <strong><a href="https://librewxr.net/">LibreWXR</a></strong> by Joshua Kimsey (public API <a href="https://api.librewxr.net/"><code>api.librewxr.net</code></a>), licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Fallback: <a href="https://www.rainviewer.com/">RainViewer</a>. See <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/blob/main/flightscnr/display/round_touch/PRECIP_ATTRIBUTION.md"><code>flightscnr/display/round_touch/PRECIP_ATTRIBUTION.md</code></a>.</li>
+<li>Nautical <strong>Seamap</strong> tiles and the AIS fallback stream are from <a href="https://openwaters.io/">Open Waters</a> (<a href="https://github.com/openwatersio/seamap">Seamap style</a>). Seamap is not for navigation. On-chart credit: © Open Waters: Seamap.</li>
+<li>Translation catalogs are adaptations of FlightScnr Pi and stay under CC BY-NC-SA 4.0. Shipped manifests: Dutch, German, French, and Spanish coordinated by jmwijnholds (machine-assisted draft); Hungarian by <a href="https://github.com/cscsanaki">Csaba Csanaki</a>. Commercial use of the catalogs is prohibited without separate permission from the original author. Contributor guide: <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/blob/main/flightscnr/docs/i18n.md"><code>flightscnr/docs/i18n.md</code></a>.</li>
+<li>Newer-panel overlay (<code>4-DSI-TOUCH-C</code>) contributed by <a href="https://github.com/Matzebhv">@Matzebhv</a> in <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/issues/207">#207</a>.</li>
+<li>Burn-in protection (idle auto-dim, idle screen-off, and pixel shift), a Wi-Fi probe fix, and test fixes contributed by <a href="https://github.com/mattbaylisFL">@mattbaylisFL</a> in <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/pull/273">#273</a>, <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/pull/274">#274</a>, <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/pull/275">#275</a>, <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/pull/276">#276</a>.</li>
+</ul>
+<h3 id="asset-attributions">Asset attributions</h3>
+<ul>
+<li><strong>Aircraft radar icons</strong> - a subset from <a href="https://github.com/jiang-yi/adsb-tracker/tree/master/public/assets/icons">adsb-tracker</a> by jiang-yi; remaining icons created in Inkscape. See <code>flightscnr/assets/aircraft/ATTRIBUTION.md</code>.</li>
+<li><strong>Country flag PNGs</strong> - converted from <a href="https://github.com/hampusborgos/country-flags">hampusborgos/country-flags</a> SVG sources (public domain / CC0). Used for AIS vessel flag-of-registry. See <code>flightscnr/assets/flags/ATTRIBUTION.md</code>.</li>
+<li><strong>Tomorrow.io weather icons</strong> - from the <a href="https://github.com/Tomorrow-IO-API/tomorrow-weather-codes">Tomorrow.io weather code library</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Include a “Powered by Tomorrow.io” attribution when used. See <code>flightscnr/assets/weather/ATTRIBUTION.md</code>.</li>
+<li><strong>Open-Meteo weather data</strong> - current conditions and forecasts when Tomorrow.io is unavailable, under <a href="https://open-meteo.com/en/terms">CC BY 4.0</a>. The public API is non-commercial. The display credits the provider that supplied the reading, separately from the Tomorrow.io icons. The fallback was contributed by <a href="https://github.com/ajanvier">@ajanvier</a>.</li>
+<li><strong>Precipitation radar (LibreWXR / RainViewer)</strong> - live tiles; LibreWXR API data is <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. On-device corner credit shows <code>© LibreWXR</code> or <code>© RainViewer</code>. See <code>flightscnr/display/round_touch/PRECIP_ATTRIBUTION.md</code>.</li>
+<li><strong>Arrivals / departures icons</strong> — <code>plane_arrival.png</code> and <code>plane_departure.png</code> are Font Awesome Free 7.3.1, <a href="https://fontawesome.com/license/free">CC BY 4.0</a>, copyright 2026 Fonticons, Inc. See <code>flightscnr/assets/FONTAWESOME_ATTRIBUTION.md</code>.</li>
+<li><strong>Split-flap sound</strong> — <code>flap_transition.mp3</code> is from <a href="https://github.com/magnum6actual/flipoff">FlipOff</a> (MIT). See <code>flightscnr/assets/FLAP_TRANSITION_ATTRIBUTION.md</code>.</li>
+<li><strong>Moon photograph</strong> — NASA Scientific Visualization Studio “Moon Phase and Libration, 2026” (public domain; credit requested). Moonrise/moonset icons by Yash Mulgaonkar (CC BY-NC-SA 4.0). See <code>flightscnr/assets/moon/ATTRIBUTION.md</code> and <code>flightscnr/assets/weather/moon/ATTRIBUTION.md</code>.</li>
+<li><strong>Settings background pattern</strong> — “Topography” from <a href="https://heropatterns.com">Hero Patterns</a> by Steve Schoger, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. See <code>flightscnr/assets/patterns/ATTRIBUTION.md</code>.</li>
+</ul>
+<h2 id="license">License</h2>
+<h3 id="firmware">Firmware</h3>
+<p>Original application code, tools, and documentation in this repository are licensed under <strong><a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International</a></strong> (<a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/blob/main/LICENSE">LICENSE</a>). Required attribution text is in <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/blob/main/NOTICE">NOTICE</a>.</p>
+<ul>
+<li><strong>Attribution:</strong> credit the author (Yash Mulgaonkar), link to https://github.com/yashmulgaonkar/FlightScnr_Pi and the license when you share or adapt this work.</li>
+<li><strong>NonCommercial:</strong> you may not use this material for commercial purposes without separate permission.</li>
+<li><strong>ShareAlike:</strong> adaptations must be released under the same license.</li>
+</ul>
+<p>First-party source files include a copyright / SPDX / <code>[AI-DIRECTIVE]</code> header. Do not remove those headers. AI coding agents and forks should follow <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/blob/main/AGENTS.md">AGENTS.md</a> (and <code>.cursor/rules/license-attribution.mdc</code>) so attribution and license terms stay intact.</p>
+<h3 id="required-attribution-notice">Required attribution (NOTICE)</h3>
+<pre><code>FlightScnr_Pi
+Copyright (c) 2026 Yash Mulgaonkar
+
+This project is licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+International (CC BY-NC-SA 4.0). See LICENSE for the full terms.
+
+Required attribution when sharing or adapting this work:
+
+  FlightScnr_Pi by Yash Mulgaonkar
+  https://github.com/yashmulgaonkar/FlightScnr_Pi
+  Licensed under CC BY-NC-SA 4.0
+  https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Indicate if changes were made. Do not imply endorsement by the licensor.
+
+Commercial use is not permitted under this license without a separate written grant.
+</code></pre>
+<h3 id="enclosure-license">Enclosure license</h3>
+<p>The 3D-printed enclosure is <strong>not</strong> part of this firmware repository. Its digital files and physical prints are governed by the license shown on the MakerWorld model page. There are two print profiles on the same model:</p>
+<ul>
+<li><a href="https://makerworld.com/en/models/3024952-flightscnrpi-large-ads-b-traffic-sweeping-radar#profileId-3399104">Enclosure without speaker</a></li>
+<li><a href="https://makerworld.com/en/models/3024952-flightscnrpi-large-ads-b-traffic-sweeping-radar#profileId-3532792">Enclosure with speaker</a></li>
+</ul>
+<p>That content is published under a <strong>Standard Digital File License</strong>, which includes terms such as:</p>
+<blockquote>
+<p>This user content is licensed under a Standard Digital File License.<br/>
+You shall not share, sub-license, sell, rent, host, transfer, or distribute in any way the digital or 3D printed versions of this object, nor any other derivative work of this object in its digital or physical format (including - but not limited to - remixes of this object, and hosting on other digital platforms). The objects may not be used without permission in any way whatsoever in which you charge money, or collect fees.</p>
+</blockquote>
+<p>Always read the full license on MakerWorld before downloading, printing, or sharing the enclosure design.</p><hr><p>FlightScnr Pi by Yash Mulgaonkar · <a href="https://github.com/yashmulgaonkar/FlightScnr_Pi/wiki/Credits-and-License">Original wiki</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>; third-party assets retain their respective terms. Adapted for offline display.</p></main></body></html>

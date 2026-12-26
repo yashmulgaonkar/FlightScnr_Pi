@@ -425,6 +425,11 @@ def index():
     )
 
 
+@app.get("/guide")
+def user_guide():
+    return render_template("user_guide.html")
+
+
 @app.get("/i18n/catalog.json")
 def i18n_catalog_json():
     """The one validated effective catalog used by both Python and browser."""
