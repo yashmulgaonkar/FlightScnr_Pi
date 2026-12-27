@@ -48,6 +48,7 @@ from display.round_touch import (
     position_smooth,
     power_menu,
     radar_hud,
+    newyear_overlay,
     rainviewer_overlay,
     rotation,
     route_map,
@@ -1438,8 +1439,11 @@ class RoundTouchDisplay:
                 if FRAME_DEBUG:
                     self._stage("4L_live_frame", time.perf_counter() - _t)
                 sweep_angle = radar.current_sweep_angle()
-                # Christmas Eve: the beam turns red and green, lap by lap.
-                sweep_rgb = santa_overlay.sweep_color(theme.SWEEP, sweep_angle)
+                # Christmas Eve: the beam turns red and green, lap by lap;
+                # New Year's Eve: gold and silver.
+                sweep_rgb = newyear_overlay.sweep_color(
+                    santa_overlay.sweep_color(theme.SWEEP, sweep_angle), sweep_angle
+                )
                 if FRAME_DEBUG:
                     _t = time.perf_counter()
                     rotation.present_radar_sweep(
@@ -2606,6 +2610,8 @@ class RoundTouchDisplay:
             airport_overlay.invalidate()
         elif action == "flip_board_sound":
             settings.toggle_flip_board_sound_enabled()
+        elif action == "new_year_melody":
+            settings.toggle_new_year_melody()
         elif action == "ground_vehicles":
             settings.toggle_show_ground_vehicles()
         elif action == "airline_filter":
@@ -6575,6 +6581,8 @@ class RoundTouchDisplay:
             return
         if not settings.auto_idle_clock_enabled():
             return
+        if newyear_overlay.active():
+            return  # the countdown and fireworks keep the radar up
         if time.time() < self._boot_until:
             return
         if self.screen == SCREEN_DISCLAIMER:
@@ -6779,6 +6787,7 @@ class RoundTouchDisplay:
         "earthquake_voice_",
         "master_sound_",
         "flip_board_sound",
+        "new_year_melody",
     )
     _RELOAD_BRIGHTNESS_KEYS = frozenset(
         {
@@ -6935,6 +6944,35 @@ class RoundTouchDisplay:
         except Exception:
             logger.exception("Santa preview request failed")
             return
+        self._note_activity()
+        if self.screen != SCREEN_RADAR:
+            self._return_to_radar()
+        radar.invalidate_frame_layer()
+
+    def _maybe_show_new_year(self) -> None:
+        """Show the radar for the New Year countdown, or for a portal preview.
+
+        The countdown switches over from the clocks and boards only, once a
+        night, and never in off hours; a preview always switches.
+        """
+        from display.round_touch import off_hours
+
+        try:
+            preview = newyear_overlay.poll_preview()
+            midnight = not preview and newyear_overlay.wants_radar()
+        except Exception:
+            logger.exception("New Year overlay check failed")
+            return
+        if not (preview or midnight):
+            return
+        if midnight:
+            passive = (
+                SCREEN_CLOCK, SCREEN_ANALOG_CLOCK, SCREEN_ANALOG_NIGHT,
+                SCREEN_FLIEGER_CLOCK, SCREEN_MOON, SCREEN_FLIP_BOARD, SCREEN_ISS,
+            )
+            if self.screen not in passive or off_hours.in_off_hours():
+                return
+        self._auto_idle_clock = False
         self._note_activity()
         if self.screen != SCREEN_RADAR:
             self._return_to_radar()
@@ -7793,8 +7831,11 @@ class RoundTouchDisplay:
                     if self._session_unlocked:
                         self._maybe_reload_location()
                         self._maybe_start_santa_preview()
+                        self._maybe_show_new_year()
                         self._maybe_santa_joke()
                         santa_overlay.poll_sounds()
+                        newyear_overlay.poll_melody(showing=self.screen == SCREEN_RADAR)
+                        newyear_overlay.poll_show_sound()
                     self._loop_stage("loop_location", _lt)
                     last_location_check = now
 

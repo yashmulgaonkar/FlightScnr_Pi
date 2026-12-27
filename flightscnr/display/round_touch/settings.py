@@ -467,6 +467,9 @@ _defaults = {
     "santa_festive": True,
     "santa_bells_volume": 80,
     "santa_hohoho_volume": 80,
+    "new_year_fireworks": True,
+    "new_year_beam": True,
+    "new_year_melody": True,
     "show_restricted_airspace": False,
     # FAA temporary flight restrictions (US).
     "show_tfrs": False,
@@ -2645,6 +2648,36 @@ def santa_festive() -> bool:
 def set_santa_flag(key: str, enabled: bool) -> None:
     if key not in ("santa_sounds", "santa_snow", "santa_festive"):
         raise ValueError(f"Unknown Santa option: {key}")
+    _state[key] = bool(enabled)
+    _save(_state)
+
+
+def new_year_fireworks() -> bool:
+    """Countdown and fireworks over the radar at local midnight on New Year's Eve."""
+    return bool(_state.get("new_year_fireworks", True))
+
+
+def new_year_beam() -> bool:
+    """Gold and silver radar sweep on Dec 31 and Jan 1."""
+    return bool(_state.get("new_year_beam", True))
+
+
+def new_year_melody() -> bool:
+    """The New Year melody through the countdown, ending on midnight."""
+    return bool(_state.get("new_year_melody", True))
+
+
+def toggle_new_year_melody() -> bool:
+    set_new_year_flag("new_year_melody", not new_year_melody())
+    return new_year_melody()
+
+
+NEW_YEAR_FLAGS = ("new_year_fireworks", "new_year_beam", "new_year_melody")
+
+
+def set_new_year_flag(key: str, enabled: bool) -> None:
+    if key not in NEW_YEAR_FLAGS:
+        raise ValueError(f"Unknown New Year option: {key}")
     _state[key] = bool(enabled)
     _save(_state)
 

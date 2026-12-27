@@ -1767,6 +1767,9 @@ def radar_json():
             "santa_festive": settings.santa_festive(),
             "santa_bells_volume": settings.santa_sound_volume("bells"),
             "santa_hohoho_volume": settings.santa_sound_volume("hohoho"),
+            "new_year_fireworks": settings.new_year_fireworks(),
+            "new_year_beam": settings.new_year_beam(),
+            "new_year_melody": settings.new_year_melody(),
             "show_restricted_airspace": settings.show_restricted_airspace(),
             "show_tfrs": settings.show_tfrs(),
             "show_airport_centerlines": settings.show_airport_centerlines(),
@@ -2052,6 +2055,9 @@ def radar_save():
     for santa_flag in ("santa_sounds", "santa_snow", "santa_festive"):
         if santa_flag in data:
             settings.set_santa_flag(santa_flag, bool(data.get(santa_flag)))
+    for new_year_flag in settings.NEW_YEAR_FLAGS:
+        if new_year_flag in data:
+            settings.set_new_year_flag(new_year_flag, bool(data.get(new_year_flag)))
     for santa_sound in settings.SANTA_SOUNDS:
         if f"santa_{santa_sound}_volume" in data:
             try:
@@ -2299,6 +2305,25 @@ def santa_preview():
         return jsonify({"ok": False, "message": f"Could not start the preview: {exc}"}), 500
     seconds = santa_overlay.preview_length_s(speed) + santa_overlay.PREVIEW_PROOF_S
     return jsonify({"ok": True, "seconds": int(round(seconds))})
+
+
+@app.post("/new-year/preview")
+def new_year_preview():
+    """Play the New Year countdown and fireworks now (start) or end it (stop)."""
+    from display.round_touch import newyear_overlay
+
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("mode") or "start")
+    if mode == "stop":
+        newyear_overlay.clear_preview_request()
+        return jsonify({"ok": True, "seconds": 0})
+    if mode != "start":
+        return jsonify({"ok": False, "message": "mode must be start or stop"}), 400
+    try:
+        newyear_overlay.write_preview_request()
+    except OSError as exc:
+        return jsonify({"ok": False, "message": f"Could not start the preview: {exc}"}), 500
+    return jsonify({"ok": True, "seconds": newyear_overlay.preview_length_s()})
 
 
 @app.post("/off-hours")
