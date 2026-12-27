@@ -162,6 +162,8 @@
         .santa-icon-opt:has(input:checked){border-color:#d6242a;box-shadow:0 0 0 2px rgba(214,36,42,.35);}
         .santa-icon-opt:has(input:focus-visible){outline:2px solid #fff;outline-offset:2px;}
         .santa-card>summary .ico{background:#2a1212;border-color:#8a2a2a;font-size:1.05rem}
+        .newyear-card>summary .ico{background:#241c08;border-color:#8a6a1a;font-size:1.05rem}
+        .seasonal-card>summary .ico{background:#1c1a2a;border-color:#5a4f8a;font-size:1.05rem}
         .irreversible-card .body{padding-top:.75rem;border-top-color:#5a2020}
         .irreversible-row{display:flex;gap:.75rem;align-items:center;
         justify-content:space-between;flex-wrap:wrap;padding:.2rem 0 .15rem}
@@ -557,77 +559,109 @@
         </div>
     </details>
 
-    <details class="card santa-card" id="santa-card">
-        <summary><span class="ico">&#127877;</span><span data-i18n="portal.section.santa.title">Santa Tracker</span><span class="sum" data-i18n="portal.section.santa.summary">Christmas Eve, Dec 24-25</span><span class="chev">&#9656;</span></summary>
+    <details class="card seasonal-card" id="seasonal-card">
+        <summary><span class="ico">&#10024;</span><span data-i18n="portal.section.seasonal.title">Seasonal</span><span class="sum" data-i18n="portal.section.seasonal.summary">Santa Tracker, New Year's Eve</span><span class="chev">&#9656;</span></summary>
         <div class="body">
-            <div class="chk">
-                <label for="show_santa" data-i18n="portal.radar.santa.label">Follow Santa (Dec 24-25)</label>
-                <span class="switch"><input id="show_santa" type="checkbox"><span class="track"></span></span>
-            </div>
-            <p class="hint" data-i18n="portal.radar.santa.hint">Christmas Eve novelty. On Dec 24-25 Santa flies around the world and the radar counts down until he reaches your radar's location. At the arrival time you set below (12:30 AM by default) he wanders around the radar, stops at its centre for 6 minutes and wanders off again. On Christmas morning the radar shows when he visited. Tap Santa for his card. His position is simulated from the clock, not a live feed. Nothing is fetched from the internet. Entertainment only.</p>
-            <label data-i18n="portal.radar.santa.icon.label">Santa's sleigh</label>
-            <div class="santa-icons" role="radiogroup">
-                <label class="santa-icon-opt"><input type="radio" name="santa_icon" value="side" checked>
-                    <img src="/santa/icon/side.png" alt="" loading="lazy" width="320" height="129">
-                    <span data-i18n="portal.radar.santa.icon.side">Side view</span></label>
-                <label class="santa-icon-opt"><input type="radio" name="santa_icon" value="top">
-                    <img src="/santa/icon/top.png" alt="" loading="lazy" width="320" height="80">
-                    <span data-i18n="portal.radar.santa.icon.top">Top-down view</span></label>
-            </div>
-            <p class="hint" data-i18n="portal.radar.santa.icon.hint">Side view: Santa waves and the sleigh tilts as he turns. Top-down: the sleigh turns to point where he is flying, like the aircraft.</p>
-            <label for="santa_arrival" data-i18n="portal.radar.santa.arrival.label">Santa arrives at</label>
-            <input id="santa_arrival" type="time" value="00:30">
-            <p class="hint" data-i18n="portal.radar.santa.arrival.hint">When Santa lands at the centre of your radar, between 4:00 PM on Dec 24 and 6:00 AM on Dec 25. Pick an evening time so the kids can watch before bed. The countdown, bedtime reminder and “Santa visited” banner follow it.</p>
-            <label for="santa_start" data-i18n="portal.radar.santa.start.label">Start showing Santa at</label>
-            <input id="santa_start" type="time" value="">
-            <p class="hint" data-i18n="portal.radar.santa.start.hint">When Santa first appears on the radar: the last time it comes round before his arrival, so 1:25 AM before a 1:30 AM arrival is in the small hours of Dec 25. Leave it empty to follow him all day.</p>
-            <p class="hint" id="santa-schedule"></p>
-            <label for="santa_bedtime" data-i18n="portal.radar.santa.bedtime.label">Christmas Eve bedtime reminder</label>
-            <input id="santa_bedtime" type="time" value="19:30">
-            <p class="hint" data-i18n="portal.radar.santa.bedtime.hint">For an hour from this time on Dec 24 the radar says “Santa is getting close, time for bed!” and reminds the kids about milk and cookies. Clear it to turn the reminder off.</p>
-            <label for="santa_kids" data-i18n="portal.radar.santa.kids.label">Kids' names</label>
-            <input id="santa_kids" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="portal.radar.santa.kids.placeholder" placeholder="Emma &amp; Leo">
-            <p class="hint" data-i18n="portal.radar.santa.kids.hint">Optional, e.g. “Emma &amp; Leo”. The radar then says “Santa reaches Emma &amp; Leo's house in 2 h” instead of “your house”.</p>
-            <div class="chk">
-                <label for="santa_sounds" data-i18n="portal.radar.santa.sounds.label">Sleigh bells and “Ho ho ho”</label>
-                <span class="switch"><input id="santa_sounds" type="checkbox" checked><span class="track"></span></span>
-            </div>
-            <p class="hint" data-i18n="portal.radar.santa.sounds.hint">Sleigh bells as Santa flies onto the radar, then “Ho ho ho, Merry Christmas” and the bells again when he lands at its centre. Follows the device volume and stays quiet during off hours.</p>
-            <div class="chk">
-                <label for="santa_bells_volume"><span data-i18n="portal.radar.santa.bells.label">Sleigh bells volume</span> <span id="santa_bells_volume_label">80%</span></label>
-                <button class="btn btn-sm" id="btn-santa-bells-preview" type="button" data-i18n="portal.radar.santa.sound.preview">Preview</button>
-            </div>
-            <input id="santa_bells_volume" type="range" min="0" max="100" step="1" value="80">
-            <div class="chk">
-                <label for="santa_hohoho_volume"><span data-i18n="portal.radar.santa.hohoho.label">“Ho ho ho” volume</span> <span id="santa_hohoho_volume_label">80%</span></label>
-                <button class="btn btn-sm" id="btn-santa-hohoho-preview" type="button" data-i18n="portal.radar.santa.sound.preview">Preview</button>
-            </div>
-            <input id="santa_hohoho_volume" type="range" min="0" max="100" step="1" value="80">
-            <div id="santa-sound-status" class="status"></div>
-            <div class="chk">
-                <label for="santa_snow" data-i18n="portal.radar.santa.snow.label">Gentle snowfall</label>
-                <span class="switch"><input id="santa_snow" type="checkbox" checked><span class="track"></span></span>
-            </div>
-            <p class="hint" data-i18n="portal.radar.santa.snow.hint">A few slow snowflakes drift over the radar on Christmas Eve from 4:00 PM until 6:00 AM.</p>
-            <div class="chk">
-                <label for="santa_festive" data-i18n="portal.radar.santa.festive.label">Festive radar</label>
-                <span class="switch"><input id="santa_festive" type="checkbox" checked><span class="track"></span></span>
-            </div>
-            <p class="hint" data-i18n="portal.radar.santa.festive.hint">On Dec 24-25 the sweep turns red and green and the range rings become candy canes.</p>
-            <button class="btn btn-primary" id="btn-santa" style="margin-top:.7rem" type="button" data-i18n="portal.radar.santa.save">Save Santa settings</button>
-            <div id="santa-status" class="status"></div>
-            <label data-i18n="portal.radar.santa.preview.title">Try it now</label>
-            <div class="chk">
-                <label for="santa_rehearsal" data-i18n="portal.radar.santa.rehearsal.label">Rehearsal: treat today as Christmas Eve</label>
-                <span class="switch"><input id="santa_rehearsal" type="checkbox"><span class="track"></span></span>
-            </div>
-            <p class="hint" data-i18n="portal.radar.santa.rehearsal.hint">Runs the whole night on today's real clock: the countdown, the bedtime reminder, Santa arriving at your time above, and “Santa visited” tomorrow morning. Shows Santa even when Follow Santa is off and marks the banner “Rehearsal”. Turns itself off at midnight after tomorrow.</p>
-            <div id="santa-rehearsal-status" class="status"></div>
-            <button class="btn btn-sm" id="btn-santa-preview" type="button" data-i18n="portal.radar.santa.preview.quick">Preview Santa's visit (3 min)</button>
-            <button class="btn btn-sm" id="btn-santa-full" type="button" data-i18n="portal.radar.santa.preview.full">Full-length visit (20 min)</button>
-            <button class="btn btn-sm" id="btn-santa-stop" type="button" data-i18n="portal.radar.santa.preview.stop">Stop preview</button>
-            <p class="hint" data-i18n="portal.radar.santa.preview.hint">Try it before Christmas: plays Santa's visit to your radar now, even when Follow Santa is off. The display switches to the radar. Quick takes about 3 minutes; full length runs at real speed (about 20 minutes).</p>
-            <div id="santa-preview-status" class="status"></div>
+            <details class="card santa-card" id="santa-card" style="margin:0 0 .75rem;border-color:var(--fline)">
+                <summary><span class="ico">&#127877;</span><span data-i18n="portal.section.santa.title">Santa Tracker</span><span class="sum" data-i18n="portal.section.santa.summary">Christmas Eve, Dec 24-25</span><span class="chev">&#9656;</span></summary>
+                <div class="body">
+                    <div class="chk">
+                        <label for="show_santa" data-i18n="portal.radar.santa.label">Follow Santa (Dec 24-25)</label>
+                        <span class="switch"><input id="show_santa" type="checkbox"><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.santa.hint">Christmas Eve novelty. On Dec 24-25 Santa flies around the world and the radar counts down until he reaches your radar's location. At the arrival time you set below (12:30 AM by default) he wanders around the radar, stops at its centre for 6 minutes and wanders off again. On Christmas morning the radar shows when he visited. Tap Santa for his card. His position is simulated from the clock, not a live feed. Nothing is fetched from the internet. Entertainment only.</p>
+                    <label data-i18n="portal.radar.santa.icon.label">Santa's sleigh</label>
+                    <div class="santa-icons" role="radiogroup">
+                        <label class="santa-icon-opt"><input type="radio" name="santa_icon" value="side" checked>
+                            <img src="/santa/icon/side.png" alt="" loading="lazy" width="320" height="129">
+                            <span data-i18n="portal.radar.santa.icon.side">Side view</span></label>
+                        <label class="santa-icon-opt"><input type="radio" name="santa_icon" value="top">
+                            <img src="/santa/icon/top.png" alt="" loading="lazy" width="320" height="80">
+                            <span data-i18n="portal.radar.santa.icon.top">Top-down view</span></label>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.santa.icon.hint">Side view: Santa waves and the sleigh tilts as he turns. Top-down: the sleigh turns to point where he is flying, like the aircraft.</p>
+                    <label for="santa_arrival" data-i18n="portal.radar.santa.arrival.label">Santa arrives at</label>
+                    <input id="santa_arrival" type="time" value="00:30">
+                    <p class="hint" data-i18n="portal.radar.santa.arrival.hint">When Santa lands at the centre of your radar, between 4:00 PM on Dec 24 and 6:00 AM on Dec 25. Pick an evening time so the kids can watch before bed. The countdown, bedtime reminder and “Santa visited” banner follow it.</p>
+                    <label for="santa_start" data-i18n="portal.radar.santa.start.label">Start showing Santa at</label>
+                    <input id="santa_start" type="time" value="">
+                    <p class="hint" data-i18n="portal.radar.santa.start.hint">When Santa first appears on the radar: the last time it comes round before his arrival, so 1:25 AM before a 1:30 AM arrival is in the small hours of Dec 25. Leave it empty to follow him all day.</p>
+                    <p class="hint" id="santa-schedule"></p>
+                    <label for="santa_bedtime" data-i18n="portal.radar.santa.bedtime.label">Christmas Eve bedtime reminder</label>
+                    <input id="santa_bedtime" type="time" value="19:30">
+                    <p class="hint" data-i18n="portal.radar.santa.bedtime.hint">For an hour from this time on Dec 24 the radar says “Santa is getting close, time for bed!” and reminds the kids about milk and cookies. Clear it to turn the reminder off.</p>
+                    <label for="santa_kids" data-i18n="portal.radar.santa.kids.label">Kids' names</label>
+                    <input id="santa_kids" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="portal.radar.santa.kids.placeholder" placeholder="Emma &amp; Leo">
+                    <p class="hint" data-i18n="portal.radar.santa.kids.hint">Optional, e.g. “Emma &amp; Leo”. The radar then says “Santa reaches Emma &amp; Leo's house in 2 h” instead of “your house”.</p>
+                    <div class="chk">
+                        <label for="santa_sounds" data-i18n="portal.radar.santa.sounds.label">Sleigh bells and “Ho ho ho”</label>
+                        <span class="switch"><input id="santa_sounds" type="checkbox" checked><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.santa.sounds.hint">Sleigh bells as Santa flies onto the radar, then “Ho ho ho, Merry Christmas” and the bells again when he lands at its centre. Follows the device volume and stays quiet during off hours.</p>
+                    <div class="chk">
+                        <label for="santa_bells_volume"><span data-i18n="portal.radar.santa.bells.label">Sleigh bells volume</span> <span id="santa_bells_volume_label">80%</span></label>
+                        <button class="btn btn-sm" id="btn-santa-bells-preview" type="button" data-i18n="portal.radar.santa.sound.preview">Preview</button>
+                    </div>
+                    <input id="santa_bells_volume" type="range" min="0" max="100" step="1" value="80">
+                    <div class="chk">
+                        <label for="santa_hohoho_volume"><span data-i18n="portal.radar.santa.hohoho.label">“Ho ho ho” volume</span> <span id="santa_hohoho_volume_label">80%</span></label>
+                        <button class="btn btn-sm" id="btn-santa-hohoho-preview" type="button" data-i18n="portal.radar.santa.sound.preview">Preview</button>
+                    </div>
+                    <input id="santa_hohoho_volume" type="range" min="0" max="100" step="1" value="80">
+                    <div id="santa-sound-status" class="status"></div>
+                    <div class="chk">
+                        <label for="santa_snow" data-i18n="portal.radar.santa.snow.label">Gentle snowfall</label>
+                        <span class="switch"><input id="santa_snow" type="checkbox" checked><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.santa.snow.hint">A few slow snowflakes drift over the radar on Christmas Eve from 4:00 PM until 6:00 AM.</p>
+                    <div class="chk">
+                        <label for="santa_festive" data-i18n="portal.radar.santa.festive.label">Festive radar</label>
+                        <span class="switch"><input id="santa_festive" type="checkbox" checked><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.santa.festive.hint">On Dec 24-25 the sweep turns red and green and the range rings become candy canes.</p>
+                    <button class="btn btn-primary" id="btn-santa" style="margin-top:.7rem" type="button" data-i18n="portal.radar.santa.save">Save Santa settings</button>
+                    <div id="santa-status" class="status"></div>
+                    <label data-i18n="portal.radar.santa.preview.title">Try it now</label>
+                    <div class="chk">
+                        <label for="santa_rehearsal" data-i18n="portal.radar.santa.rehearsal.label">Rehearsal: treat today as Christmas Eve</label>
+                        <span class="switch"><input id="santa_rehearsal" type="checkbox"><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.santa.rehearsal.hint">Runs the whole night on today's real clock: the countdown, the bedtime reminder, Santa arriving at your time above, and “Santa visited” tomorrow morning. Shows Santa even when Follow Santa is off and marks the banner “Rehearsal”. Turns itself off at midnight after tomorrow.</p>
+                    <div id="santa-rehearsal-status" class="status"></div>
+                    <button class="btn btn-sm" id="btn-santa-preview" type="button" data-i18n="portal.radar.santa.preview.quick">Preview Santa's visit (3 min)</button>
+                    <button class="btn btn-sm" id="btn-santa-full" type="button" data-i18n="portal.radar.santa.preview.full">Full-length visit (20 min)</button>
+                    <button class="btn btn-sm" id="btn-santa-stop" type="button" data-i18n="portal.radar.santa.preview.stop">Stop preview</button>
+                    <p class="hint" data-i18n="portal.radar.santa.preview.hint">Try it before Christmas: plays Santa's visit to your radar now, even when Follow Santa is off. The display switches to the radar. Quick takes about 3 minutes; full length runs at real speed (about 20 minutes).</p>
+                    <div id="santa-preview-status" class="status"></div>
+                </div>
+            </details>
+            <details class="card newyear-card" id="newyear-card" style="margin:0;border-color:var(--fline)">
+                <summary><span class="ico">&#127878;</span><span data-i18n="portal.section.newyear.title">New Year's Eve</span><span class="sum" data-i18n="portal.section.newyear.summary">Fireworks at midnight, Dec 31</span><span class="chev">&#9656;</span></summary>
+                <div class="body">
+                    <div class="chk">
+                        <label for="new_year_fireworks" data-i18n="portal.radar.newyear.fireworks.label">Countdown and fireworks</label>
+                        <span class="switch"><input id="new_year_fireworks" type="checkbox" checked><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.newyear.fireworks.hint">In the last minute before local midnight on Dec 31 the radar counts down the seconds, then fireworks burst over it for a minute under “Happy New Year”. The display switches to the radar for the countdown unless it is in off hours. Drawn from the clock; nothing is fetched from the internet.</p>
+                    <div class="chk">
+                        <label for="new_year_beam" data-i18n="portal.radar.newyear.beam.label">Gold and silver beam</label>
+                        <span class="switch"><input id="new_year_beam" type="checkbox" checked><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.newyear.beam.hint">On Dec 31 and Jan 1 the radar sweep turns gold and silver on alternate laps.</p>
+                    <div class="chk">
+                        <label for="new_year_melody" data-i18n="portal.radar.newyear.melody.label">New Year sounds</label>
+                        <span class="switch"><input id="new_year_melody" type="checkbox" checked><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.newyear.melody.hint">A short melody plays while the countdown is on the radar and ends on midnight. Then a voice wishes you a happy New Year and fireworks bangs play for as long as the fireworks last. It plays in the preview too. Needs a speaker, and follows the master sound switch and the off-hours schedule.</p>
+                    <button class="btn btn-primary" id="btn-newyear" style="margin-top:.7rem" type="button" data-i18n="portal.radar.newyear.save">Save New Year settings</button>
+                    <div id="newyear-status" class="status"></div>
+                    <label data-i18n="portal.radar.newyear.preview.title">Try it now</label>
+                    <button class="btn btn-sm" id="btn-newyear-preview" type="button" data-i18n="portal.radar.newyear.preview.start">Preview the whole show (2 min)</button>
+                    <button class="btn btn-sm" id="btn-newyear-stop" type="button" data-i18n="portal.radar.newyear.preview.stop">Stop preview</button>
+                    <p class="hint" data-i18n="portal.radar.newyear.preview.hint">Plays New Year's Eve now exactly as it happens on the night: the one-minute countdown with the melody, then the one-minute fireworks show, with the gold and silver beam. It plays even when the options above are off, but the sounds follow the New Year sounds switch. The display switches to the radar.</p>
+                    <div id="newyear-preview-status" class="status"></div>
+                </div>
+            </details>
         </div>
     </details>
     <dialog id="santa-joke-dialog">
@@ -2122,6 +2156,9 @@ async function loadAll() {
         if ($("santa_start")) $("santa_start").value = r.santa_start || "";
         if ($("santa_kids")) $("santa_kids").value = r.santa_kids || "";
         ["santa_sounds", "santa_snow", "santa_festive"].forEach((k) => {
+            if ($(k)) $(k).checked = r[k] !== false;
+        });
+        ["new_year_fireworks", "new_year_beam", "new_year_melody"].forEach((k) => {
             if ($(k)) $(k).checked = r[k] !== false;
         });
         ["bells", "hohoho"].forEach((snd) => {
@@ -4424,6 +4461,48 @@ async function saveSanta() {
     }
 }
 if ($("btn-santa")) $("btn-santa").addEventListener("click", saveSanta);
+async function saveNewYear() {
+    clearStatus("newyear-status");
+    try {
+        await jsonFetch("/radar", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                new_year_fireworks: $("new_year_fireworks").checked,
+                new_year_beam: $("new_year_beam").checked,
+                new_year_melody: $("new_year_melody").checked,
+            }),
+        });
+        showStatus("newyear-status", i18nText("portal.radar.newyear.saved", "New Year settings saved."));
+    } catch (e) {
+        showStatus("newyear-status", e.message, true);
+    }
+}
+if ($("btn-newyear")) $("btn-newyear").addEventListener("click", saveNewYear);
+async function newYearPreview(mode) {
+    clearStatus("newyear-preview-status");
+    const failed = i18nText("portal.radar.newyear.preview.failed", "Could not start the preview.");
+    try {
+        const res = await fetch("/new-year/preview", {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+            showStatus("newyear-preview-status", data.message || failed, true);
+        } else if (mode === "stop") {
+            showStatus("newyear-preview-status", i18nText("portal.radar.newyear.preview.stopped", "Preview stopped."));
+        } else {
+            showStatus("newyear-preview-status", i18nText("portal.radar.newyear.preview.started", "Countdown started! Fireworks in a minute. Watch the radar."));
+        }
+    } catch (err) {
+        showStatus("newyear-preview-status", failed, true);
+    }
+}
+if ($("btn-newyear-preview")) $("btn-newyear-preview").addEventListener("click", () => newYearPreview("start"));
+if ($("btn-newyear-stop")) $("btn-newyear-stop").addEventListener("click", () => newYearPreview("stop"));
 function syncSantaVolumeLabel(snd) {
     const el = $(`santa_${snd}_volume`);
     const lab = $(`santa_${snd}_volume_label`);
@@ -5387,7 +5466,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // rides along at the bottom of the screen while the section is open.
     (function stickySaveBars() {
         const ids = [
-            "btn-language-region", "btn-radar", "btn-santa", "btn-dump1090",
+            "btn-language-region", "btn-radar", "btn-santa", "btn-newyear", "btn-dump1090",
             "btn-route-source-order", "btn-position-sources", "btn-alerts",
             "btn-save-reload", "btn-save-lofi", "btn-offhours", "btn-targets",
             "btn-weather", "btn-atc-save", "btn-keys-save",

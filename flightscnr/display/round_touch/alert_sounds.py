@@ -58,6 +58,7 @@ def _play(
     volume_pct: int,
     thread_name: str,
     respect_off_hours: bool = True,
+    start_s: float | None = None,
 ) -> None:
     if not settings.master_sound_enabled():
         logger.debug("Alert SFX skipped (master mute): %s", os.path.basename(path))
@@ -78,6 +79,7 @@ def _play(
             thread_name=thread_name,
             volume_pct=effective,
             apply_master=False,
+            start_s=start_s,
         )
     except Exception:
         logger.debug("Alert SFX play failed", exc_info=True)

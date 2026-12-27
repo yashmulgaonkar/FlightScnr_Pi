@@ -115,6 +115,7 @@ HUD_ACTIONS = (
     "iss_sfx_volume",
     "earthquake_voice_volume",
     "flip_board_sound",
+    "new_year_melody",
 )
 # Filter / map controls — kept short so rows fit the round viewport.
 OPTIONS_ACTIONS = (
@@ -3278,6 +3279,7 @@ def _hud_row_labels() -> list[str]:
         "",  # ISS switch + volume slider
         "",  # earthquake voice switch + volume slider
         tr("settings.row.board_flip_sound"),
+        tr("settings.row.new_year_melody"),
     ]
 
 
@@ -3359,6 +3361,7 @@ _TOGGLE_ROW_STATE = {
     "airport_centerlines": settings.show_airport_centerlines,
     "airport_icons": settings.show_airport_icons,
     "flip_board_sound": settings.flip_board_sound_enabled,
+    "new_year_melody": settings.new_year_melody,
     "ground_vehicles": settings.show_ground_vehicles,
     "airline_filter": settings.airline_filter_enabled,
     "idle_clock": settings.auto_idle_clock_enabled,

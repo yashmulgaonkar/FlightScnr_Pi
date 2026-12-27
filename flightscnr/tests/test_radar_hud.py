@@ -903,9 +903,10 @@ class HudSettingsRowTests(unittest.TestCase):
         surface = pygame.Surface((theme.SIZE, theme.SIZE))
         max_scroll = info.draw_info(surface, info.PAGE_HUD, 0, -1)
         # Card rows are taller than the old text rows. The sound rows
-        # (chime, tracked, military, ISS, quake) may sit about one row
-        # below the fold, but the page must not become a long crawl.
-        self.assertLessEqual(max_scroll, info._row_pitch() * 7)
+        # (chime, tracked, military, ISS, quake), board flip and the New
+        # Year melody sit below the fold, but the page must not become a
+        # long crawl.
+        self.assertLessEqual(max_scroll, info._row_pitch() * 8)
 
     def test_switch_and_slider_hit_targets_do_not_overlap(self):
         from display.round_touch.screens import info
