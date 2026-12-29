@@ -24,7 +24,7 @@ import time
 
 import pygame
 
-from display.round_touch import arc_ui
+from display.round_touch import arc_ui, aa_draw
 from display.round_touch import draw as draw_mod
 from display.round_touch import settings, theme
 
@@ -234,7 +234,7 @@ def _plane_glyph(size: int, flight: dict | None = None) -> pygame.Surface:
             compact=True, flight=flight or {},
         )
     except Exception:
-        pygame.draw.circle(surf, (*_LABEL, 255), (side // 2, side // 2),
+        aa_draw.circle(surf, (*_LABEL, 255), (side // 2, side // 2),
                            side // 4, 2)
     return _fit_glyph(surf, size)
 
@@ -247,8 +247,8 @@ def _tfr_glyph(size: int) -> pygame.Surface:
     pts = [(c + r * math.cos(math.radians(a)), c + r * math.sin(math.radians(a)))
            for a in range(-90, 270, 60)]
     color = (230, 80, 230)
-    pygame.draw.polygon(surf, (*color, 90), pts)
-    pygame.draw.polygon(surf, (*color, 255), pts, max(2, big // 8))
+    aa_draw.polygon(surf, (*color, 90), pts)
+    aa_draw.polygon(surf, (*color, 255), pts, max(2, big // 8))
     return _fit_glyph(surf, size)
 
 
@@ -278,7 +278,7 @@ def _chart_glyph(size: int, chart) -> pygame.Surface:
             towered=towered, fuel=fuel, beacon=beacon,
         )
     except Exception:
-        pygame.draw.circle(surf, (*_LABEL, 255), (big // 2, big // 2),
+        aa_draw.circle(surf, (*_LABEL, 255), (big // 2, big // 2),
                            max(3, big // 3), 2)
     return _fit_glyph(surf, size)
 
@@ -298,7 +298,7 @@ def _classic_pin_glyph(size: int, airport: dict | None) -> pygame.Surface:
         ay = int(round(icon.get_height() * ao._ICON_ANCHOR_Y))
         surf.blit(icon, (cx - ax, cy - ay))
     except Exception:
-        pygame.draw.circle(surf, (*_LABEL, 255), (big // 2, big // 2),
+        aa_draw.circle(surf, (*_LABEL, 255), (big // 2, big // 2),
                            max(3, big // 3), 2)
     return _fit_glyph(surf, size)
 
@@ -363,7 +363,7 @@ def _draw_uncached(surface: pygame.Surface) -> pygame.Rect | None:
     rings = pygame.Surface((side, side), pygame.SRCALPHA)
     rc = side // 2
     if band_p >= 1.0:
-        pygame.draw.circle(rings, _BAND_WHITE, (rc, rc), r_mid, r_mid - r_hole)
+        aa_draw.circle(rings, _BAND_WHITE, (rc, rc), r_mid, r_mid - r_hole)
     elif band_p > 0.0:
         # Sweep the white band clockwise from screen-up, like the mock.
         arc_ui.draw_arc_bar(
@@ -380,7 +380,7 @@ def _draw_uncached(surface: pygame.Surface) -> pygame.Rect | None:
         return 1.0 + (k + 1.0) * q * q * q + k * q * q
 
     if all(wp >= 1.0 for wp in wedge_ps):
-        pygame.draw.circle(rings, _BAND_DARK, (rc, rc), r_out, r_out - r_mid)
+        aa_draw.circle(rings, _BAND_DARK, (rc, rc), r_out, r_out - r_mid)
     else:
         for i, wp in enumerate(wedge_ps):
             if wp <= 0.0:
@@ -402,11 +402,11 @@ def _draw_uncached(surface: pygame.Surface) -> pygame.Rect | None:
             y0 = cy + int(round(r_mid * math.sin(a)))
             x1 = cx + int(round(r_out * math.cos(a)))
             y1 = cy + int(round(r_out * math.sin(a)))
-            pygame.draw.line(surface, _HAIRLINE[:3], (x0, y0), (x1, y1), 1)
+            aa_draw.line(surface, _HAIRLINE[:3], (x0, y0), (x1, y1), 1)
         for radius, color in ((r_hole, _HAIRLINE), (r_mid, _HAIRLINE)):
-            pygame.draw.circle(surface, color[:3], (cx, cy), radius, 1)
+            aa_draw.circle(surface, color[:3], (cx, cy), radius, 1)
         if all(wp >= 1.0 for wp in wedge_ps):
-            pygame.draw.circle(surface, _RIM[:3], (cx, cy), r_out, 1)
+            aa_draw.circle(surface, _RIM[:3], (cx, cy), r_out, 1)
 
     # Curved readouts: distance up the left, bearing down the right.
     dist, brg = _readout(*_tap)
@@ -489,16 +489,16 @@ def _draw_uncached(surface: pygame.Surface) -> pygame.Rect | None:
 
     # Crosshair target on the exact tapped point.
     tx, ty = _tap
-    pygame.draw.circle(surface, (255, 255, 255), (tx, ty), theme.s(7), 2)
+    aa_draw.circle(surface, (255, 255, 255), (tx, ty), theme.s(7), 2)
     for ddx, ddy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
-        pygame.draw.line(
+        aa_draw.line(
             surface, (255, 255, 255),
             (tx + ddx * theme.s(6), ty + ddy * theme.s(6)),
             (tx + ddx * theme.s(11), ty + ddy * theme.s(11)), 3,
         )
-    pygame.draw.circle(surface, _TARGET_BLUE, (tx, ty), theme.s(5))
-    pygame.draw.circle(surface, (255, 255, 255), (tx, ty), theme.s(3))
-    pygame.draw.circle(surface, (13, 62, 99), (tx, ty), max(1, theme.s(1)))
+    aa_draw.circle(surface, _TARGET_BLUE, (tx, ty), theme.s(5))
+    aa_draw.circle(surface, (255, 255, 255), (tx, ty), theme.s(3))
+    aa_draw.circle(surface, (13, 62, 99), (tx, ty), max(1, theme.s(1)))
 
     pad = theme.s(4)
     rect = pygame.Rect(0, 0, 2 * (r_out + pad), 2 * (r_out + pad))

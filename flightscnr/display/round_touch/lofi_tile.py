@@ -26,6 +26,7 @@ import pygame
 from display.round_touch import draw as draw_mod
 from display.round_touch import theme
 from i18n import tr
+from display.round_touch import aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -181,7 +182,7 @@ def _play_glyph(size: int, color, paused: bool) -> pygame.Surface:
     """A triangle when paused, two bars when playing."""
     icon = pygame.Surface((size, size), pygame.SRCALPHA)
     if paused:
-        pygame.draw.polygon(
+        aa_draw.polygon(
             icon, color,
             [(size * 0.28, size * 0.2), (size * 0.28, size * 0.8), (size * 0.8, size * 0.5)],
         )
@@ -190,8 +191,8 @@ def _play_glyph(size: int, color, paused: bool) -> pygame.Surface:
         gap = max(2, int(size * 0.12))
         left = int(size * 0.5 - gap / 2 - bar)
         top, height = int(size * 0.22), int(size * 0.56)
-        pygame.draw.rect(icon, color, pygame.Rect(left, top, bar, height))
-        pygame.draw.rect(
+        aa_draw.rect(icon, color, pygame.Rect(left, top, bar, height))
+        aa_draw.rect(
             icon, color, pygame.Rect(int(size * 0.5 + gap / 2), top, bar, height)
         )
     return icon
@@ -204,9 +205,9 @@ def _slash_glyph(size: int, color) -> pygame.Surface:
     width = max(2, int(size * 0.1))
     radius = int(size * 0.36)
     centre = (size // 2, size // 2)
-    pygame.draw.circle(icon, color, centre, radius, width)
+    aa_draw.circle(icon, color, centre, radius, width)
     offset = int(radius * 0.7)
-    pygame.draw.line(
+    aa_draw.line(
         icon, color,
         (centre[0] - offset, centre[1] + offset),
         (centre[0] + offset, centre[1] - offset),
@@ -264,8 +265,8 @@ def draw(surface: pygame.Surface) -> pygame.Rect | None:
 
     panel = pygame.Surface((width, height), pygame.SRCALPHA)
     radius = theme.s(12)
-    pygame.draw.rect(panel, _FILL, panel.get_rect(), border_radius=radius)
-    pygame.draw.rect(
+    aa_draw.rect(panel, _FILL, panel.get_rect(), border_radius=radius)
+    aa_draw.rect(
         panel, (*theme.TAG_TYPE, 90), panel.get_rect(),
         width=max(1, theme.s(1)), border_radius=radius,
     )

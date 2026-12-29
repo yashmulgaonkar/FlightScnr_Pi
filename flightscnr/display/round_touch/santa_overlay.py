@@ -41,7 +41,7 @@ from typing import Any
 
 import pygame
 
-from display.round_touch import geo, settings, theme
+from display.round_touch import geo, settings, theme, aa_draw
 from i18n import tr
 
 FAKE_UTC_ENV = "FLIGHTSCNR_SANTA_FAKE_UTC"
@@ -1172,19 +1172,19 @@ def _draw_reindeer(g: pygame.Surface, ox: float, nose: tuple[int, int, int]) -> 
         return int(x * k), int(y * k)
 
     def line(a, b, color, w):
-        pygame.draw.line(g, color, pt(*a), pt(*b), max(1, int(w * k)))
+        aa_draw.line(g, color, pt(*a), pt(*b), max(1, int(w * k)))
 
     # Legs (galloping: front pair reaching forward, hind pair pushing back).
     for a, b in (((8, 48), (17, 61)), ((11, 48), (22, 57)),
                  ((-9, 48), (-19, 61)), ((-11, 48), (-15, 63))):
         line((ox + a[0], a[1]), (ox + b[0], b[1]), dark, 2.4)
     # Tail, body, neck, head.
-    pygame.draw.polygon(g, brown, [pt(ox - 15, 40), pt(ox - 21, 36), pt(ox - 16, 45)])
-    pygame.draw.ellipse(g, brown, pygame.Rect(*pt(ox - 16, 35), 32 * k, 16 * k))
-    pygame.draw.polygon(g, brown, [pt(ox + 8, 37), pt(ox + 15, 36), pt(ox + 26, 21), pt(ox + 19, 20)])
-    pygame.draw.ellipse(g, brown, pygame.Rect(*pt(ox + 19, 18), 12 * k, 9 * k))
-    pygame.draw.circle(g, nose, pt(ox + 31, 23), int(2.6 * k))
-    pygame.draw.circle(g, (20, 20, 20), pt(ox + 25, 21), max(1, int(0.9 * k)))
+    aa_draw.polygon(g, brown, [pt(ox - 15, 40), pt(ox - 21, 36), pt(ox - 16, 45)])
+    aa_draw.ellipse(g, brown, pygame.Rect(*pt(ox - 16, 35), 32 * k, 16 * k))
+    aa_draw.polygon(g, brown, [pt(ox + 8, 37), pt(ox + 15, 36), pt(ox + 26, 21), pt(ox + 19, 20)])
+    aa_draw.ellipse(g, brown, pygame.Rect(*pt(ox + 19, 18), 12 * k, 9 * k))
+    aa_draw.circle(g, nose, pt(ox + 31, 23), int(2.6 * k))
+    aa_draw.circle(g, (20, 20, 20), pt(ox + 25, 21), max(1, int(0.9 * k)))
     # Antlers.
     tan = (222, 196, 140)
     line((ox + 22, 19), (ox + 19, 6), tan, 1.6)
@@ -1291,9 +1291,9 @@ def _paint_nose(out: pygame.Surface, pad: int, w: int, h: int, kind: str) -> Non
     glow = pygame.Surface((r * 8, r * 8), pygame.SRCALPHA)
     c = r * 4
     for rr, a in ((r * 4, 60), (r * 3, 100), (r * 2, 160)):
-        pygame.draw.circle(glow, (255, 40, 30, a), (c, c), rr)
-    pygame.draw.circle(glow, (235, 20, 20, 255), (c, c), r)
-    pygame.draw.circle(glow, (255, 170, 160, 255), (c - r // 3, c - r // 3), max(1, r // 3))
+        aa_draw.circle(glow, (255, 40, 30, a), (c, c), rr)
+    aa_draw.circle(glow, (235, 20, 20, 255), (c, c), r)
+    aa_draw.circle(glow, (255, 170, 160, 255), (c - r // 3, c - r // 3), max(1, r // 3))
     for u, v in NOSE_POINTS.get(kind, ()):
         out.blit(glow, (pad + int(u * w) - c, pad + int(v * h) - c))
 
@@ -1323,26 +1323,26 @@ def _build_drawn_sleigh(width: int, facing_right: bool) -> pygame.Surface:
 
     gold, red, white = (238, 196, 70), (214, 36, 40), (255, 255, 255)
     # Harness line to the team.
-    pygame.draw.line(g, gold, pt(62, 46), pt(158, 44), max(1, int(1.2 * k)))
+    aa_draw.line(g, gold, pt(62, 46), pt(158, 44), max(1, int(1.2 * k)))
     # Reindeer: rear one first, red-nosed lead in front.
     _draw_reindeer(g, 112, (30, 30, 30))
     _draw_reindeer(g, 160, (255, 40, 40))
     # Runners and struts.
-    pygame.draw.lines(g, gold, False, [pt(4, 55), pt(8, 63), pt(66, 63), pt(73, 59), pt(73, 52)], int(2.4 * k))
-    pygame.draw.line(g, gold, pt(22, 56), pt(22, 63), int(2 * k))
-    pygame.draw.line(g, gold, pt(50, 56), pt(50, 63), int(2 * k))
+    aa_draw.lines(g, gold, False, [pt(4, 55), pt(8, 63), pt(66, 63), pt(73, 59), pt(73, 52)], int(2.4 * k))
+    aa_draw.line(g, gold, pt(22, 56), pt(22, 63), int(2 * k))
+    aa_draw.line(g, gold, pt(50, 56), pt(50, 63), int(2 * k))
     # Presents sack, sleigh body, trim.
-    pygame.draw.circle(g, (150, 98, 56), pt(15, 33), int(9 * k))
-    pygame.draw.circle(g, gold, pt(15, 25), int(2 * k))
-    pygame.draw.polygon(g, red, [pt(9, 38), pt(64, 38), pt(70, 44), pt(58, 57), pt(17, 57), pt(9, 50)])
-    pygame.draw.line(g, gold, pt(11, 44), pt(66, 44), int(2 * k))
+    aa_draw.circle(g, (150, 98, 56), pt(15, 33), int(9 * k))
+    aa_draw.circle(g, gold, pt(15, 25), int(2 * k))
+    aa_draw.polygon(g, red, [pt(9, 38), pt(64, 38), pt(70, 44), pt(58, 57), pt(17, 57), pt(9, 50)])
+    aa_draw.line(g, gold, pt(11, 44), pt(66, 44), int(2 * k))
     # Santa: coat, head, beard, hat.
-    pygame.draw.circle(g, red, pt(42, 31), int(10 * k))
-    pygame.draw.circle(g, (242, 204, 172), pt(42, 19), int(6 * k))
-    pygame.draw.ellipse(g, white, pygame.Rect(*pt(37, 20), 10 * k, 9 * k))
-    pygame.draw.polygon(g, red, [pt(35, 16), pt(49, 16), pt(48, 8), pt(40, 2), pt(34, 6)])
-    pygame.draw.rect(g, white, pygame.Rect(*pt(35, 14), 14 * k, 3 * k))
-    pygame.draw.circle(g, white, pt(33, 6), int(3 * k))
+    aa_draw.circle(g, red, pt(42, 31), int(10 * k))
+    aa_draw.circle(g, (242, 204, 172), pt(42, 19), int(6 * k))
+    aa_draw.ellipse(g, white, pygame.Rect(*pt(37, 20), 10 * k, 9 * k))
+    aa_draw.polygon(g, red, [pt(35, 16), pt(49, 16), pt(48, 8), pt(40, 2), pt(34, 6)])
+    aa_draw.rect(g, white, pygame.Rect(*pt(35, 14), 14 * k, 3 * k))
+    aa_draw.circle(g, white, pt(33, 6), int(3 * k))
 
     height = max(1, int(width * _SLEIGH_H / _SLEIGH_W))
     out = _outlined(pygame.transform.smoothscale(g, (width, height)))
@@ -1475,8 +1475,8 @@ def _label_image(text: str) -> pygame.Surface | None:
     pad_x, pad_y = theme.s(9), theme.s(4)
     w, h = fg.get_width() + pad_x * 2, fg.get_height() + pad_y * 2
     img = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.rect(img, (8, 12, 20, 230), img.get_rect(), border_radius=h // 2)
-    pygame.draw.rect(img, (214, 36, 40, 235), img.get_rect(), max(1, theme.s(2)), border_radius=h // 2)
+    aa_draw.rect(img, (8, 12, 20, 230), img.get_rect(), border_radius=h // 2)
+    aa_draw.rect(img, (214, 36, 40, 235), img.get_rect(), max(1, theme.s(2)), border_radius=h // 2)
     img.blit(fg, fg.get_rect(center=(w // 2, h // 2)))
     if len(_label_cache) > 16:
         _label_cache.clear()
@@ -1739,7 +1739,7 @@ def candy_text(font, text: str) -> pygame.Surface:
     stripes.fill((*draw_mod.CANDY_WHITE, 255))
     band = max(3, h // 6)
     for x in range(-h, w + h, band * 2):
-        pygame.draw.polygon(stripes, (*draw_mod.CANDY_RED, 255),
+        aa_draw.polygon(stripes, (*draw_mod.CANDY_RED, 255),
                             [(x, h), (x + band, h), (x + band + h, 0), (x + h, 0)])
     stripes.blit(base, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     edge = font.render(text, True, (40, 8, 10))
@@ -1771,14 +1771,14 @@ def _sparkle(size: int, alpha: int) -> pygame.Surface:
     g = pygame.Surface((big, big), pygame.SRCALPHA)
     c = big / 2
     gold = (255, 214, 110, alpha)
-    pygame.draw.circle(g, (255, 236, 170, alpha // 3), (c, c), big * 0.32)
+    aa_draw.circle(g, (255, 236, 170, alpha // 3), (c, c), big * 0.32)
     for dx, dy in ((1, 0), (0, 1)):
         pts = [
             (c + dx * c, c + dy * c), (c + dy * big * 0.09, c + dx * big * 0.09),
             (c - dx * c, c - dy * c), (c - dy * big * 0.09, c - dx * big * 0.09),
         ]
-        pygame.draw.polygon(g, gold, pts)
-    pygame.draw.circle(g, (255, 255, 240, alpha), (c, c), big * 0.12)
+        aa_draw.polygon(g, gold, pts)
+    aa_draw.circle(g, (255, 255, 240, alpha), (c, c), big * 0.12)
     img = pygame.transform.smoothscale(g, (size, size))
     if len(_sparkle_cache) > 96:
         _sparkle_cache.clear()
@@ -1838,8 +1838,8 @@ def _flake(radius: int) -> pygame.Surface:
         d = radius * 2 + 2
         img = pygame.Surface((d, d), pygame.SRCALPHA)
         c = d // 2
-        pygame.draw.circle(img, (255, 255, 255, 70), (c, c), radius + 1)
-        pygame.draw.circle(img, (255, 255, 255, 190), (c, c), max(1, radius - 1))
+        aa_draw.circle(img, (255, 255, 255, 70), (c, c), radius + 1)
+        aa_draw.circle(img, (255, 255, 255, 190), (c, c), max(1, radius - 1))
         _flake_cache[radius] = img
     return img
 
@@ -1967,17 +1967,17 @@ def santa_face(size: int) -> pygame.Surface:
     s = size * k
     g = pygame.Surface((s, s), pygame.SRCALPHA)
     red, white, skin = (214, 36, 40), (255, 255, 255), (242, 204, 172)
-    pygame.draw.circle(g, skin, (s // 2, int(s * 0.52)), int(s * 0.27))
-    pygame.draw.ellipse(g, white, pygame.Rect(int(s * 0.20), int(s * 0.55), int(s * 0.60), int(s * 0.42)))
-    pygame.draw.ellipse(g, white, pygame.Rect(int(s * 0.33), int(s * 0.56), int(s * 0.34), int(s * 0.12)))
-    pygame.draw.polygon(g, red, [(int(s * 0.20), int(s * 0.40)), (int(s * 0.80), int(s * 0.40)),
+    aa_draw.circle(g, skin, (s // 2, int(s * 0.52)), int(s * 0.27))
+    aa_draw.ellipse(g, white, pygame.Rect(int(s * 0.20), int(s * 0.55), int(s * 0.60), int(s * 0.42)))
+    aa_draw.ellipse(g, white, pygame.Rect(int(s * 0.33), int(s * 0.56), int(s * 0.34), int(s * 0.12)))
+    aa_draw.polygon(g, red, [(int(s * 0.20), int(s * 0.40)), (int(s * 0.80), int(s * 0.40)),
                                  (int(s * 0.70), int(s * 0.12)), (int(s * 0.46), int(s * 0.04))])
-    pygame.draw.rect(g, white, pygame.Rect(int(s * 0.17), int(s * 0.36), int(s * 0.66), int(s * 0.10)),
+    aa_draw.rect(g, white, pygame.Rect(int(s * 0.17), int(s * 0.36), int(s * 0.66), int(s * 0.10)),
                      border_radius=int(s * 0.05))
-    pygame.draw.circle(g, white, (int(s * 0.80), int(s * 0.12)), int(s * 0.08))
+    aa_draw.circle(g, white, (int(s * 0.80), int(s * 0.12)), int(s * 0.08))
     for ex in (0.42, 0.58):
-        pygame.draw.circle(g, (30, 30, 30), (int(s * ex), int(s * 0.52)), max(2, int(s * 0.03)))
-    pygame.draw.circle(g, (235, 120, 110), (s // 2, int(s * 0.60)), max(2, int(s * 0.045)))
+        aa_draw.circle(g, (30, 30, 30), (int(s * ex), int(s * 0.52)), max(2, int(s * 0.03)))
+    aa_draw.circle(g, (235, 120, 110), (s // 2, int(s * 0.60)), max(2, int(s * 0.045)))
     img = pygame.transform.smoothscale(g, (size, size))
     if len(_face_cache) > 8:
         _face_cache.clear()
@@ -1988,8 +1988,8 @@ def santa_face(size: int) -> pygame.Surface:
 def _panel(width: int, height: int, alpha: int = 205) -> pygame.Surface:
     panel = pygame.Surface((width, height), pygame.SRCALPHA)
     rad = max(8, theme.s(12))
-    pygame.draw.rect(panel, (8, 12, 20, alpha), panel.get_rect(), border_radius=rad)
-    pygame.draw.rect(panel, (214, 36, 40, 230), panel.get_rect(), max(1, theme.s(2)), border_radius=rad)
+    aa_draw.rect(panel, (8, 12, 20, alpha), panel.get_rect(), border_radius=rad)
+    aa_draw.rect(panel, (214, 36, 40, 230), panel.get_rect(), max(1, theme.s(2)), border_radius=rad)
     return panel
 
 
@@ -2103,7 +2103,7 @@ def _draw_visit_trail(surface: pygame.Surface, ctx: dict[str, Any], offset) -> N
             f = d / seg if seg else 0.0
             p = (int(x0 + (x1 - x0) * f), int(y0 + (y1 - y0) * f))
             surface.blit(glow, glow.get_rect(center=p))
-            pygame.draw.circle(surface, gold, p, dot_r)
+            aa_draw.circle(surface, gold, p, dot_r)
             d += spacing
         carry = d - seg
     face = santa_face(theme.s(26))
@@ -2343,8 +2343,8 @@ def draw_joke_popup(surface: pygame.Surface) -> None:
         surface.blit(b, b.get_rect(midtop=(rect.centerx, y)))
         y += b.get_height() + gap
     btn.midtop = (rect.centerx, y + gap * 2)
-    pygame.draw.rect(surface, (190, 30, 36), btn, border_radius=btn.height // 2)
-    pygame.draw.rect(surface, (255, 255, 255), btn, width=max(1, theme.s(1)), border_radius=btn.height // 2)
+    aa_draw.rect(surface, (190, 30, 36), btn, border_radius=btn.height // 2)
+    aa_draw.rect(surface, (255, 255, 255), btn, width=max(1, theme.s(1)), border_radius=btn.height // 2)
     surface.blit(label, label.get_rect(center=btn.center))
     _joke_ok_rect = btn.inflate(theme.s(16), theme.s(12))
 
@@ -2487,7 +2487,7 @@ def _draw_rim_pointer(surface, ang, dist_km, cx, cy, max_r, font, color, avoid=N
     tip = (px + math.cos(ang) * size, py + math.sin(ang) * size)
     left = (px + math.cos(ang + 2.5) * size, py + math.sin(ang + 2.5) * size)
     right = (px + math.cos(ang - 2.5) * size, py + math.sin(ang - 2.5) * size)
-    pygame.draw.polygon(surface, color, [tip, left, right])
+    aa_draw.polygon(surface, color, [tip, left, right])
     if img is None:
         return
     if avoid is not None and label.inflate(theme.s(6), theme.s(6)).colliderect(avoid):

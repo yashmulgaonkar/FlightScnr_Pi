@@ -17,7 +17,7 @@ import threading
 
 import pygame
 
-from display.round_touch import aircraft, draw, map_bg, theme
+from display.round_touch import aircraft, draw, map_bg, theme, aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -170,7 +170,7 @@ def _draw_dashed_polyline(
             nx = cx + ux * step
             ny = cy + uy * step
             if remaining_on:
-                pygame.draw.line(
+                aa_draw.line(
                     surface,
                     color,
                     (int(round(cx)), int(round(cy))),
@@ -579,7 +579,7 @@ def render_route_map(data: dict, width: int, height: int) -> pygame.Surface | No
         if style in ("light", "voyager", "toner", "satellite", "streets", "seamap")
         else _PANEL_BORDER
     )
-    pygame.draw.rect(
+    aa_draw.rect(
         surf, border, surf.get_rect(), max(1, theme.s(1)), border_radius=theme.s(6)
     )
 
@@ -608,7 +608,7 @@ def render_route_map(data: dict, width: int, height: int) -> pygame.Surface | No
     if has_plane and flown:
         flown_xy = poly_xy(flown)
         if len(flown_xy) >= 2:
-            pygame.draw.lines(surf, flown_color, False, flown_xy, line_w)
+            aa_draw.lines(surf, flown_color, False, flown_xy, line_w)
         remain_xy = poly_xy(remaining)
         _draw_dashed_polyline(surf, remain_xy, remain_color, width=line_w)
     else:
@@ -619,10 +619,10 @@ def render_route_map(data: dict, width: int, height: int) -> pygame.Surface | No
     ox, oy = to_xy(o_lat, o_lon_u)
     dx, dy = to_xy(d_lat, d_lon_u)
     dot_r = max(2, theme.s(3))
-    pygame.draw.circle(surf, _AIRPORT_DOT, (ox, oy), dot_r)
-    pygame.draw.circle(surf, theme.BG, (ox, oy), max(1, dot_r - 1))
-    pygame.draw.circle(surf, _AIRPORT_DOT, (dx, dy), dot_r)
-    pygame.draw.circle(surf, theme.BG, (dx, dy), max(1, dot_r - 1))
+    aa_draw.circle(surf, _AIRPORT_DOT, (ox, oy), dot_r)
+    aa_draw.circle(surf, theme.BG, (ox, oy), max(1, dot_r - 1))
+    aa_draw.circle(surf, _AIRPORT_DOT, (dx, dy), dot_r)
+    aa_draw.circle(surf, theme.BG, (dx, dy), max(1, dot_r - 1))
 
     font = draw.load_font(theme.s(11), bold=True)
     origin_lbl = _iata_label(str(data.get("origin") or ""))

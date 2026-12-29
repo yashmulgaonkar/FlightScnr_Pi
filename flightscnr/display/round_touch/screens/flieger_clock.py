@@ -19,6 +19,7 @@ import pygame
 
 from display.round_touch import draw, theme, weather_data, weather_icons
 from i18n import format_weekday, tr
+from display.round_touch import aa_draw
 
 _FACE = (30, 30, 30)
 _INK = (255, 255, 255)
@@ -75,7 +76,7 @@ def _sword_hand(
         (-half_w, length * 0.22),
         (-tip_w, mid),
     ]
-    pygame.draw.polygon(surface, _INK, _rotate(pts, cx, cy, angle_rad))
+    aa_draw.polygon(surface, _INK, _rotate(pts, cx, cy, angle_rad))
 
 
 def _red_seconds_hand(
@@ -99,10 +100,10 @@ def _red_seconds_hand(
         (0.03 * scale, 0.08 * scale),
         (0.011 * scale, 0.035 * scale),
     ]
-    pygame.draw.polygon(surface, (17, 17, 17), _rotate(black_local, cx, cy, angle_rad))
-    pygame.draw.polygon(surface, _RED, _rotate(red_local, cx, cy, angle_rad))
-    pygame.draw.circle(surface, (17, 17, 17), (int(cx), int(cy)), max(2, int(0.04 * scale)))
-    pygame.draw.circle(surface, (34, 34, 34), (int(cx), int(cy)), max(1, int(0.012 * scale)))
+    aa_draw.polygon(surface, (17, 17, 17), _rotate(black_local, cx, cy, angle_rad))
+    aa_draw.polygon(surface, _RED, _rotate(red_local, cx, cy, angle_rad))
+    aa_draw.circle(surface, (17, 17, 17), (int(cx), int(cy)), max(2, int(0.04 * scale)))
+    aa_draw.circle(surface, (34, 34, 34), (int(cx), int(cy)), max(1, int(0.012 * scale)))
 
 
 def _hour_bar(
@@ -128,7 +129,7 @@ def _hour_bar(
         (rcx - cos_a * hw - tx * hh, rcy - sin_a * hw - ty * hh),
         (rcx - cos_a * hw + tx * hh, rcy - sin_a * hw + ty * hh),
     ]
-    pygame.draw.polygon(
+    aa_draw.polygon(
         surface,
         _INK,
         [(int(round(x)), int(round(y))) for x, y in corners],
@@ -138,14 +139,14 @@ def _hour_bar(
 def _draw_well(surface: pygame.Surface, cx: float, cy: float, r: float) -> None:
     """Snailed empty subdial ring (weather icon or seconds)."""
     for i in range(1, 11):
-        pygame.draw.circle(
+        aa_draw.circle(
             surface,
             _SNAIL,
             (int(cx), int(cy)),
             max(1, int(r * i / 10)),
             1,
         )
-    pygame.draw.circle(surface, _EDGE, (int(cx), int(cy)), int(r), max(1, theme.s(2)))
+    aa_draw.circle(surface, _EDGE, (int(cx), int(cy)), int(r), max(1, theme.s(2)))
 
 
 def _draw_seconds_subdial(
@@ -161,7 +162,7 @@ def _draw_seconds_subdial(
         ang = math.radians(i * 6)
         p0 = _pt(cx, cy, r * 0.82, ang)
         p1 = _pt(cx, cy, r * 0.98, ang)
-        pygame.draw.line(
+        aa_draw.line(
             surface,
             _INK,
             (int(p0[0]), int(p0[1])),
@@ -185,10 +186,10 @@ def _build_static(cx: float, cy: float, dial_r: float) -> pygame.Surface:
         ang = math.radians(i)
         x2 = gcx + int(dial_r * math.sin(ang))
         y2 = gcy - int(dial_r * math.cos(ang))
-        pygame.draw.line(grain, (255, 255, 255, 6), (gcx, gcy), (x2, y2), 1)
+        aa_draw.line(grain, (255, 255, 255, 6), (gcx, gcy), (x2, y2), 1)
     surf.blit(grain, (int(cx - gcx), int(cy - gcy)))
 
-    pygame.draw.circle(surf, (17, 17, 17), (int(cx), int(cy)), int(dial_r), max(2, theme.s(2)))
+    aa_draw.circle(surf, (17, 17, 17), (int(cx), int(cy)), int(dial_r), max(2, theme.s(2)))
 
     # Minute ticks (60). Skip hour marks entirely — chunky bars / 12 triangle
     # own those positions. Also skip under the 12 triangle tip and Flieger dots.
@@ -198,7 +199,7 @@ def _build_static(cx: float, cy: float, dial_r: float) -> pygame.Surface:
         ang = math.radians(i * 6)
         p0 = _pt(cx, cy, dial_r * 0.925, ang)
         p1 = _pt(cx, cy, dial_r * 0.985, ang)
-        pygame.draw.line(
+        aa_draw.line(
             surf,
             _INK,
             (int(p0[0]), int(p0[1])),
@@ -212,11 +213,11 @@ def _build_static(cx: float, cy: float, dial_r: float) -> pygame.Surface:
         (-0.06 * dial_r, 0.86 * dial_r),
         (0.06 * dial_r, 0.86 * dial_r),
     ]
-    pygame.draw.polygon(surf, _INK, _rotate(tri, cx, cy, 0.0))
+    aa_draw.polygon(surf, _INK, _rotate(tri, cx, cy, 0.0))
     for minute_mark in (1, 59):
         ang = math.radians(minute_mark * 6)
         dx, dy = _pt(cx, cy, dial_r * 0.94, ang)
-        pygame.draw.circle(surf, _INK, (int(dx), int(dy)), max(2, int(0.018 * dial_r)))
+        aa_draw.circle(surf, _INK, (int(dx), int(dy)), max(2, int(0.018 * dial_r)))
 
     # Chunky rectangular hour indices at the outer rim (replace thin hour ticks).
     bar_w, bar_h = dial_r * 0.14, dial_r * 0.05
@@ -295,8 +296,8 @@ def draw_flieger_clock(surface: pygame.Surface) -> None:
     day_rect = pygame.Rect(int(day_x), int(win_y), int(day_w), int(win_h))
     date_rect = pygame.Rect(int(date_x), int(win_y), int(date_w), int(win_h))
     for rect in (day_rect, date_rect):
-        pygame.draw.rect(surface, _WINDOW, rect, border_radius=max(2, theme.s(2)))
-        pygame.draw.rect(
+        aa_draw.rect(surface, _WINDOW, rect, border_radius=max(2, theme.s(2)))
+        aa_draw.rect(
             surface, _EDGE, rect, max(1, theme.s(1)), border_radius=max(2, theme.s(2))
         )
     win_font = draw.load_font(max(theme.s(14), int(dial_r * 0.055)), bold=True)
@@ -373,5 +374,5 @@ def draw_flieger_clock(surface: pygame.Surface) -> None:
         dial_r * 0.12,
     )
 
-    pygame.draw.circle(surface, _HUB, (int(cx), int(cy)), max(3, int(dial_r * 0.028)))
-    pygame.draw.circle(surface, _HUB_CORE, (int(cx), int(cy)), max(1, int(dial_r * 0.01)))
+    aa_draw.circle(surface, _HUB, (int(cx), int(cy)), max(3, int(dial_r * 0.028)))
+    aa_draw.circle(surface, _HUB_CORE, (int(cx), int(cy)), max(1, int(dial_r * 0.01)))

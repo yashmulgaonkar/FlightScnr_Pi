@@ -29,7 +29,7 @@ from typing import Any
 import pygame
 import requests
 
-from display.round_touch import geo, theme
+from display.round_touch import geo, theme, aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -596,11 +596,11 @@ def _draw_epicenter(
     outer = max(4, int(height) // 2)
     cx, cy = int(x), int(y)
     ring_w = max(1, theme.s(1))
-    pygame.draw.circle(surface, _ICON_RED, (cx, cy), max(1, outer // 5))
-    pygame.draw.circle(surface, _ICON_RED, (cx, cy), max(3, (outer * 2) // 3), ring_w)
-    pygame.draw.circle(surface, _ICON_RED, (cx, cy), outer, ring_w)
+    aa_draw.circle(surface, _ICON_RED, (cx, cy), max(1, outer // 5))
+    aa_draw.circle(surface, _ICON_RED, (cx, cy), max(3, (outer * 2) // 3), ring_w)
+    aa_draw.circle(surface, _ICON_RED, (cx, cy), outer, ring_w)
     if outer >= theme.s(10):
-        pygame.draw.circle(
+        aa_draw.circle(
             surface, _ICON_RED, (cx, cy), max(4, outer // 3), ring_w
         )
     return pygame.Rect(cx - outer, cy - outer, outer * 2 + 1, outer * 2 + 1)
@@ -648,7 +648,7 @@ def draw_quakes(
         radius = max(4, int(_icon_height(quake)) // 2)
         rect = pygame.Rect(int(x) - radius, int(y) - radius, radius * 2 + 1, radius * 2 + 1)
         _draw_pager_ring(surface, rect, quake)
-        pygame.draw.circle(surface, _ICON_RED, (int(x), int(y)), _disc_radius(radius))
+        aa_draw.circle(surface, _ICON_RED, (int(x), int(y)), _disc_radius(radius))
         spots.append((_mag_value(quake), int(x), int(y), radius))
     spots.sort(key=lambda s: -s[0])
     for _m, x, y, radius in spots[RIPPLE_MAX:]:
@@ -739,7 +739,7 @@ def _draw_pager_ring(
         return
     cx, cy = icon_rect.center
     radius = max(icon_rect.width, icon_rect.height) // 2 + theme.s(2)
-    pygame.draw.circle(surface, color, (int(cx), int(cy)), int(radius), max(1, theme.s(2)))
+    aa_draw.circle(surface, color, (int(cx), int(cy)), int(radius), max(1, theme.s(2)))
 
 
 def pick_quake_at(

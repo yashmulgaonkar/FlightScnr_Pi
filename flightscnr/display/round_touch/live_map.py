@@ -48,6 +48,7 @@ import pygame
 
 from display.round_touch import aircraft, draw, map_bg, theme
 from display.round_touch import route_map as _rm
+from display.round_touch import aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -653,7 +654,7 @@ def blit_live_tracking_map(
     # radar basemap (_apply_circle_mask), applied here directly since this
     # is a one-shot blit rather than a cached full-screen background.
     mask = pygame.Surface((side, side), pygame.SRCALPHA)
-    pygame.draw.circle(mask, (255, 255, 255, 255), (side // 2, side // 2), side // 2)
+    aa_draw.circle(mask, (255, 255, 255, 255), (side // 2, side // 2), side // 2)
     clipped = map_surf.copy()
     clipped.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     surface.blit(clipped, rect)

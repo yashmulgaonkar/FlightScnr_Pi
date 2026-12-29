@@ -21,7 +21,7 @@ import time
 
 import pygame
 
-from display.round_touch import draw as draw_mod
+from display.round_touch import draw as draw_mod, aa_draw
 from display.round_touch import theme
 from i18n import tr
 
@@ -222,8 +222,8 @@ def draw(surface: pygame.Surface) -> pygame.Rect | None:
         )
 
     panel = pygame.Surface((width, height), pygame.SRCALPHA)
-    pygame.draw.rect(panel, fill_rgba, panel.get_rect(), border_radius=theme.s(12))
-    pygame.draw.rect(
+    aa_draw.rect(panel, fill_rgba, panel.get_rect(), border_radius=theme.s(12))
+    aa_draw.rect(
         panel,
         (*accent_rgb, 90),
         panel.get_rect(),
@@ -237,14 +237,14 @@ def draw(surface: pygame.Surface) -> pygame.Rect | None:
         width - pad - close_size, y, close_size, close_size
     )
     inset = theme.s(7)
-    pygame.draw.line(
+    aa_draw.line(
         panel,
         muted_rgb,
         (close_local.left + inset, close_local.top + inset),
         (close_local.right - inset, close_local.bottom - inset),
         max(2, theme.s(2)),
     )
-    pygame.draw.line(
+    aa_draw.line(
         panel,
         muted_rgb,
         (close_local.right - inset, close_local.top + inset),

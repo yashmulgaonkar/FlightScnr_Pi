@@ -20,6 +20,7 @@ from display.round_touch import aa_shapes as aa
 from display.round_touch import draw, earthquake_overlay, geo, nav, theme
 from i18n import tr
 from display.round_touch.screens import common, detail_style as style
+from display.round_touch import aa_draw
 
 FOOTER_BUTTONS = ("prev", "next", "radar")
 FOOTER_EMPTY = ("radar",)
@@ -63,7 +64,7 @@ def _mark_epicenter(surface, quake: dict, y: int, band, hero_frac: float) -> Non
     x, cy = point
     if cy + reach < band[0] or cy - reach > band[1]:
         return
-    pygame.draw.circle(
+    aa_draw.circle(
         surface, earthquake_overlay._ICON_RED, (x, cy), earthquake_overlay._disc_radius(radius)
     )
     if band[0] <= cy - reach and cy + reach <= band[1]:

@@ -18,7 +18,7 @@ from datetime import datetime
 
 import pygame
 
-from display.round_touch import draw as draw_mod, settings, theme
+from display.round_touch import draw as draw_mod, settings, theme, aa_draw
 from i18n import tr
 
 # Volume popover stays open until dismissed or this idle timeout.
@@ -818,7 +818,7 @@ def _draw_wind_arrow(
         rx = x * cos_a - y * sin_a
         ry = x * sin_a + y * cos_a
         pts.append((int(round(cx + rx)), int(round(cy + ry))))
-    pygame.draw.polygon(surface, color, pts)
+    aa_draw.polygon(surface, color, pts)
 
 
 def _draw_weather_icon(
@@ -1379,7 +1379,7 @@ def draw_hud(
         back = pygame.Rect(0, 0, back_w, back_h)
         back.center = g["pop_c"]
         pop = pygame.Surface((back.w * 2, back.h * 2), pygame.SRCALPHA)
-        pygame.draw.rect(
+        aa_draw.rect(
             pop,
             fill_rgba,
             pop.get_rect(),
@@ -1390,7 +1390,7 @@ def draw_hud(
             if settings.radar_hud_dark()
             else (180, 185, 190, min(255, alpha))
         )
-        pygame.draw.rect(
+        aa_draw.rect(
             pop,
             border,
             pop.get_rect(),
@@ -1422,12 +1422,12 @@ def draw_hud(
         _slider_track = pygame.Rect(0, 0, track_w, track_h)
         _slider_track.midtop = (back.centerx, back.y + pad + header_h + gap)
         track_col = (70, 74, 80) if settings.radar_hud_dark() else (200, 205, 210)
-        pygame.draw.rect(surface, track_col, _slider_track, border_radius=theme.s(4))
+        aa_draw.rect(surface, track_col, _slider_track, border_radius=theme.s(4))
         fill_w = int(_slider_track.w * max(0, min(100, vol)) / 100)
         if fill_w > 0:
             fill = pygame.Rect(_slider_track.x, _slider_track.y, fill_w, _slider_track.h)
-            pygame.draw.rect(surface, theme.SWEEP, fill, border_radius=theme.s(4))
-        pygame.draw.circle(
+            aa_draw.rect(surface, theme.SWEEP, fill, border_radius=theme.s(4))
+        aa_draw.circle(
             surface,
             color,
             (_slider_track.x + fill_w, _slider_track.centery),
@@ -1441,7 +1441,7 @@ def _draw_arrange_chrome(surface: pygame.Surface, g: dict) -> None:
     ring = (40, 120, 220)
     for key, rect in _layout_hit.items():
         width = theme.s(3) if key == _layout_drag_key else theme.s(1)
-        pygame.draw.circle(
+        aa_draw.circle(
             surface,
             ring,
             rect.center,

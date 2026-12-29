@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pygame
 
-from display.round_touch import draw, theme
+from display.round_touch import draw, theme, aa_draw
 from i18n import tr
 
 _ok_rect: pygame.Rect | None = None
@@ -62,8 +62,8 @@ def draw_notice(surface: pygame.Surface, kind: str) -> None:
     panel_h = pad + title.get_height() + theme.s(8) + body_h + theme.s(10) + btn_h + pad
     panel = pygame.Rect(0, 0, panel_w, panel_h)
     panel.center = (theme.CENTER_X, theme.CENTER_Y)
-    pygame.draw.rect(surface, (18, 20, 24), panel, border_radius=theme.s(14))
-    pygame.draw.rect(surface, theme.GRID, panel, width=1, border_radius=theme.s(14))
+    aa_draw.rect(surface, (18, 20, 24), panel, border_radius=theme.s(14))
+    aa_draw.rect(surface, theme.GRID, panel, width=1, border_radius=theme.s(14))
     y = panel.top + pad
     surface.blit(title, title.get_rect(midtop=(panel.centerx, y)))
     y += title.get_height() + theme.s(8)
@@ -73,7 +73,7 @@ def draw_notice(surface: pygame.Surface, kind: str) -> None:
     btn = pygame.Rect(0, 0, btn_label.get_width() + theme.s(28), btn_h)
     btn.midbottom = (panel.centerx, panel.bottom - pad)
     radius = btn.height // 2
-    pygame.draw.rect(surface, theme.SWEEP, btn, border_radius=radius)
+    aa_draw.rect(surface, theme.SWEEP, btn, border_radius=radius)
     surface.blit(btn_label, btn_label.get_rect(center=btn.center))
     _ok_rect = pygame.Rect(btn).inflate(theme.s(8), theme.s(8))
 

@@ -35,6 +35,7 @@ import pygame
 import requests
 
 from display.round_touch import scale, theme
+from display.round_touch import aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 

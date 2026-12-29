@@ -17,7 +17,7 @@ import os
 
 import pygame
 
-from display.round_touch import draw, theme
+from display.round_touch import draw, theme, aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -144,12 +144,12 @@ def _draw_radar_plate(surface: pygame.Surface) -> None:
         (0.35, _RING, 1),
     ):
         rad = int(theme.VISIBLE_RADIUS * rad_frac)
-        pygame.draw.circle(surface, color, (cx, cy), rad, width)
+        aa_draw.circle(surface, color, (cx, cy), rad, width)
     inner = int(theme.VISIBLE_RADIUS * 0.32)
     outer = int(theme.VISIBLE_RADIUS * 0.82)
     for ang_deg in (0, 90, 180, 270):
         ang = math.radians(ang_deg)
-        pygame.draw.line(
+        aa_draw.line(
             surface,
             _RING_DIM,
             (cx + int(inner * math.cos(ang)), cy + int(inner * math.sin(ang))),
@@ -164,7 +164,7 @@ def _draw_radar_plate(surface: pygame.Surface) -> None:
         points.append((cx + int(r * math.cos(ang)), cy + int(r * math.sin(ang))))
     if len(points) >= 3:
         fan = pygame.Surface((theme.SIZE, theme.SIZE), pygame.SRCALPHA)
-        pygame.draw.polygon(fan, (*theme.SWEEP[:3], 28), points)
+        aa_draw.polygon(fan, (*theme.SWEEP[:3], 28), points)
         surface.blit(fan, (0, 0))
 
 
@@ -245,7 +245,7 @@ def draw_disclaimer(
     surface.blit(title_img, title_img.get_rect(midtop=(cx, title_y)))
     underline_y = title_y + title_font.get_height() + theme.s(2)
     uw = theme.s(70)
-    pygame.draw.rect(
+    aa_draw.rect(
         surface,
         theme.SWEEP,
         pygame.Rect(cx - uw // 2, underline_y, uw, max(2, theme.s(2))),
@@ -291,8 +291,8 @@ def draw_disclaimer(
     card_w = max(theme.s(180), max_card_w)
     card_x = cx - card_w // 2
     card_rect = pygame.Rect(card_x, card_top, card_w, card_h)
-    pygame.draw.rect(surface, _CARD, card_rect, border_radius=theme.s(9))
-    pygame.draw.rect(
+    aa_draw.rect(surface, _CARD, card_rect, border_radius=theme.s(9))
+    aa_draw.rect(
         surface,
         _CARD_EDGE,
         card_rect,
@@ -333,7 +333,7 @@ def draw_disclaimer(
             # dots between paragraphs instead of crowding the one above.
             dy = y + gap // 2
             for dx in (-theme.s(4), 0, theme.s(4)):
-                pygame.draw.circle(surface, _RING, (cx + dx, dy), max(1, theme.s(1)))
+                aa_draw.circle(surface, _RING, (cx + dx, dy), max(1, theme.s(1)))
             y += gap
 
     if credit:
@@ -343,8 +343,8 @@ def draw_disclaimer(
 
     # Checkbox + label (Don't show again) — always shown.
     box = pygame.Rect(check_x, check_y, check_size, check_size)
-    pygame.draw.rect(surface, _CHECK_BOX, box, border_radius=theme.s(3))
-    pygame.draw.rect(
+    aa_draw.rect(surface, _CHECK_BOX, box, border_radius=theme.s(3))
+    aa_draw.rect(
         surface,
         _CHECK_EDGE,
         box,
@@ -353,14 +353,14 @@ def draw_disclaimer(
     )
     if remember_checked:
         inset = max(2, theme.s(4))
-        pygame.draw.line(
+        aa_draw.line(
             surface,
             _CHECK_MARK,
             (box.left + inset, box.centery),
             (box.centerx - theme.s(1), box.bottom - inset),
             max(2, theme.s(2)),
         )
-        pygame.draw.line(
+        aa_draw.line(
             surface,
             _CHECK_MARK,
             (box.centerx - theme.s(1), box.bottom - inset),
@@ -382,8 +382,8 @@ def draw_disclaimer(
         _countdown_rect = status_img.get_rect(midtop=(cx, status_y))
         surface.blit(status_img, _countdown_rect)
     elif _accept_rect is not None:
-        pygame.draw.rect(surface, _BTN, _accept_rect, border_radius=theme.s(11))
-        pygame.draw.rect(
+        aa_draw.rect(surface, _BTN, _accept_rect, border_radius=theme.s(11))
+        aa_draw.rect(
             surface,
             _BTN_HI,
             _accept_rect,

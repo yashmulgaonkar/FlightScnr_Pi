@@ -16,7 +16,7 @@ import os
 
 import pygame
 
-from display.round_touch import buttons, draw, theme
+from display.round_touch import buttons, draw, theme, aa_draw
 from i18n import active_catalog, tr
 
 # Footer button chrome (radar-green palette)
@@ -200,7 +200,7 @@ def draw_scroll_overflow_cues(
 
     # Frosted track + solid thumb (reads on light and dark themes).
     track_surf = pygame.Surface((track_w, track_h), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         track_surf,
         (*theme.HINT[:3], 70),
         track_surf.get_rect(),
@@ -209,9 +209,9 @@ def draw_scroll_overflow_cues(
     surface.blit(track_surf, track_rect.topleft)
 
     thumb_color = theme.MUTED if hasattr(theme, "MUTED") else theme.LABEL
-    pygame.draw.rect(surface, thumb_color, thumb_rect, border_radius=radius)
+    aa_draw.rect(surface, thumb_color, thumb_rect, border_radius=radius)
     # Hairline edge for contrast on similar backgrounds.
-    pygame.draw.rect(surface, theme.GRID, thumb_rect, max(1, theme.s(1)), border_radius=radius)
+    aa_draw.rect(surface, theme.GRID, thumb_rect, max(1, theme.s(1)), border_radius=radius)
 
 
 def draw_breadcrumb(
@@ -278,7 +278,7 @@ def _draw_breadcrumb_scrim(
         return
     h = height + pad_y * 2
     plate = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         plate,
         (0, 0, 0, 110),
         plate.get_rect(),
@@ -307,7 +307,7 @@ def draw_page_dots(
     for i in range(total):
         cx = x0 + i * gap
         color = active_dot if i == active else theme.PAGE_DOT_INACTIVE
-        pygame.draw.circle(surface, color, (cx, y), r)
+        aa_draw.circle(surface, color, (cx, y), r)
 
 
 def draw_footer(surface: pygame.Surface, hints: list[str]):
@@ -457,13 +457,13 @@ def _draw_round_button(
     border = _BTN_BORDER_ACCENT if accent else _BTN_BORDER
     width = max(1, theme.s(2) if accent else theme.s(1))
 
-    pygame.draw.rect(surface, fill, rect, border_radius=radius)
-    pygame.draw.rect(surface, border, rect, width=width, border_radius=radius)
+    aa_draw.rect(surface, fill, rect, border_radius=radius)
+    aa_draw.rect(surface, border, rect, width=width, border_radius=radius)
 
     shine = rect.inflate(-theme.s(6), -theme.s(10))
     if shine.width > 0 and shine.height > 0:
         shine_color = (18, 70, 28) if accent else (14, 52, 22)
-        pygame.draw.rect(surface, shine_color, shine, border_radius=max(2, radius - theme.s(2)))
+        aa_draw.rect(surface, shine_color, shine, border_radius=max(2, radius - theme.s(2)))
 
 
 def _draw_nav_arrow(surface: pygame.Surface, center: tuple[int, int], size: int, color, left: bool):
@@ -475,23 +475,23 @@ def _draw_nav_arrow(surface: pygame.Surface, center: tuple[int, int], size: int,
         pts = [(cx - reach, cy), (cx + reach // 2, cy - half_h), (cx + reach // 2, cy + half_h)]
     else:
         pts = [(cx + reach, cy), (cx - reach // 2, cy - half_h), (cx - reach // 2, cy + half_h)]
-    pygame.draw.polygon(surface, color, pts)
+    aa_draw.polygon(surface, color, pts)
 
 
 def _draw_radar_icon(surface: pygame.Surface, center: tuple[int, int], radius: int, color):
     cx, cy = center
     r = max(4, radius)
-    pygame.draw.circle(surface, color, (cx, cy), r, max(1, theme.s(2)))
-    pygame.draw.circle(surface, _BTN_BORDER, (cx, cy), max(2, r * 2 // 3), 1)
-    pygame.draw.line(surface, _BTN_BORDER, (cx - r, cy), (cx + r, cy), 1)
-    pygame.draw.line(surface, _BTN_BORDER, (cx, cy - r), (cx, cy + r), 1)
+    aa_draw.circle(surface, color, (cx, cy), r, max(1, theme.s(2)))
+    aa_draw.circle(surface, _BTN_BORDER, (cx, cy), max(2, r * 2 // 3), 1)
+    aa_draw.line(surface, _BTN_BORDER, (cx - r, cy), (cx + r, cy), 1)
+    aa_draw.line(surface, _BTN_BORDER, (cx, cy - r), (cx, cy + r), 1)
     sweep_rad = math.radians(-35)
     sx = cx + int(r * math.cos(sweep_rad))
     sy = cy + int(r * math.sin(sweep_rad))
-    pygame.draw.line(surface, theme.SWEEP, (cx, cy), (sx, sy), max(2, theme.s(2)))
+    aa_draw.line(surface, theme.SWEEP, (cx, cy), (sx, sy), max(2, theme.s(2)))
     blip_x = cx + r // 3
     blip_y = cy - r // 4
-    pygame.draw.circle(surface, theme.AIRCRAFT, (blip_x, blip_y), max(2, theme.s(3)))
+    aa_draw.circle(surface, theme.AIRCRAFT, (blip_x, blip_y), max(2, theme.s(3)))
 
 
 def _draw_pin_icon(
@@ -513,29 +513,29 @@ def _draw_pin_icon(
 
     if active:
         fill = theme.SWEEP
-        pygame.draw.circle(surface, fill, (cx, head_cy), head_r)
+        aa_draw.circle(surface, fill, (cx, head_cy), head_r)
         pts = [
             (cx - head_r + 1, head_cy + head_r - 1),
             (cx + head_r - 1, head_cy + head_r - 1),
             (cx, tip_y),
         ]
-        pygame.draw.polygon(surface, fill, pts)
-        pygame.draw.circle(surface, _BTN_FILL, (cx, head_cy), max(2, head_r // 3))
+        aa_draw.polygon(surface, fill, pts)
+        aa_draw.circle(surface, _BTN_FILL, (cx, head_cy), max(2, head_r // 3))
         return
 
     fill = _BTN_FILL_ACCENT
     outline = theme.SWEEP
-    pygame.draw.circle(surface, fill, (cx, head_cy), head_r)
-    pygame.draw.circle(surface, outline, (cx, head_cy), head_r, w)
+    aa_draw.circle(surface, fill, (cx, head_cy), head_r)
+    aa_draw.circle(surface, outline, (cx, head_cy), head_r, w)
     pts = [
         (cx - head_r + 1, head_cy + head_r - 1),
         (cx + head_r - 1, head_cy + head_r - 1),
         (cx, tip_y),
     ]
-    pygame.draw.polygon(surface, fill, pts)
-    pygame.draw.polygon(surface, outline, pts, w)
-    pygame.draw.circle(surface, fill, (cx, head_cy), max(2, head_r // 4))
-    pygame.draw.circle(surface, outline, (cx, head_cy), max(2, head_r // 4), 1)
+    aa_draw.polygon(surface, fill, pts)
+    aa_draw.polygon(surface, outline, pts, w)
+    aa_draw.circle(surface, fill, (cx, head_cy), max(2, head_r // 4))
+    aa_draw.circle(surface, outline, (cx, head_cy), max(2, head_r // 4), 1)
 
 
 def _draw_footer_button(
@@ -563,7 +563,7 @@ def _draw_footer_button(
             text = draw.fit_text(label, label_font, rect.width - theme.s(8))
         rendered = label_font.render(text, True, theme.SWEEP)
         radius = max(theme.s(6), rect.height // 4)
-        pygame.draw.rect(
+        aa_draw.rect(
             surface,
             theme.SWEEP,
             rect,
@@ -875,12 +875,12 @@ def _fallback_radar_glyph(size: int, glyph_color) -> pygame.Surface:
     icon = pygame.Surface((side, side), pygame.SRCALPHA)
     c = side // 2
     r = max(5, int(size * 0.42))
-    pygame.draw.circle(icon, (*glyph_color, 255), (c, c), r, max(1, theme.s(2)))
+    aa_draw.circle(icon, (*glyph_color, 255), (c, c), r, max(1, theme.s(2)))
     sweep_rad = math.radians(-35)
     sx = c + int(r * math.cos(sweep_rad))
     sy = c + int(r * math.sin(sweep_rad))
-    pygame.draw.line(icon, (*theme.SWEEP, 255), (c, c), (sx, sy), max(2, theme.s(2)))
-    pygame.draw.circle(
+    aa_draw.line(icon, (*theme.SWEEP, 255), (c, c), (sx, sy), max(2, theme.s(2)))
+    aa_draw.circle(
         icon, (*theme.AIRCRAFT, 255), (c + r // 3, c - r // 4), max(2, theme.s(2))
     )
     return icon
@@ -959,7 +959,7 @@ def _draw_curved_footer_uncached(
             if icon is not None:
                 surface.blit(icon, icon.get_rect(center=(px, py)))
             else:
-                pygame.draw.circle(
+                aa_draw.circle(
                     surface,
                     theme.SWEEP if pin_active else glyph_color,
                     (px, py), max(3, size // 4),
@@ -1079,7 +1079,7 @@ def draw_curved_page_dots(
     radius = max(2, theme.s(4))
     for i, center in enumerate(curved_page_dot_centers(total)):
         color = active_dot if i == active else theme.PAGE_DOT_INACTIVE
-        pygame.draw.circle(surface, color, center, radius)
+        aa_draw.circle(surface, color, center, radius)
 
 
 _crumb_cache: dict = {}

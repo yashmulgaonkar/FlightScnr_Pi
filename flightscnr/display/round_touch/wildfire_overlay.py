@@ -18,7 +18,7 @@ from typing import Any
 
 import pygame
 
-from display.round_touch import calfire_overlay, firms_overlay, geo, theme, wfigs_overlay
+from display.round_touch import calfire_overlay, firms_overlay, geo, theme, wfigs_overlay, aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -228,7 +228,7 @@ def draw_fires(
             surface.blit(icon, rect)
         else:
             r = max(2, theme.s(3))
-            pygame.draw.circle(surface, (255, 0, 0), (int(x), int(y)), r)
+            aa_draw.circle(surface, (255, 0, 0), (int(x), int(y)), r)
 
 
 def pick_fire_at(

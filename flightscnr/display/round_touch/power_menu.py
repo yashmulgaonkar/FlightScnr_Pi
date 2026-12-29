@@ -32,7 +32,7 @@ import os
 
 import pygame
 
-from display.round_touch import draw, theme
+from display.round_touch import draw, theme, aa_draw
 from i18n import tr
 
 # --- palette: dark-green card to match the device theme; the brand/safe accent
@@ -118,7 +118,7 @@ def _scrim(surface) -> None:
 
 def _rrect(dst, rect, rgba, radius, width=0) -> None:
     s = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
-    pygame.draw.rect(s, rgba, s.get_rect(), width, border_radius=radius)
+    aa_draw.rect(s, rgba, s.get_rect(), width, border_radius=radius)
     dst.blit(s, rect.topleft)
 
 
@@ -205,8 +205,8 @@ def _blit_glyph(surface, token: str, cx: int, cy: int, size: int, color) -> bool
 
 def _draw_power_symbol(surface, cx: int, cy: int, r: int, color, width: int) -> None:
     """Fallback IEC power glyph when the PNG asset is missing."""
-    pygame.draw.circle(surface, color, (cx, cy), int(r * 0.62), width)
-    pygame.draw.line(
+    aa_draw.circle(surface, color, (cx, cy), int(r * 0.62), width)
+    aa_draw.line(
         surface, color,
         (cx, cy - int(r * 0.85)), (cx, cy - int(r * 0.05)), width,
     )
@@ -225,7 +225,7 @@ def _draw_card(surface, rect, radius) -> None:
     sh = rect.inflate(theme.s(12), theme.s(12))
     sh.move_ip(0, theme.s(3))
     shs = pygame.Surface((sh.width, sh.height), pygame.SRCALPHA)
-    pygame.draw.rect(shs, _SHADOW, shs.get_rect(), border_radius=radius + theme.s(6))
+    aa_draw.rect(shs, _SHADOW, shs.get_rect(), border_radius=radius + theme.s(6))
     surface.blit(_blur(shs, 4), sh.topleft)
     _rrect(surface, rect, _CARD_FILL, radius)
     _rrect(surface, rect, _CARD_BORDER, radius, width=max(1, theme.s(1)))
@@ -384,7 +384,7 @@ def draw_confirm(surface, action: str) -> None:
     cl = cancel_font.render(tr("common.cancel"), True, _TEXT_PRIMARY)
     surface.blit(cl, cl.get_rect(center=cancel.center))
 
-    pygame.draw.rect(surface, accent, confirm, border_radius=btn_radius)
+    aa_draw.rect(surface, accent, confirm, border_radius=btn_radius)
     cf = btn_font.render(tr(confirm_label_key), True, (16, 20, 26))
     surface.blit(cf, cf.get_rect(center=confirm.center))
 

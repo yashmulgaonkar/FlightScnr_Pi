@@ -22,7 +22,7 @@ import time
 
 import pygame
 
-from display.round_touch import draw, keyboard, theme
+from display.round_touch import draw, keyboard, theme, aa_draw
 from i18n import tr
 from utilities import wifi_setup
 
@@ -402,7 +402,7 @@ def state_key() -> tuple:
 def _draw_check(surface, center, color) -> None:
     cx, cy = center
     u = theme.s(5)
-    pygame.draw.lines(
+    aa_draw.lines(
         surface, color, False,
         [(cx - u, cy), (cx - u // 3, cy + u * 2 // 3), (cx + u, cy - u * 2 // 3)],
         max(2, theme.s(2)),
@@ -414,10 +414,10 @@ def _draw_lock(surface, center, color) -> None:
     w, h = theme.s(9), theme.s(7)
     body = pygame.Rect(0, 0, w, h)
     body.midtop = (cx, cy - theme.s(1))
-    pygame.draw.rect(surface, color, body, border_radius=max(1, theme.s(1)))
+    aa_draw.rect(surface, color, body, border_radius=max(1, theme.s(1)))
     arc = pygame.Rect(0, 0, w - theme.s(3), theme.s(8))
     arc.midbottom = (cx, body.top + theme.s(3))
-    pygame.draw.ellipse(surface, color, arc, max(1, theme.s(1)))
+    aa_draw.ellipse(surface, color, arc, max(1, theme.s(1)))
 
 
 def _draw_bars(surface, origin, bars: int, color, dim) -> None:
@@ -426,7 +426,7 @@ def _draw_bars(surface, origin, bars: int, color, dim) -> None:
     for i in range(3):
         h = theme.s(5) + i * theme.s(4)
         r = pygame.Rect(x + i * (bw + gap), base - h, bw, h)
-        pygame.draw.rect(surface, color if i < bars else dim, r)
+        aa_draw.rect(surface, color if i < bars else dim, r)
 
 
 def _wrap(font, text: str, width: int) -> list[str]:
@@ -536,9 +536,9 @@ def draw_sheet(surface, *, scroll_offset: int = 0, pressed_id: str | None = None
     close_rect = pygame.Rect(0, 0, close_size, close_size)
     close_rect.midleft = (title_rect.right + theme.s(22), title_rect.centery)
     inset, xw = max(6, theme.s(7)), max(2, theme.s(2))
-    pygame.draw.line(surface, theme.LABEL, (close_rect.left + inset, close_rect.top + inset),
+    aa_draw.line(surface, theme.LABEL, (close_rect.left + inset, close_rect.top + inset),
                      (close_rect.right - inset, close_rect.bottom - inset), xw)
-    pygame.draw.line(surface, theme.LABEL, (close_rect.right - inset, close_rect.top + inset),
+    aa_draw.line(surface, theme.LABEL, (close_rect.right - inset, close_rect.top + inset),
                      (close_rect.left + inset, close_rect.bottom - inset), xw)
     hits.append(("close", "", close_rect.inflate(theme.s(10), theme.s(10))))
     y = max(title_rect.bottom, close_rect.bottom) + theme.s(4)
@@ -605,8 +605,8 @@ def draw_sheet(surface, *, scroll_offset: int = 0, pressed_id: str | None = None
         focus = pressed == hit_id or (kind == "net" and row["active"])
         fill = info._CARD_FILL_FOCUS if focus else info._CARD_FILL
         border = theme.SWEEP if focus else info._CARD_BORDER
-        pygame.draw.rect(surface, fill, rect, border_radius=radius)
-        pygame.draw.rect(surface, border, rect, max(1, theme.s(2)) if focus else 1,
+        aa_draw.rect(surface, fill, rect, border_radius=radius)
+        aa_draw.rect(surface, border, rect, max(1, theme.s(2)) if focus else 1,
                          border_radius=radius)
         if kind == "action":
             img = body_font.render(row["label"], True, theme.SWEEP)
@@ -670,9 +670,9 @@ def _draw_keyboard_sheet(surface, state: keyboard.KeyboardState, hits: list) -> 
                                                   title_y + close_size // 2)))
     close_rect = pygame.Rect(field.right - close_size, title_y, close_size, close_size)
     inset, xw = max(5, theme.s(6)), max(2, theme.s(2))
-    pygame.draw.line(surface, theme.LABEL, (close_rect.left + inset, close_rect.top + inset),
+    aa_draw.line(surface, theme.LABEL, (close_rect.left + inset, close_rect.top + inset),
                      (close_rect.right - inset, close_rect.bottom - inset), xw)
-    pygame.draw.line(surface, theme.LABEL, (close_rect.right - inset, close_rect.top + inset),
+    aa_draw.line(surface, theme.LABEL, (close_rect.right - inset, close_rect.top + inset),
                      (close_rect.left + inset, close_rect.bottom - inset), xw)
     hits.append(("close", "", close_rect.inflate(theme.s(8), theme.s(8))))
 
@@ -699,7 +699,7 @@ def _draw_keyboard_sheet(surface, state: keyboard.KeyboardState, hits: list) -> 
         surface.blit(img, img.get_rect(midleft=(text_left, field.centery)))
         caret_x = text_left - theme.s(2)
     if int(time.monotonic() * 2) % 2 == 0 or state.text:
-        pygame.draw.line(surface, theme.SWEEP, (caret_x, field.top + theme.s(7)),
+        aa_draw.line(surface, theme.SWEEP, (caret_x, field.top + theme.s(7)),
                          (caret_x, field.bottom - theme.s(7)), max(1, theme.s(2)))
 
     keyboard.draw_keys(surface, state, lay, done_enabled=keyboard_valid(state), hits=hits)

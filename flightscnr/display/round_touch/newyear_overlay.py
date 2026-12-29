@@ -42,7 +42,7 @@ from datetime import datetime, timedelta
 
 import pygame
 
-from display.round_touch import settings, theme
+from display.round_touch import settings, theme, aa_draw
 
 FAKE_LOCAL_ENV = "FLIGHTSCNR_NEWYEAR_FAKE_LOCAL"
 DATA_DIR = os.environ.get("FLIGHTSCNR_DATA_DIR", "/var/lib/flightscnr")
@@ -529,10 +529,10 @@ def _dot(color, radius: int, alpha: int) -> pygame.Surface:
     d = radius * 4 + 3
     img = pygame.Surface((d, d), pygame.SRCALPHA)
     c = d // 2
-    pygame.draw.circle(img, (*color, alpha // 4), (c, c), radius * 2)
-    pygame.draw.circle(img, (*color, alpha), (c, c), radius)
+    aa_draw.circle(img, (*color, alpha // 4), (c, c), radius * 2)
+    aa_draw.circle(img, (*color, alpha), (c, c), radius)
     core = tuple(min(255, ch + 70) for ch in color)
-    pygame.draw.circle(img, (*core, alpha), (c, c), max(1, radius // 2))
+    aa_draw.circle(img, (*core, alpha), (c, c), max(1, radius // 2))
     if len(_dot_cache) > 640:
         _dot_cache.clear()
     _dot_cache[key] = img

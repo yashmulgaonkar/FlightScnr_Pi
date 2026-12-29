@@ -29,6 +29,7 @@ import pygame
 from display.round_touch import draw as draw_mod
 from display.round_touch import theme
 from i18n import tr
+from display.round_touch import aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -385,8 +386,8 @@ def draw(surface: pygame.Surface) -> pygame.Rect | None:
     )
 
     panel = pygame.Surface((width, height), pygame.SRCALPHA)
-    pygame.draw.rect(panel, fill_rgba, panel.get_rect(), border_radius=theme.s(10))
-    pygame.draw.rect(
+    aa_draw.rect(panel, fill_rgba, panel.get_rect(), border_radius=theme.s(10))
+    aa_draw.rect(
         panel, (*accent_rgb, 90), panel.get_rect(), width=max(1, theme.s(1)),
         border_radius=theme.s(10),
     )
@@ -423,7 +424,7 @@ def draw(surface: pygame.Surface) -> pygame.Rect | None:
         cat_img = label_font.render(cat, True, (12, 14, 18))
         bw, bh = cat_img.get_width() + theme.s(8), cat_img.get_height() + theme.s(3)
         badge = pygame.Surface((bw, bh), pygame.SRCALPHA)
-        pygame.draw.rect(badge, (*cat_color, 235), badge.get_rect(), border_radius=bh // 2)
+        aa_draw.rect(badge, (*cat_color, 235), badge.get_rect(), border_radius=bh // 2)
         badge.blit(cat_img, cat_img.get_rect(center=(bw // 2, bh // 2)))
         panel.blit(badge, (width - pad - bw, y + (ident_img.get_height() - bh) // 2))
     y += ident_img.get_height()
@@ -452,10 +453,10 @@ def draw(surface: pygame.Surface) -> pygame.Rect | None:
     # pixels instead of blending, which punched a translucent hole through
     # the tile and showed the map underneath.
     pill = pygame.Surface((btn_w, btn_h), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         pill, (*accent_rgb, 38), pill.get_rect(), border_radius=btn_h // 2
     )
-    pygame.draw.rect(
+    aa_draw.rect(
         pill, (*accent_rgb, 190), pill.get_rect(),
         width=max(1, theme.s(1)), border_radius=btn_h // 2,
     )
@@ -470,10 +471,10 @@ def draw(surface: pygame.Surface) -> pygame.Rect | None:
     zoom_x = btn_x - btn_gap - zoom_side
     zoom_y = btn_y + (btn_h - zoom_side) // 2
     zoom = pygame.Surface((zoom_side, zoom_side), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         zoom, (*accent_rgb, 38), zoom.get_rect(), border_radius=zoom_side // 2
     )
-    pygame.draw.rect(
+    aa_draw.rect(
         zoom, (*accent_rgb, 190), zoom.get_rect(),
         width=max(1, theme.s(1)), border_radius=zoom_side // 2,
     )

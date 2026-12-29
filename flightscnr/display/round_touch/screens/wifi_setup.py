@@ -17,7 +17,7 @@ import time
 
 import pygame
 
-from display.round_touch import draw, theme
+from display.round_touch import draw, theme, aa_draw
 from i18n import tr
 from utilities import wifi_setup
 
@@ -113,9 +113,9 @@ def _draw_button(
     surface: pygame.Surface, rect: pygame.Rect, label: str, font, *, enabled: bool
 ) -> None:
     radius = max(theme.s(8), rect.height // 3)
-    pygame.draw.rect(surface, _BTN_FILL if enabled else _BTN_FILL_DIM, rect,
+    aa_draw.rect(surface, _BTN_FILL if enabled else _BTN_FILL_DIM, rect,
                      border_radius=radius)
-    pygame.draw.rect(surface, _BTN_BORDER if enabled else theme.MUTED, rect,
+    aa_draw.rect(surface, _BTN_BORDER if enabled else theme.MUTED, rect,
                      width=max(1, theme.s(2)), border_radius=radius)
     text = label
     rendered = font.render(text, True, theme.LABEL if enabled else theme.MUTED)
@@ -263,7 +263,7 @@ def draw_wifi_setup(
         plate = pygame.Rect(
             theme.CENTER_X - qr_size // 2 - pad, int(y), qr_size + pad * 2, qr_size + pad * 2
         )
-        pygame.draw.rect(surface, (236, 240, 232), plate, border_radius=theme.s(6))
+        aa_draw.rect(surface, (236, 240, 232), plate, border_radius=theme.s(6))
         surface.blit(qr, (plate.x + pad, plate.y + pad))
         if radio != RADIO_READY:
             veil = pygame.Surface(plate.size, pygame.SRCALPHA)

@@ -16,6 +16,7 @@ import os
 from datetime import datetime, time as dt_time
 
 import pygame
+from display.round_touch import aa_draw
 
 logger = logging.getLogger(__name__)
 
@@ -300,7 +301,7 @@ def draw_icon(
     # Minimal vector fallback if assets are missing.
     cx, cy = center
     r = max(6, size // 4)
-    pygame.draw.circle(surface, color, (cx, cy), r, 2)
+    aa_draw.circle(surface, color, (cx, cy), r, 2)
 
 
 def draw_attribution(

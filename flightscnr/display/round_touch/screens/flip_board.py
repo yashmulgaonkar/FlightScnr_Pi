@@ -27,6 +27,7 @@ import pygame
 
 from display.round_touch import draw, flap_sound, flip_tiles, nav, settings, theme
 from i18n import tr
+from display.round_touch import aa_draw
 
 FOOTER_BUTTONS = ("pin", "prev", "radar", "next", "board_id")
 
@@ -738,12 +739,12 @@ def _draw_direction_line(surface: pygame.Surface, y: int) -> int:
         if selected:
             fill = pygame.Surface(rect.size, pygame.SRCALPHA)
             fill.fill((*flip_tiles.YELLOW, 38))
-            pygame.draw.rect(
+            aa_draw.rect(
                 fill, (*flip_tiles.YELLOW, 38), fill.get_rect(),
                 border_radius=height // 2,
             )
             surface.blit(fill, rect.topleft)
-        pygame.draw.rect(
+        aa_draw.rect(
             surface,
             flip_tiles.YELLOW if selected else theme.HINT,
             rect,
@@ -971,8 +972,8 @@ def _draw_id_picker(surface: pygame.Surface) -> None:
     )
     panel = pygame.Rect(0, 0, panel_w, panel_h)
     panel.center = (theme.CENTER_X, theme.CENTER_Y)
-    pygame.draw.rect(surface, (18, 20, 24), panel, border_radius=theme.s(14))
-    pygame.draw.rect(surface, theme.GRID, panel, width=1, border_radius=theme.s(14))
+    aa_draw.rect(surface, (18, 20, 24), panel, border_radius=theme.s(14))
+    aa_draw.rect(surface, theme.GRID, panel, width=1, border_radius=theme.s(14))
 
     close_rect = pygame.Rect(
         panel.right - pad - close_size,
@@ -982,13 +983,13 @@ def _draw_id_picker(surface: pygame.Surface) -> None:
     )
     inset = max(6, theme.s(7))
     x_w = max(2, theme.s(2))
-    pygame.draw.line(
+    aa_draw.line(
         surface, theme.LABEL,
         (close_rect.left + inset, close_rect.top + inset),
         (close_rect.right - inset, close_rect.bottom - inset),
         x_w,
     )
-    pygame.draw.line(
+    aa_draw.line(
         surface, theme.LABEL,
         (close_rect.right - inset, close_rect.top + inset),
         (close_rect.left + inset, close_rect.bottom - inset),
@@ -1009,8 +1010,8 @@ def _draw_id_picker(surface: pygame.Surface) -> None:
         selected = mode == current
         fill = _PICKER_FILL_FOCUS if selected else _PICKER_FILL
         border = theme.SWEEP if selected else _PICKER_BORDER
-        pygame.draw.rect(surface, fill, row, border_radius=radius)
-        pygame.draw.rect(
+        aa_draw.rect(surface, fill, row, border_radius=radius)
+        aa_draw.rect(
             surface, border, row,
             max(1, theme.s(2)) if selected else 1,
             border_radius=radius,

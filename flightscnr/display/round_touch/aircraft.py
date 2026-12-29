@@ -12,7 +12,7 @@
 import math
 import pygame
 
-from display.round_touch import theme
+from display.round_touch import theme, aa_draw
 
 # Right-side outline (nose toward -Y). Chunky flat icon: thick fuselage,
 # swept wings with blunt rounded tips, small tail stabs, no vertical fin.
@@ -62,7 +62,7 @@ def _silhouette_outline(scale: float) -> list[tuple[float, float]]:
 def _draw_silhouette(surface, cx, cy, heading_deg, color, scale: float):
     pts = [_map_local(x, y, cx, cy, heading_deg) for x, y in _silhouette_outline(scale)]
     if len(pts) >= 3:
-        pygame.draw.polygon(surface, color, pts)
+        aa_draw.polygon(surface, color, pts)
 
 
 def target_category(flight) -> str:
@@ -98,7 +98,7 @@ def _draw_form_triangle(surface, cx, cy, heading_deg, color, size) -> None:
         cx - fx * half * 0.8 + fy * half * 0.62,
         cy - fy * half * 0.8 - fx * half * 0.62,
     )
-    pygame.draw.polygon(surface, color, [tip, base_l, base_r])
+    aa_draw.polygon(surface, color, [tip, base_l, base_r])
 
 
 def draw_plane_icon(surface, cx, cy, heading_deg, color, compact=False, flight=None):
@@ -110,7 +110,7 @@ def draw_plane_icon(surface, cx, cy, heading_deg, color, compact=False, flight=N
     form = settings.target_form(cat)
     if form == "dot":
         r = max(2, int(round((theme.s(5) if compact else theme.s(8)) * pct)))
-        pygame.draw.circle(surface, color, (int(cx), int(cy)), r)
+        aa_draw.circle(surface, color, (int(cx), int(cy)), r)
         return
     if form == "triangle":
         base = theme.s(16) if compact else theme.s(26)
@@ -162,16 +162,16 @@ def draw_ship_icon(surface, cx, cy, heading_deg, color, compact=False, flight=No
         else:
             r = theme.s(4) if compact else theme.s(6)
         r = max(2, int(round(r * vpct)))
-        pygame.draw.circle(surface, color, (int(cx), int(cy)), r)
-        pygame.draw.circle(surface, theme.BG, (int(cx), int(cy)), max(1, r - 2), 1)
+        aa_draw.circle(surface, color, (int(cx), int(cy)), r)
+        aa_draw.circle(surface, theme.BG, (int(cx), int(cy)), max(1, r - 2), 1)
         return
 
     scale = theme.s(5) / 10.0 * vpct
     pts = [_map_local(x * scale, y * scale, cx, cy, heading_deg) for x, y in _SHIP_ARROW]
     if len(pts) >= 3:
-        pygame.draw.polygon(surface, color, pts)
+        aa_draw.polygon(surface, color, pts)
         outline = (0, 0, 0)
-        pygame.draw.polygon(surface, outline, pts, max(1, theme.s(1)))
+        aa_draw.polygon(surface, outline, pts, max(1, theme.s(1)))
 
 
 def draw_progress_plane(surface, cx, cy, color, flight=None, *, size: int | None = None):

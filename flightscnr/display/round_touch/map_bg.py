@@ -37,7 +37,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import pygame
 import requests
 
-from display.round_touch import scale, theme
+from display.round_touch import scale, theme, aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -883,7 +883,7 @@ def _apply_circle_mask(surface: pygame.Surface) -> pygame.Surface:
     masked = pygame.Surface((w, h), pygame.SRCALPHA)
     masked.blit(_as_display_surface(surface), (0, 0))
     mask = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.circle(mask, (255, 255, 255, 255), (cx, cy), radius)
+    aa_draw.circle(mask, (255, 255, 255, 255), (cx, cy), radius)
     masked.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     return masked
 

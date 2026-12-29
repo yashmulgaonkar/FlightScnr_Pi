@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 import pygame
 
-from display.round_touch import draw, theme
+from display.round_touch import draw, theme, aa_draw
 
 # Row specs: (value, label, width in units). Special values start with "@".
 _SHIFT = ("@shift", "⇧", 1.5)
@@ -221,7 +221,7 @@ def _gradient(w: int, h: int, top, bottom) -> pygame.Surface:
     for y in range(h):
         t = y / max(1, h - 1)
         col = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
-        pygame.draw.line(surf, col + (255,), (0, y), (w, y))
+        aa_draw.line(surf, col + (255,), (0, y), (w, y))
     return surf
 
 
