@@ -330,7 +330,7 @@
   "portal.display.hud_position.label": "Positie van radar-HUD",
   "portal.display.position.top": "Boven",
   "portal.display.position.bottom": "Onder",
-  "portal.display.hud_opacity.label": "Dekking van radarklok",
+  "portal.display.hud_opacity.label": "Dekking van HUD",
   "portal.display.hud_opacity.hint": "Matglazen balk achter de radarklok en pictogrammen (0% = onzichtbare vulling, 100% = volledig dekkend). Donkere modus gebruikt een donkere balk met lichte symbolen.",
   "portal.display.zoom_buttons.label": "Zoomknoppen −/+ op de radar",
   "portal.display.zoom_buttons.hint": "Subtiele −/+-balk aan de rand van de radar. Tikken verandert het bereik zoals knijpen om te zoomen.",

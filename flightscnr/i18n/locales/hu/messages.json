@@ -330,7 +330,7 @@
   "portal.display.hud_position.label": "Radar HUD pozíciója",
   "portal.display.position.top": "Felül",
   "portal.display.position.bottom": "Alul",
-  "portal.display.hud_opacity.label": "Radaróra átlátszatlansága",
+  "portal.display.hud_opacity.label": "HUD átlátszatlansága",
   "portal.display.hud_opacity.hint": "Matt üveg hatású háttér a radaróra és az ikonok mögött (0% = láthatatlan kitöltés, 100% = teljesen fedett). Sötét módban sötét háttér és világos jelek jelennek meg.",
   "portal.display.zoom_buttons.label": "Radar nagyítás −/+ gombok",
   "portal.display.zoom_buttons.hint": "Halvány −/+ vezérlő a radar szélén. Koppintással a csippentéses nagyításhoz hasonlóan lépteti a hatótávot.",

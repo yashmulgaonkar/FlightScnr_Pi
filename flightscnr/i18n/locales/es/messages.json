@@ -371,7 +371,7 @@
   "portal.display.hud_position.label": "Posición del HUD del radar",
   "portal.display.position.top": "Arriba",
   "portal.display.position.bottom": "Abajo",
-  "portal.display.hud_opacity.label": "Opacidad del reloj de radar",
+  "portal.display.hud_opacity.label": "Opacidad del HUD",
   "portal.display.hud_opacity.hint": "Fondo redondeado de vidrio esmerilado detrás del reloj del radar y los iconos (0 % = fondo invisible, 100 % = opaco). El modo oscuro usa un fondo oscuro con símbolos claros.",
   "portal.display.zoom_buttons.label": "Botones de zoom −/+ del radar",
   "portal.display.zoom_buttons.hint": "Pequeño control −/+ en el borde del radar. Tócalo para ajustar el alcance, igual que con el gesto de pellizcar para ampliar.",
