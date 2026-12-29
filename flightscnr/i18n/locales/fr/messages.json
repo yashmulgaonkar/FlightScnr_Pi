@@ -371,7 +371,7 @@
   "portal.display.hud_position.label": "Position du HUD radar",
   "portal.display.position.top": "Haut",
   "portal.display.position.bottom": "Bas",
-  "portal.display.hud_opacity.label": "Opacité de l'horloge radar",
+  "portal.display.hud_opacity.label": "Opacité du HUD",
   "portal.display.hud_opacity.hint": "Pastille en verre dépoli derrière l’horloge radar et les icônes (0 % = fond invisible, 100 % = fond opaque). Le mode sombre utilise une pastille sombre avec des symboles clairs.",
   "portal.display.zoom_buttons.label": "Boutons de zoom radar −/+",
   "portal.display.zoom_buttons.hint": "Petite pastille −/+ sur le bord du radar. Touchez-la pour modifier la portée, comme avec un zoom par pincement.",

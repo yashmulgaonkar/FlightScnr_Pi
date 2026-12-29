@@ -330,7 +330,7 @@
   "portal.display.hud_position.label": "Radar HUD position",
   "portal.display.position.top": "Top",
   "portal.display.position.bottom": "Bottom",
-  "portal.display.hud_opacity.label": "Radar clock opacity",
+  "portal.display.hud_opacity.label": "HUD opacity",
   "portal.display.hud_opacity.hint": "Frosted glass pill behind the radar clock and icons (0% = invisible fill, 100% = solid). Dark mode uses a dark pill with light glyphs.",
   "portal.display.zoom_buttons.label": "Radar zoom −/+ buttons",
   "portal.display.zoom_buttons.hint": "Faint −/+ pill on the edge of the radar. Taps step the range like pinch zoom.",

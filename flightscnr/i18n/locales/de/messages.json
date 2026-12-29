@@ -371,7 +371,7 @@
   "portal.display.hud_position.label": "Position Radar-HUD",
   "portal.display.position.top": "Oben",
   "portal.display.position.bottom": "Unten",
-  "portal.display.hud_opacity.label": "Radar-Uhr-Transparenz",
+  "portal.display.hud_opacity.label": "HUD-Deckkraft",
   "portal.display.hud_opacity.hint": "Milchglas-Pille hinter der Radaruhr und den Symbolen (0% = unsichtbare Füllung, 100% = fest). Im Dunkelmodus wird eine dunkle Pille mit hellen Glyphen verwendet.",
   "portal.display.zoom_buttons.label": "Radar-Zoom −/+-Tasten",
   "portal.display.zoom_buttons.hint": "Leichte −/+-Pille am Rand des Radars. Tippen schaltet den Bereich wie bei Pinch-Zoom um.",
