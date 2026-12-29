@@ -128,6 +128,32 @@ class TestUpdateNotify(unittest.TestCase):
         self.assertGreater(remaining, self.updater.CHECK_INTERVAL_S - 5)
         self.assertLessEqual(remaining, self.updater.CHECK_INTERVAL_S)
 
+    def test_missing_release_notes_retry_soon(self):
+        # The git tag beat the GitHub Release (or the API was rate-limited):
+        # update found, notes empty -> look again in 15 min, not 8 h.
+        self.updater.refresh_notify_from_check(
+            {
+                "update_available": True,
+                "update_running": False,
+                "remote": {"release_tag": "2026.8.5.1", "commit": "abcdef123456", "release_notes": ""},
+            }
+        )
+        remaining = self.updater.seconds_until_next_check()
+        self.assertGreater(remaining, self.updater.NOTES_RETRY_S - 5)
+        self.assertLessEqual(remaining, self.updater.NOTES_RETRY_S)
+
+    def test_update_with_release_notes_waits_the_full_interval(self):
+        self.updater.refresh_notify_from_check(
+            {
+                "update_available": True,
+                "update_running": False,
+                "remote": {"release_tag": "2026.8.5.1", "commit": "abcdef123456",
+                           "release_notes": "## v2026.8.5.1\n- A change"},
+            }
+        )
+        remaining = self.updater.seconds_until_next_check()
+        self.assertGreater(remaining, self.updater.CHECK_INTERVAL_S - 5)
+
     def _available(self, tag="2026.8.5.1", commit="abcdef123456"):
         return self.updater.refresh_notify_from_check(
             {

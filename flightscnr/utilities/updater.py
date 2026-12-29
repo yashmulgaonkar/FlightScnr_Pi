@@ -41,6 +41,9 @@ RELEASE_NOTES_MAX = 8192
 NOTIFY_PATH = os.path.join(DATA_DIR, "update-notify.json")
 # Three checks per day from the display process.
 CHECK_INTERVAL_S = 8 * 3600
+# An update with no notes yet (the tag beat the GitHub Release, or the API
+# was rate-limited and git found the tag): look again soon, not in 8 hours.
+NOTES_RETRY_S = 15 * 60
 # After Python writes state=running there is a short window before portal-update.sh
 # takes the lock. Longer than that with no live PID means the worker is gone.
 _STALE_RUNNING_S = 90.0
@@ -1177,7 +1180,10 @@ def seconds_until_next_check() -> float:
     last = float(state.get("last_check_ts") or 0.0)
     if last <= 0:
         return 0.0
-    due = last + CHECK_INTERVAL_S
+    interval = CHECK_INTERVAL_S
+    if state.get("update_available") and not str(state.get("release_notes") or "").strip():
+        interval = NOTES_RETRY_S
+    due = last + interval
     return max(0.0, due - time.time())
 
 

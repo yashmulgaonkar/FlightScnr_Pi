@@ -30,21 +30,29 @@ jobs:
         id: notes
         run: |
           TAG="${GITHUB_REF_NAME}"
-          # Annotated tag message from: release.sh --message "..."
-          RAW="$(git tag -l --format='%(contents)' "$TAG")"
-          RAW="$(printf '%s' "$RAW" | sed -e 's/[[:space:]]*$//')"
-          # Prefer the user text after "— " (FlightScnr Pi VER — notes)
-          USER_MSG="$(printf '%s\n' "$RAW" | head -n1 | sed -n 's/^FlightScnr Pi [^—]*—[[:space:]]*//p')"
-          if [ -z "$USER_MSG" ]; then
-            USER_MSG="$RAW"
+          # actions/checkout leaves the pushed tag as a lightweight ref, so
+          # %(contents) gave the "Release X" commit message, not the notes.
+          # Fetch the annotated tag object itself.
+          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          USER_MSG=""
+          if [ "$(git cat-file -t "refs/tags/${TAG}")" = "tag" ]; then
+            # Annotated tag message from: dev-release.sh --message "..."
+            # (every line; may carry a "## What's Changed" section).
+            RAW="$(git tag -l --format='%(contents)' "$TAG" | sed -e 's/[[:space:]]*$//')"
+            # Drop the "FlightScnr Pi VER — " prefix on the first line only.
+            USER_MSG="$(printf '%s\n' "$RAW" | sed -e '1s/^FlightScnr Pi [^—]*—[[:space:]]*//' -e '1{/^FlightScnr Pi [0-9.]*$/d}')"
+          else
+            echo "::warning::Tag ${TAG} is not annotated; release has no notes of its own."
           fi
+          DELIM="NOTES_$(openssl rand -hex 8)"
           {
-            echo "body<<EOF"
+            echo "body<<${DELIM}"
             if [ -n "$USER_MSG" ]; then
               printf '%s\n\n' "$USER_MSG"
             fi
-            echo "EOF"
+            echo "${DELIM}"
           } >> "$GITHUB_OUTPUT"
+          printf 'Release notes:\n%s\n' "$USER_MSG"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

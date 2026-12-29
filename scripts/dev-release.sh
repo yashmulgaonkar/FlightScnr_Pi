@@ -27,6 +27,9 @@
 #   ./scripts/dev-release.sh --push       # commit, tag, and push to origin
 #   ./scripts/dev-release.sh --message "Fix radar range sync"
 #       (--message is stored on the git tag and shown in GitHub Release notes)
+#   ./scripts/dev-release.sh --message "Short summary" --notes notes.md
+#       (--notes appends a Markdown file under the summary, e.g. a
+#       "## What's Changed" list: the device update screen shows that list)
 #
 # Optional: PYTHON=/path/to/python3 ./scripts/dev-release.sh --dry-run
 #
@@ -44,6 +47,7 @@ DRY_RUN=0
 PUSH=0
 ITERATION=""
 MESSAGE=""
+NOTES_FILE=""
 
 # True if $1 (and optional launcher args) is a real Python 3.
 # Skips Microsoft Store stubs under WindowsApps (Git Bash on Windows).
@@ -139,6 +143,14 @@ while [ $# -gt 0 ]; do
                 exit 1
             fi
             ;;
+        --notes)
+            shift
+            NOTES_FILE="${1:-}"
+            if [ -z "$NOTES_FILE" ] || [ ! -f "$NOTES_FILE" ]; then
+                echo "Missing or unreadable --notes file: ${NOTES_FILE:-<none>}" >&2
+                exit 1
+            fi
+            ;;
         -h|--help)
             # Print leading comment block only (stop before set -e).
             sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'
@@ -218,9 +230,14 @@ TAG_MESSAGE="FlightScnr Pi $NEXT_VERSION"
 if [ -n "$MESSAGE" ]; then
     TAG_MESSAGE="$TAG_MESSAGE — $MESSAGE"
 fi
+if [ -n "$NOTES_FILE" ]; then
+    TAG_MESSAGE="$TAG_MESSAGE"$'\n\n'"$(cat "$NOTES_FILE")"
+fi
 
 git -C "$REPO_ROOT" commit -m "Release $NEXT_VERSION"
-git -C "$REPO_ROOT" tag -a "$NEXT_VERSION" -m "$TAG_MESSAGE"
+# --cleanup=whitespace keeps Markdown "## ..." lines (the default strips
+# lines starting with # as comments).
+git -C "$REPO_ROOT" tag -a --cleanup=whitespace "$NEXT_VERSION" -m "$TAG_MESSAGE"
 
 echo ""
 echo "Created release $NEXT_VERSION"

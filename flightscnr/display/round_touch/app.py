@@ -555,7 +555,12 @@ class RoundTouchDisplay:
                 first = False
                 time.sleep(300.0)
                 continue
-            time.sleep(updater.CHECK_INTERVAL_S)
+            # Usually 8 h; sooner when the update's release notes are missing.
+            try:
+                wait_s = float(updater.seconds_until_next_check())
+            except Exception:
+                wait_s = updater.CHECK_INTERVAL_S
+            time.sleep(max(60.0, min(wait_s, updater.CHECK_INTERVAL_S)))
 
     def _resume_atc_after_boot(self) -> None:
         try:
