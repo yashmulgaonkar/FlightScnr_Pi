@@ -714,22 +714,26 @@ def _local_pass_clock(epoch: float) -> tuple[str, str, str]:
     return tr(f"iss.month.{local.month}"), str(local.day), clock
 
 
-def _pass_lines(fix: iss_feed.ISSFix, now: float) -> tuple[str, str]:
-    """Schedule sentence, then the countdown line. The label is drawn separately."""
+def _pass_lines(fix: iss_feed.ISSFix, now: float) -> tuple[str, str, str]:
+    """Label, schedule sentence, then the countdown line."""
+    label = tr("iss.label.next_pass")
     if not fix.has_fix:
-        return "", "—"
+        return label, "", "—"
     try:
         from utilities import favourite_locations
 
         home_lat, home_lon = favourite_locations.home_coords()
     except Exception:
-        return "", "—"
-    preview = iss_feed.next_pass(home_lat, home_lon, now)
+        return label, "", "—"
+    preview = iss_feed.best_pass(home_lat, home_lon, now)
     if preview is None:
-        return "", tr("iss.pass.none")
+        return label, "", tr("iss.pass.none")
+    if preview.visible is not None:
+        label = tr("iss.label.visible_pass" if preview.visible else "iss.label.hidden_pass")
     elev = f"{preview.max_elev_deg:.0f}"
     if preview.overhead:
         return (
+            label,
             tr("iss.pass.now"),
             tr(
                 "iss.pass.overhead_detail",
@@ -739,6 +743,7 @@ def _pass_lines(fix: iss_feed.ISSFix, now: float) -> tuple[str, str]:
         )
     month, day, clock = _local_pass_clock(now + preview.starts_in_s)
     return (
+        label,
         tr("iss.pass.on_date", month=month, day=day, clock=clock),
         tr(
             "iss.pass.detail",
@@ -883,9 +888,9 @@ def _draw_tracker_hud(surface: pygame.Surface, fix: iss_feed.ISSFix, now: float)
         (theme.CENTER_X + rule_half, rule_y),
         max(1, theme.s(1)),
     )
-    schedule, detail = _pass_lines(fix, now)
+    pass_label, schedule, detail = _pass_lines(fix, now)
     _blit_outlined(
-        surface, label_font, tr("iss.label.next_pass"), (block_cx, int(layout["next_y"])), accent
+        surface, label_font, pass_label, (block_cx, int(layout["next_y"])), accent
     )
     if schedule:
         _draw_centered(surface, pass_font, schedule, int(layout["schedule_y"]), VALUE_WHITE, block_cx)

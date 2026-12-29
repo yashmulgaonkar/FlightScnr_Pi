@@ -29,7 +29,7 @@ import math
 import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 import requests
@@ -273,8 +273,10 @@ def format_speed(kmh: float, units: str) -> tuple[str, str]:
 
 
 def format_pass_wait(seconds: float) -> str:
-    """Countdown to a pass, ``03h 59m``."""
+    """Countdown to a pass, ``03h 59m``, or ``3d 04h`` from two days on."""
     whole = max(0, int(seconds))
+    if whole >= 48 * 3600:
+        return f"{whole // 86400}d {whole % 86400 // 3600:02d}h"
     hours, rem = divmod(whole, 3600)
     minutes = rem // 60
     return f"{hours:02d}h {minutes:02d}m"
@@ -296,6 +298,45 @@ def format_span(seconds: float) -> str:
 # WGS84, for turning positions into latitude, longitude and height.
 _WGS84_A_KM = 6378.137
 _WGS84_E2 = 6.69437999014e-3
+_AU_KM = 149597870.7
+
+
+def _sidereal_angle(moment: float) -> float:
+    """Greenwich mean sidereal time (IAU 1982) in radians."""
+    t = (float(moment) / 86400.0 + 2440587.5 - 2451545.0) / 36525.0
+    gmst_s = (
+        67310.54841
+        + (876600.0 * 3600.0 + 8640184.812866) * t
+        + 0.093104 * t * t
+        - 6.2e-6 * t * t * t
+    )
+    return math.radians((gmst_s / 240.0) % 360.0)
+
+
+def _sun_position(moment: float) -> tuple[float, float, float]:
+    """Earth-fixed position of the Sun in km, good to about 0.01 degrees."""
+    days = float(moment) / 86400.0 + 2440587.5 - 2451545.0
+    anomaly = math.radians(357.528 + 0.9856003 * days)
+    longitude = math.radians(
+        280.460 + 0.9856474 * days + 1.915 * math.sin(anomaly) + 0.020 * math.sin(2 * anomaly)
+    )
+    tilt = math.radians(23.439 - 4.0e-7 * days)
+    x = _AU_KM * math.cos(longitude)
+    y = _AU_KM * math.cos(tilt) * math.sin(longitude)
+    z = _AU_KM * math.sin(tilt) * math.sin(longitude)
+    theta = _sidereal_angle(moment)
+    cos_t, sin_t = math.cos(theta), math.sin(theta)
+    return x * cos_t + y * sin_t, y * cos_t - x * sin_t, z
+
+
+def _in_sunlight(
+    position: tuple[float, float, float], sun: tuple[float, float, float]
+) -> bool:
+    """True unless the Earth stands between this point and the Sun."""
+    along = sum(a * b for a, b in zip(position, sun)) / math.hypot(*sun)
+    if along >= 0.0:
+        return True
+    return sum(a * a for a in position) - along * along > _WGS84_A_KM * _WGS84_A_KM
 
 
 def _ecef_state(
@@ -308,15 +349,8 @@ def _ecef_state(
     error, (x, y, z), (vx, vy, vz) = elements.satrec.sgp4(jd, fraction)
     if error or not math.isfinite(x + y + z):
         return None
-    # Greenwich mean sidereal time (IAU 1982) turns SGP4's frame into Earth's.
-    t = (jd - 2451545.0 + fraction) / 36525.0
-    gmst_s = (
-        67310.54841
-        + (876600.0 * 3600.0 + 8640184.812866) * t
-        + 0.093104 * t * t
-        - 6.2e-6 * t * t * t
-    )
-    theta = math.radians((gmst_s / 240.0) % 360.0)
+    # Sidereal time turns SGP4's frame into Earth's.
+    theta = _sidereal_angle(moment)
     cos_t, sin_t = math.cos(theta), math.sin(theta)
     position = (x * cos_t + y * sin_t, y * cos_t - x * sin_t, z)
     return position, math.sqrt(vx * vx + vy * vy + vz * vz)
@@ -347,6 +381,18 @@ _PASS_HORIZON_S = 18 * 3600.0
 _PASS_STEP_S = 20.0
 _PASS_NONE_RETRY_S = 600.0
 
+# A pass can be seen while the sky is dark and the station is still in sunlight.
+DARK_SUN_ELEV_DEG = -6.0
+_VISIBLE_HORIZON_S = 10 * 86400.0
+# A shorter glimpse is not worth going outside for.
+_VISIBLE_MIN_S = 60.0
+_VISIBLE_NONE_RETRY_S = 3600.0
+# Longer strides that cannot jump over a visible pass: the Sun needs over 20
+# minutes to sink 6 degrees, and the station over 5 to climb from -20 to 10.
+_DAYLIGHT_STEP_S = 300.0
+_FAR_STEP_S = 120.0
+_FAR_ELEV_DEG = -20.0
+
 
 @dataclass(frozen=True)
 class _Pass:
@@ -371,6 +417,8 @@ class PassPreview:
     max_elev_deg: float
     azimuth_deg: float
     overhead: bool
+    # None until the search for visible passes has finished.
+    visible: bool | None = None
 
 
 def _observer(lat: float, lon: float):
@@ -400,45 +448,77 @@ def compass_point(degrees: float) -> str:
 
 
 def _predict_pass(
-    elements: Elements, obs_lat: float, obs_lon: float, moment: float
+    elements: Elements,
+    obs_lat: float,
+    obs_lon: float,
+    moment: float,
+    *,
+    visible: bool = False,
 ) -> _Pass | None:
-    """First pass at or after ``moment``, or None within the search horizon."""
+    """First pass at or after ``moment``, or None within the search horizon.
+
+    With ``visible``, only the part that can be seen counts: its start, end,
+    direction and highest point are those of the visible part.
+    """
     look = _observer(obs_lat, obs_lon)
 
     def sample(at: float) -> tuple[float, float]:
         state = _ecef_state(elements, at)
         return (0.0, -90.0) if state is None else look(state[0])
 
+    def check(at: float) -> tuple[bool, float]:
+        """Whether the pass is on at ``at``, and how far it is safe to step."""
+        if not visible:
+            return sample(at)[1] >= PASS_ELEV_DEG, _PASS_STEP_S
+        sun = _sun_position(at)
+        sun_elev = look(sun)[1]
+        if sun_elev > DARK_SUN_ELEV_DEG:
+            return False, _DAYLIGHT_STEP_S if sun_elev > 0.0 else _PASS_STEP_S
+        state = _ecef_state(elements, at)
+        if state is None:
+            return False, _PASS_STEP_S
+        elev = look(state[0])[1]
+        if elev < PASS_ELEV_DEG:
+            return False, _FAR_STEP_S if elev < _FAR_ELEV_DEG else _PASS_STEP_S
+        return _in_sunlight(state[0], sun), _PASS_STEP_S
+
     def crossing(before: float, after: float, rising: bool) -> float:
-        """When the station crosses the pass elevation between two samples."""
+        """When the pass begins or ends between two samples."""
         for _ in range(8):
             middle = (before + after) / 2.0
-            if (sample(middle)[1] >= PASS_ELEV_DEG) == rising:
+            if check(middle)[0] == rising:
                 after = middle
             else:
                 before = middle
         return after
 
-    limit = moment + _PASS_HORIZON_S
-    start = at = moment
-    if sample(at)[1] < PASS_ELEV_DEG:
-        while True:
-            at += _PASS_STEP_S
+    limit = moment + (_VISIBLE_HORIZON_S if visible else _PASS_HORIZON_S)
+    at = previous = moment
+    steps = 0
+    while True:
+        on, step = check(at)
+        if not on:
+            previous = at
+            at += step
             if at > limit:
                 return None
-            if sample(at)[1] >= PASS_ELEV_DEG:
-                break
-        start = crossing(at - _PASS_STEP_S, at, True)
+            steps += 1
+            if visible and steps % 100 == 0:
+                # This runs beside the draw loop; let it have the interpreter.
+                time.sleep(0.002)
+            continue
 
-    peak_at, peak = start, sample(start)[1]
-    while True:
-        elev = sample(at)[1]
-        if elev < PASS_ELEV_DEG:
+        start = crossing(previous, at, True) if at > previous else at
+        peak_at, peak = start, sample(start)[1]
+        while check(at)[0]:
+            elev = sample(at)[1]
+            if elev > peak:
+                peak_at, peak = at, elev
+            at += _PASS_STEP_S
+        end = crossing(at - _PASS_STEP_S, at, False)
+        if not visible or end - start >= _VISIBLE_MIN_S:
             break
-        if elev > peak:
-            peak_at, peak = at, elev
-        at += _PASS_STEP_S
-    end = crossing(at - _PASS_STEP_S, at, False)
+        previous = at
 
     # A high pass climbs many degrees between samples; close in on the top.
     low, high = max(start, peak_at - _PASS_STEP_S), min(end, peak_at + _PASS_STEP_S)
@@ -453,6 +533,17 @@ def _predict_pass(
         end=end,
         max_elev_deg=max(peak, sample((low + high) / 2.0)[1]),
         azimuth_deg=sample(start)[0],
+    )
+
+
+def _preview(found: _Pass, moment: float, visible: bool | None = None) -> PassPreview:
+    return PassPreview(
+        starts_in_s=max(0.0, found.start - moment),
+        length_s=found.end - max(moment, found.start),
+        max_elev_deg=found.max_elev_deg,
+        azimuth_deg=found.azimuth_deg,
+        overhead=moment >= found.start,
+        visible=visible,
     )
 
 
@@ -480,14 +571,96 @@ def next_pass(obs_lat: float, obs_lon: float, now: float | None = None) -> PassP
         _pass_cache = (observer, elements, moment, found)
     if found is None:
         return None
-    overhead = moment >= found.start
-    return PassPreview(
-        starts_in_s=max(0.0, found.start - moment),
-        length_s=found.end - max(moment, found.start),
-        max_elev_deg=found.max_elev_deg,
-        azimuth_deg=found.azimuth_deg,
-        overhead=overhead,
-    )
+    return _preview(found, moment)
+
+
+@dataclass(frozen=True)
+class _VisibleSearch:
+    """A finished search for a visible pass. ``found`` is None if there is none."""
+
+    observer: tuple[float, float]
+    elements: Elements
+    searched_at: float
+    found: _Pass | None
+
+
+# The visible search looks days ahead, so it stays off the draw thread.
+_visible_lock = threading.Lock()
+_visible_done: _VisibleSearch | None = None
+_visible_busy = False
+_visible_gen = 0
+
+
+def _search_visible(
+    observer: tuple[float, float], elements: Elements, moment: float, gen: int
+) -> None:
+    global _visible_done, _visible_busy
+    found = None
+    try:
+        found = _predict_pass(elements, observer[0], observer[1], moment, visible=True)
+    except Exception:
+        logger.warning("ISS visible pass search failed", exc_info=True)
+    with _visible_lock:
+        if gen == _visible_gen:
+            _visible_done = _VisibleSearch(observer, elements, moment, found)
+            _visible_busy = False
+
+
+def _visible_search(
+    observer: tuple[float, float], elements: Elements, moment: float
+) -> _VisibleSearch | None:
+    """The latest search that still applies, or None until one has finished.
+
+    Starts a new search in the background when one is due. The old answer
+    stays in use meanwhile, so new elements do not make the screen flicker.
+    """
+    global _visible_busy
+    with _visible_lock:
+        done = _visible_done
+        if done is not None and (
+            done.observer != observer
+            or moment < done.searched_at
+            or (done.found is not None and moment >= done.found.end)
+        ):
+            done = None
+        due = (
+            done is None
+            or done.elements is not elements
+            or (done.found is None and moment - done.searched_at >= _VISIBLE_NONE_RETRY_S)
+        )
+        if not due or _visible_busy:
+            return done
+        _visible_busy = True
+        gen = _visible_gen
+    threading.Thread(
+        target=_search_visible,
+        args=(observer, elements, moment, gen),
+        name="iss-visible-pass",
+        daemon=True,
+    ).start()
+    return done
+
+
+def best_pass(obs_lat: float, obs_lon: float, now: float | None = None) -> PassPreview | None:
+    """The pass to show: the next visible one, else the next of any kind.
+
+    A station that is overhead right now comes first even if it cannot be
+    seen, unless the visible part of that same pass is on or still to come.
+    """
+    moment = time.time() if now is None else float(now)
+    elements = _usable_elements(moment)
+    if elements is None:
+        return None
+    observer = (round(float(obs_lat), 3), round(float(obs_lon), 3))
+    search = _visible_search(observer, elements, moment)
+    upcoming = next_pass(obs_lat, obs_lon, moment)
+    if search is None:
+        return upcoming
+    if search.found is not None:
+        seen = _preview(search.found, moment, True)
+        if upcoming is None or not upcoming.overhead or seen.starts_in_s < upcoming.length_s:
+            return seen
+    return None if upcoming is None else replace(upcoming, visible=False)
 
 
 def ground_track(
@@ -889,9 +1062,13 @@ def stop() -> None:
 
 def reset_for_tests() -> None:
     """Stop any fetch and drop cached elements. Tests only."""
-    global _elements, _crew, _pass_cache
+    global _elements, _crew, _pass_cache, _visible_done, _visible_busy, _visible_gen
     stop()
     _pass_cache = None
+    with _visible_lock:
+        _visible_done = None
+        _visible_busy = False
+        _visible_gen += 1
     with _state_lock:
         _elements = None
         _crew = None
