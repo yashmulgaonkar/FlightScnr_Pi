@@ -52,6 +52,15 @@ USER_AGENT = (
 MAX_ZOOM = 7
 TILE_SIZE = 512
 COLOR_SCHEME = 2
+# Colour scheme 0 ("Black and White") encodes the radar reading itself as
+# the grey level (see precip_palette). RainViewer ignores it and sends
+# colours, which _soften detects.
+RAW_COLOR_SCHEME = 0
+# Bump when the on-device rendering changes so cached overlays rebuild.
+RENDER_VERSION = 3
+# OPTIONS is "{smooth}_{snow}". Keep the server's smoothing off: LibreWXR's
+# smoothed tiles carry near-black partial-alpha edge pixels (dark rims),
+# and _soften below interpolates the raw data on the device instead.
 OPTIONS = "0_0"
 
 EARTH_RADIUS_M = 6378137.0
@@ -81,6 +90,8 @@ PROVIDERS: tuple[dict[str, Any], ...] = (
         "metadata_url": "https://api.librewxr.net/public/weather-maps.json",
         "attribution": "© LibreWXR",
         "tile_mode": "slippy",
+        # Raw readings (scheme 0): the device interpolates and colours them.
+        "color_scheme": RAW_COLOR_SCHEME,
     },
     {
         "id": "rainviewer",
@@ -266,7 +277,7 @@ def _cache_path_for_key(key: tuple) -> str:
     lat, lon, scale_idx, frame_time, provider_id = key
     return os.path.join(
         CACHE_DIR,
-        f"precip_{provider_id}_{lat}_{lon}_{scale_idx}_{frame_time}.png",
+        f"precip_{provider_id}_r{RENDER_VERSION}_{lat}_{lon}_{scale_idx}_{frame_time}.png",
     )
 
 
@@ -331,7 +342,7 @@ def _apply_circle_mask(surface: pygame.Surface) -> pygame.Surface:
     masked = pygame.Surface((w, h), pygame.SRCALPHA)
     masked.blit(surface, (0, 0))
     mask = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.circle(mask, (255, 255, 255, 255), (cx, cy), radius)
+    aa_draw.circle(mask, (255, 255, 255, 255), (cx, cy), radius)
     masked.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     return masked
 
@@ -345,6 +356,291 @@ def _with_alpha(surface: pygame.Surface, alpha: int) -> pygame.Surface:
     arr_a = pygame.surfarray.pixels_alpha(out)
     arr_a[:] = (arr_a.astype("uint16") * alpha // 255).astype("uint8")
     del arr_a
+    return out
+
+
+# On-device interpolation: the rain raster is ~0.5 km/px, and the radar
+# behind it is often coarser still (LibreWXR's Canadian data arrives as
+# ~6 px blocks), so short ranges show the cells as staircases. _soften
+# measures the real cell size, smooths and resamples the data to a higher
+# resolution (bicubic, with empty pixels filled from their neighbours so
+# rain never blends into the black around it), then re-sharpens the
+# rain / no-rain boundary so it reads as a crisp curved contour. For raw
+# tiles (colour scheme 0, one radar reading per pixel) it interpolates
+# the readings themselves and colours them with the Universal Blue table,
+# so intensity bands become smooth contours too. Runs once per overlay
+# build on a worker thread, never per frame.
+SOFTEN_MAX_UPSCALE = 4
+SOFTEN_MAX_SIDE = 768
+SOFTEN_EDGE_PX = 1.5       # width of the rebuilt edge, in output pixels
+SOFTEN_MAX_CELL = 12       # largest radar cell size we smooth across (px)
+SOFTEN_HALO_SRC = 3        # light-rain halo reach, in source pixels
+SOFTEN_HALO_GAIN = 2.0     # how fast the halo reaches full light rain
+# Readings the halo spans: just above Universal Blue's first visible
+# colour (22, faint beige) up to the lowest LibreWXR sends (42).
+_HALO_LO = 21.0
+_HALO_HI = 42.0
+# Below this on-screen block size the staircases aren't visible; skip the
+# cost (raw tiles are always processed: they need colouring).
+SOFTEN_MIN_MAG = 1.5
+
+
+def _tap3(arr, axis: int, w0: float, w1: float):
+    """Symmetric 3-tap filter ``[w0 w1 w0]`` along ``axis`` (edge-padded)."""
+    import numpy as np
+
+    pad = [(0, 0)] * arr.ndim
+    pad[axis] = (1, 1)
+    q = np.pad(arr, pad, mode="edge")
+    sl = [slice(None)] * arr.ndim
+
+    def part(start, stop):
+        sl[axis] = slice(start, stop)
+        return q[tuple(sl)]
+
+    out = part(1, -1) * w1
+    out += (part(0, -2) + part(2, None)) * w0
+    return out
+
+
+def _box_blur(arr, radius: int, axis: int):
+    """Box blur of ``radius`` px along ``axis`` (edge-padded)."""
+    import numpy as np
+
+    k = 2 * radius + 1
+    pad = [(0, 0)] * arr.ndim
+    pad[axis] = (radius + 1, radius)
+    c = np.cumsum(np.pad(arr, pad, mode="edge"), axis=axis, dtype=np.float32)
+    hi = [slice(None)] * arr.ndim
+    lo = [slice(None)] * arr.ndim
+    hi[axis] = slice(k, None)
+    lo[axis] = slice(0, -k)
+    out = c[tuple(hi)]
+    out -= c[tuple(lo)]
+    out *= 1.0 / k
+    return out
+
+
+def _cell_size(field, m) -> float:
+    """Estimate the radar cell size (px) from runs of identical values.
+
+    ``field`` holds one integer per pixel (raw reading, or packed RGB) and
+    ``m`` marks rain. Runs of equal values inside rain are at least one
+    cell long; their lower quartile is a robust cell size.
+    """
+    import numpy as np
+
+    f = np.where(m, field.astype(np.int64), -1)
+    runs = []
+    for arr in (f[:, ::4], f[::4, :].T):
+        seq = np.pad(arr, ((1, 1), (0, 0)), constant_values=-2).T.ravel()
+        b = np.flatnonzero(np.diff(seq) != 0) + 1
+        if b.size < 2:
+            continue
+        lengths = np.diff(b)
+        rain = seq[b[:-1]] >= 0
+        runs.append(lengths[rain])
+    if not runs:
+        return 1.0
+    allr = np.concatenate(runs)
+    if allr.size < 20:
+        return 1.0
+    return float(min(SOFTEN_MAX_CELL, max(1.0, np.percentile(allr, 25))))
+
+
+def _cubic_resample(arr, n_out: int, axis: int):
+    """Catmull-Rom resample ``arr`` to ``n_out`` samples along ``axis``.
+
+    Outside the raster counts as empty (zero), so rain coverage fades out
+    at the crop border too.
+    """
+    import numpy as np
+
+    a = np.moveaxis(arr, axis, 0)
+    n = a.shape[0]
+    a = np.pad(a, [(2, 2)] + [(0, 0)] * (a.ndim - 1))
+    x = (np.arange(n_out, dtype=np.float32) + 0.5) * (n / float(n_out)) - 0.5
+    i0 = np.floor(x).astype(np.int64)
+    t = (x - i0).astype(np.float32)
+    t2 = t * t
+    t3 = t2 * t
+    weights = (
+        -0.5 * t3 + t2 - 0.5 * t,
+        1.5 * t3 - 2.5 * t2 + 1.0,
+        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+        0.5 * t3 - 0.5 * t2,
+    )
+    shape = (n_out,) + (1,) * (a.ndim - 1)
+    out = None
+    for tap, w in enumerate(weights):
+        term = a[i0 + tap + 1] * w.reshape(shape)  # +2 pad, -1 tap offset
+        out = term if out is None else out + term
+    return np.moveaxis(out, 0, axis)
+
+
+def _is_raw_tile(rgb, m) -> bool:
+    """True when every rain pixel is grey (a colour-scheme-0 raw tile)."""
+    if not m.any():
+        return True
+    px = rgb[m]
+    return bool((px[:, 0] == px[:, 1]).all() and (px[:, 1] == px[:, 2]).all())
+
+
+_palette = None
+
+
+def _palette_table():
+    global _palette
+    if _palette is None:
+        from display.round_touch import precip_palette
+
+        _palette = precip_palette.rgba_table()
+    return _palette
+
+
+def _render_raw(field, m, cell: float, size: tuple[int, int]) -> pygame.Surface:
+    """Interpolate raw radar readings and colour them with Universal Blue.
+
+    Empty pixels count as "no echo" (reading 0), and the readings are
+    interpolated straight across the rain edge: the field then falls off
+    through the light-rain values, whose table colours are a translucent
+    beige, so every cell gets the same soft halo a radar viewer draws, and
+    intensity bands become smooth contours. Smoothing is one box pass the
+    width of a radar cell, which turns blocks into ramps but keeps each
+    cell's centre (and so the yellow/red cores) at its real reading.
+    """
+    import numpy as np
+
+    up_w, up_h = size
+    v0 = np.where(m, field, 0).astype(np.float32)
+    if cell >= 1.5:
+        r = max(1, int(round(cell / 2.0)))
+        v = _box_blur(_box_blur(v0, r, 0), r, 1)
+    else:
+        v = _tap3(_tap3(v0, 0, 0.25, 0.5), 1, 0.25, 0.5)
+    # Halo: LibreWXR sends nothing below ~10 dBZ (reading 42), so on its
+    # own the edge drops to "no echo" within one cell. Map how much rain is
+    # nearby (a wide blur of the coverage) onto the light-rain readings
+    # (HALO_LO..HALO_HI, Universal Blue's translucent beige) and max it in,
+    # so it only shows outside the rain: a soft halo like a radar viewer's.
+    hr = max(2, int(round(SOFTEN_HALO_SRC + cell / 2.0)))
+    near = m.astype(np.float32)
+    for _ in range(2):
+        near = _box_blur(_box_blur(near, hr, 0), hr, 1)
+    ramp = np.clip(near * SOFTEN_HALO_GAIN, 0.0, 1.0)
+    halo = np.where(
+        ramp > 0.02, _HALO_LO + (_HALO_HI - _HALO_LO) * ramp, 0.0
+    ).astype(np.float32)
+    v = np.maximum(v, halo)
+    if (up_w, up_h) != v.shape:
+        v = _cubic_resample(v, up_w, 0)
+        v = _cubic_resample(v, up_h, 1)
+    # Rounding (not blending table rows) keeps every colour a real
+    # Universal Blue colour; the bands still follow the smooth field.
+    idx = np.clip(np.rint(v), 0, 127).astype(np.int64)
+    rgba = _palette_table()[idx]
+    out = pygame.Surface((up_w, up_h), pygame.SRCALPHA)
+    pygame.surfarray.blit_array(out, np.ascontiguousarray(rgba[..., :3].astype(np.uint8)))
+    pa = pygame.surfarray.pixels_alpha(out)
+    pa[:] = rgba[..., 3].astype(np.uint8)
+    del pa
+    return out
+
+
+def _soften(
+    surface: pygame.Surface, target_side: int, *, raw: bool = False
+) -> pygame.Surface:
+    """Return a higher-resolution, interpolated copy of a rain raster.
+
+    ``target_side`` is roughly how many screen pixels the raster's width
+    will end up covering; the upsample factor follows from it. ``raw``
+    says the tile was requested as colour scheme 0 (radar readings as grey
+    levels); if the server sent colours anyway it is treated as colour.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return surface
+    w, h = surface.get_size()
+    if w < 2 or h < 2:
+        return surface
+    src = surface if surface.get_bitsize() == 32 else surface.convert_alpha()
+    rgb = pygame.surfarray.array3d(src)                     # (w, h, 3) uint8
+    a8 = pygame.surfarray.array_alpha(src)
+    m_bool = a8 > 0
+    raw = raw and _is_raw_tile(rgb, m_bool)
+    if not m_bool.any():
+        return surface if not raw else pygame.Surface((w, h), pygame.SRCALPHA)
+
+    if raw:
+        g = rgb[..., 0].astype(np.int64)
+        field = np.where(g >= 128, g - 128, g)               # drop snow flag
+    else:
+        field = (rgb[..., 0].astype(np.int64) << 16) | (
+            rgb[..., 1].astype(np.int64) << 8) | rgb[..., 2]
+    cell = _cell_size(field, m_bool)
+
+    mag = target_side / float(w)
+    if not raw and (cell * mag < SOFTEN_MIN_MAG or mag < 1.0):
+        return surface
+    k = min(float(SOFTEN_MAX_UPSCALE), mag, SOFTEN_MAX_SIDE / float(max(w, h)))
+    k = max(1.0, k)
+    if not raw and k < 1.5 and cell < 1.5:
+        return surface
+    up_w, up_h = int(round(w * k)), int(round(h * k))
+    if raw:
+        return _render_raw(field, m_bool, cell, (up_w, up_h))
+
+    m = m_bool.astype(np.float32)
+    vals = np.concatenate(
+        [rgb.astype(np.float32), (a8.astype(np.float32) / 255.0)[..., None]],
+        axis=2,
+    )
+    # Empty pixels next to rain take the nearby rain value (at source
+    # resolution, so it's cheap): smoothing and interpolation then never
+    # blend rain with the empty pixels around it (dark rims, faded edges).
+    fill = vals * m[..., None]
+    wsum = m.copy()
+    known = m_bool.copy()
+    for _ in range(int(np.ceil(cell)) + 2):
+        f = _tap3(_tap3(fill, 0, 1.0, 1.0), 1, 1.0, 1.0)
+        wt = _tap3(_tap3(wsum, 0, 1.0, 1.0), 1, 1.0, 1.0)
+        grow = (~known) & (wt > 1e-6)
+        if not grow.any():
+            break
+        fill[grow] = f[grow] / wt[grow][:, None]
+        wsum[grow] = 1.0
+        known |= grow
+    px = np.concatenate([fill, m[..., None]], axis=2)       # values + cov
+
+    # Smooth across one radar cell (two box passes ~ a tent filter), so
+    # blocks become gradients; single-pixel data just gets its corners
+    # rounded with a [1 2 1] pass. Then interpolate up.
+    if cell >= 1.5:
+        r = max(1, int(round(cell / 2.0)))
+        for axis in (0, 1):
+            px = _box_blur(_box_blur(px, r, axis), r, axis)
+    else:
+        px = _tap3(_tap3(px, 0, 0.25, 0.5), 1, 0.25, 0.5)
+    if (up_w, up_h) != (w, h):
+        px = _cubic_resample(px, up_w, 0)
+        px = _cubic_resample(px, up_h, 1)
+
+    cov = np.clip(px[..., -1], 0.0, 1.0)
+    # Re-sharpen coverage around its 50% contour: the interpolated edge
+    # (about one cell, cell * k px wide) becomes a SOFTEN_EDGE_PX curve.
+    gain = max(1.0, cell * k / SOFTEN_EDGE_PX)
+    edge = np.clip((cov - 0.5) * gain + 0.5, 0.0, 1.0)
+
+    out_rgb = np.clip(px[..., :3], 0, 255).astype(np.uint8)
+    opacity = np.clip(px[..., 3], 0.0, 1.0)
+    cover = edge * opacity
+
+    out = pygame.Surface((up_w, up_h), pygame.SRCALPHA)
+    pygame.surfarray.blit_array(out, np.ascontiguousarray(out_rgb))
+    pa = pygame.surfarray.pixels_alpha(out)
+    pa[:] = (cover * 255.0 + 0.5).astype(np.uint8)
+    del pa
     return out
 
 
@@ -364,7 +660,8 @@ def _slippy_tile_range(
 
 
 def _fetch_slippy_composite(
-    host: str, path: str, home_lat: float, home_lon: float, zoom: int
+    host: str, path: str, home_lat: float, home_lon: float, zoom: int,
+    scheme: int = COLOR_SCHEME,
 ) -> pygame.Surface | None:
     """Composite XYZ tiles into a TILE_SIZE canvas centered on home."""
     x0, x1, y0, y1, left, top = _slippy_tile_range(home_lat, home_lon, zoom)
@@ -381,7 +678,7 @@ def _fetch_slippy_composite(
         for ty in range(y0, y1 + 1):
             url = (
                 f"{host}{path}/{TILE_SIZE}/{zoom}/"
-                f"{tx}/{ty}/{COLOR_SCHEME}/{OPTIONS}.png"
+                f"{tx}/{ty}/{scheme}/{OPTIONS}.png"
             )
             try:
                 resp = _http_get(url)
@@ -398,12 +695,13 @@ def _fetch_slippy_composite(
 
 
 def _fetch_maps_tile(
-    host: str, path: str, home_lat: float, home_lon: float, zoom: int
+    host: str, path: str, home_lat: float, home_lon: float, zoom: int,
+    scheme: int = COLOR_SCHEME,
 ) -> pygame.Surface | None:
     """RainViewer centered lat/lon widget tile (one PNG)."""
     url = (
         f"{host}{path}/{TILE_SIZE}/{zoom}/"
-        f"{home_lat:.5f}/{home_lon:.5f}/{COLOR_SCHEME}/{OPTIONS}.png"
+        f"{home_lat:.5f}/{home_lon:.5f}/{scheme}/{OPTIONS}.png"
     )
     try:
         resp = _http_get(url)
@@ -433,12 +731,12 @@ def _build_overlay(
     outer_km = scale.bands()[scale_index]["label_km"]
     px_per_km = theme.GRID_OUTER_RADIUS / outer_km
     zoom = MAX_ZOOM
-
+    scheme = int(provider.get("color_scheme", COLOR_SCHEME))
     tile_mode = str(provider.get("tile_mode") or "maps")
     if tile_mode == "slippy":
-        tile = _fetch_slippy_composite(host, path, home_lat, home_lon, zoom)
+        tile = _fetch_slippy_composite(host, path, home_lat, home_lon, zoom, scheme)
     else:
-        tile = _fetch_maps_tile(host, path, home_lat, home_lon, zoom)
+        tile = _fetch_maps_tile(host, path, home_lat, home_lon, zoom, scheme)
     if tile is None:
         return None
 
@@ -455,7 +753,10 @@ def _build_overlay(
     half = crop_px // 2
     rect = pygame.Rect(cx - half, cy - half, crop_px, crop_px)
     rect = rect.clip(tile.get_rect())
-    cropped = tile.subsurface(rect).copy()
+    cropped = _soften(
+        tile.subsurface(rect).copy(), diameter_px,
+        raw=scheme == RAW_COLOR_SCHEME,
+    )
 
     scaled = pygame.transform.smoothscale(cropped, (diameter_px, diameter_px))
     scaled = _apply_circle_mask(scaled)
@@ -497,7 +798,7 @@ def _prune_old_cache(keep_frame: int, provider_id: str) -> None:
         names = os.listdir(CACHE_DIR)
     except OSError:
         return
-    prefix = f"precip_{provider_id}_"
+    prefix = f"precip_{provider_id}_r{RENDER_VERSION}_"
     for name in names:
         if not name.startswith("precip_") or not name.endswith(".png"):
             continue
@@ -849,11 +1150,12 @@ def _build_follow_overlay(
     blit can pan a visible ``radius_km`` window under the plane each frame.
     """
     zoom = MAX_ZOOM
+    scheme = int(provider.get("color_scheme", COLOR_SCHEME))
     tile_mode = str(provider.get("tile_mode") or "maps")
     if tile_mode == "slippy":
-        tile = _fetch_slippy_composite(host, path, lat, lon, zoom)
+        tile = _fetch_slippy_composite(host, path, lat, lon, zoom, scheme)
     else:
-        tile = _fetch_maps_tile(host, path, lat, lon, zoom)
+        tile = _fetch_maps_tile(host, path, lat, lon, zoom, scheme)
     if tile is None:
         return None
 
@@ -871,6 +1173,12 @@ def _build_follow_overlay(
     if rect.w <= 0 or rect.h <= 0:
         return None
     cropped = tile.subsurface(rect).copy()
+    # Bounds are geographic and the crop maths reads the raster's own size,
+    # so the upsampled raster pans exactly like the original.
+    cropped = _soften(
+        cropped, int(theme.VISIBLE_RADIUS * 2 * _FOLLOW_OVERSCAN),
+        raw=scheme == RAW_COLOR_SCHEME,
+    )
     raster = _with_alpha(cropped, OVERLAY_ALPHA)
     bounds = _follow_bounds_for_center(lat, lon, overscan_radius_km)
     return {
@@ -1081,7 +1389,7 @@ def blit_follow_overlay(
     except pygame.error:
         scaled = pygame.transform.scale(window, (side, side))
     mask = pygame.Surface((side, side), pygame.SRCALPHA)
-    pygame.draw.circle(
+    aa_draw.circle(
         mask, (255, 255, 255, 255), (side // 2, side // 2), side // 2
     )
     clipped = scaled.copy()
