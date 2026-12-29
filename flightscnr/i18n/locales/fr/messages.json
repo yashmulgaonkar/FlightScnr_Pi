@@ -1118,7 +1118,7 @@
   "iss.label.coordinates": "GPS COORDINATES",
   "iss.label.alt": "ALT",
   "iss.label.vel": "VEL",
-  "iss.label.last": "UPDATED",
+  "iss.label.last": "GP AGE",
   "iss.no_link": "NO LINK",
   "iss.near_city": "nr {name}",
   "iss.crew.title": "IN SPACE",

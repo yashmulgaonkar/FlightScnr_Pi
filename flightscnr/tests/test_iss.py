@@ -12,12 +12,14 @@
 from __future__ import annotations
 
 import inspect
+import json
 import math
 import os
 import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 os.environ.setdefault("FLIGHTSCNR_DATA_DIR", tempfile.mkdtemp(prefix="flightscnr-iss-"))
@@ -26,33 +28,30 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pygame  # noqa: E402
+import requests  # noqa: E402
 
 pygame.init()
 pygame.display.set_mode((1, 1))
 
 from display.round_touch import theme  # noqa: E402
 from display.round_touch.screens import iss as iss_screen  # noqa: E402
+from utilities import iss as iss_feed  # noqa: E402
 from utilities.iss import (  # noqa: E402
-    ISS_ORBITAL_PERIOD_S,
-    MAX_EXTRAPOLATION_S,
     NO_LINK_AGE_S,
     CrewMember,
     CrewSnapshot,
-    PositionSample,
-    Track,
     format_age,
     ground_track,
+    inject_elements_for_tests,
     inject_crew_for_tests,
-    inject_fix_for_tests,
     is_no_link,
     parse_crew,
-    orbit_ground_track,
-    parse_position,
+    parse_elements,
+    snapshot,
     project_orthographic,
     over_text,
     region_key,
     compass_point,
-    elevation_deg,
     format_altitude,
     format_coordinates,
     format_pass_wait,
@@ -64,39 +63,93 @@ from utilities.iss import (  # noqa: E402
 )
 
 
+# The two services' answers on 2026-12-29, about a day apart in epoch.
+CELESTRAK_PAYLOAD = [
+    {
+        "OBJECT_NAME": "ISS (ZARYA)",
+        "OBJECT_ID": "1998-067A",
+        "EPOCH": "2026-12-28T16:02:23.882208",
+        "MEAN_MOTION": 15.50035822,
+        "ECCENTRICITY": 0.0006473,
+        "INCLINATION": 51.6325,
+        "RA_OF_ASC_NODE": 57.4853,
+        "ARG_OF_PERICENTER": 177.575,
+        "MEAN_ANOMALY": 182.5272,
+        "EPHEMERIS_TYPE": 0,
+        "CLASSIFICATION_TYPE": "U",
+        "NORAD_CAT_ID": 25544,
+        "ELEMENT_SET_NO": 999,
+        "REV_AT_EPOCH": 60190,
+        "BSTAR": 0.00012486386,
+        "MEAN_MOTION_DOT": 6.687e-5,
+        "MEAN_MOTION_DDOT": 0,
+    }
+]
+WHERETHEISS_PAYLOAD = {
+    "requested_timestamp": 1798526300,
+    "tle_timestamp": 1798384617,
+    "id": "25544",
+    "name": "iss",
+    "header": "ISS (ZARYA)",
+    "line1": "1 25544U 98067A   26361.63677579  .00005241  00000+0  99677-4 0  9991",
+    "line2": "2 25544  51.6323  62.5970 0006518 173.8499 186.2571 15.50019224601749",
+}
+
+
+def elements_over(lat: float, lon: float, now: float) -> iss_feed.Elements:
+    """Elements for a northbound ISS-like orbit over a ground point at ``now``."""
+    record = dict(CELESTRAK_PAYLOAD[0])
+    record.update(
+        EPOCH=datetime.fromtimestamp(now, timezone.utc).isoformat(),
+        ECCENTRICITY=0.0001,
+        INCLINATION=max(51.6, abs(lat) + 1.0),
+        ARG_OF_PERICENTER=0.0,
+    )
+    node, anomaly = 0.0, math.degrees(
+        math.asin(math.sin(math.radians(lat)) / math.sin(math.radians(record["INCLINATION"])))
+    )
+    # SGP4's periodic terms move the point slightly, so steer onto it.
+    for _ in range(60):
+        record.update(RA_OF_ASC_NODE=node % 360.0, MEAN_ANOMALY=anomaly % 360.0)
+        elements = parse_elements([record])
+        at_lat, at_lon, _height = iss_feed._geodetic(iss_feed._ecef_state(elements, now)[0])
+        anomaly += 0.8 * (lat - at_lat)
+        node += wrap_lon(lon - at_lon)
+    assert abs(lat - at_lat) < 1e-3 and abs(wrap_lon(lon - at_lon)) < 1e-3
+    return elements
+
+
+def inject_fix_for_tests(lat: float, lon: float, now: float) -> None:
+    inject_elements_for_tests(elements_over(lat, lon, now))
+
+
 class TestParsers(unittest.TestCase):
-    def test_wheretheiss_payload(self):
-        sample = parse_position(
-            {
-                "latitude": 10.5,
-                "longitude": -20.25,
-                "altitude": 420.4,
-                "velocity": 27500.0,
-                "timestamp": 1_700_000_000,
-            }
-        )
-        self.assertAlmostEqual(sample.latitude, 10.5)
-        self.assertAlmostEqual(sample.longitude, -20.25)
-        self.assertAlmostEqual(sample.altitude_km, 420.4)
-        self.assertAlmostEqual(sample.velocity_kmh, 27500.0)
+    def test_both_services_parse_and_agree(self):
+        omm = parse_elements(CELESTRAK_PAYLOAD)
+        tle = parse_elements(WHERETHEISS_PAYLOAD)
+        self.assertAlmostEqual(tle.epoch, 1798384617, delta=1.0)
+        self.assertGreater(omm.epoch, tle.epoch)
+        ours = iss_feed._ecef_state(omm, omm.epoch)[0]
+        theirs = iss_feed._ecef_state(tle, omm.epoch)[0]
+        self.assertLess(math.dist(ours, theirs), 10.0)
 
-    def test_open_notify_payload_has_no_altitude(self):
-        sample = parse_position(
-            {
-                "iss_position": {"latitude": "1.5", "longitude": "2.5"},
-                "timestamp": 10,
-            }
-        )
-        self.assertAlmostEqual(sample.latitude, 1.5)
-        self.assertAlmostEqual(sample.longitude, 2.5)
-        self.assertIsNone(sample.altitude_km)
-        self.assertIsNone(sample.velocity_kmh)
+    def test_position_matches_an_independent_live_reading(self):
+        # wheretheiss.at's own answer for this second, from its older elements.
+        inject_elements_for_tests(parse_elements(CELESTRAK_PAYLOAD))
+        fix = snapshot(1798526480)
+        self.assertAlmostEqual(fix.latitude, 9.1447, delta=0.05)
+        self.assertAlmostEqual(fix.longitude, 29.1035, delta=0.05)
+        self.assertAlmostEqual(fix.altitude_km, 412.296, delta=1.0)
+        self.assertAlmostEqual(fix.velocity_kmh, 27604.9, delta=5.0)
 
-    def test_malformed_position_is_rejected(self):
-        with self.assertRaises(ValueError):
-            parse_position({"nope": 1})
-        with self.assertRaises(ValueError):
-            parse_position([])
+    def test_malformed_elements_are_rejected(self):
+        other = dict(CELESTRAK_PAYLOAD[0], NORAD_CAT_ID=48274)
+        wild = dict(CELESTRAK_PAYLOAD[0], MEAN_MOTION=1.0)
+        line1 = WHERETHEISS_PAYLOAD["line1"].replace("26361", "26362")
+        bad_sum = dict(WHERETHEISS_PAYLOAD, line1=line1)
+        for payload in ([], {}, "No GP data found", {"nope": 1}, [other], [wild], bad_sum):
+            with self.assertRaises(ValueError):
+                parse_elements(payload)
 
     def test_crew_groups_by_the_payload_order(self):
         crew = parse_crew(
@@ -237,16 +290,15 @@ class TestParsers(unittest.TestCase):
         self.assertNotEqual(format_speed(27600.0, "kts")[0], "27600")
 
     def test_overhead_pass_is_reported_for_the_observer(self):
-        inject_fix_for_tests(PositionSample(0.0, 0.0, 420.0, 27500.0, 0.0), 0.0)
-        self.assertGreater(elevation_deg(0.0, 0.0, 0.0, 0.0, 420.0), 80.0)
+        inject_fix_for_tests(0.0, 0.0, 0.0)
         preview = next_pass(0.0, 0.0, 0.0)
         self.assertIsNotNone(preview)
         self.assertTrue(preview.overhead)
-        self.assertGreater(preview.max_elev_deg, 10.0)
+        self.assertGreater(preview.max_elev_deg, 80.0)
         self.assertIn(compass_point(preview.azimuth_deg), ("N", "NE", "E", "SE", "S", "SW", "W", "NW"))
 
     def test_a_distant_home_still_gets_a_later_pass(self):
-        inject_fix_for_tests(PositionSample(0.0, 0.0, 420.0, 27500.0, 0.0), 0.0)
+        inject_fix_for_tests(0.0, 0.0, 0.0)
         preview = next_pass(40.0, -75.0, 0.0)
         self.assertIsNotNone(preview)
         self.assertFalse(preview.overhead)
@@ -258,39 +310,143 @@ class TestParsers(unittest.TestCase):
             parse_crew({"people": [{"name": "No Craft"}]})
 
 
-class TestTrack(unittest.TestCase):
-    def test_longitude_wraps_past_the_antimeridian(self):
-        track = Track()
-        track.note_fix(PositionSample(0.0, 150.0, 420.0, 27000.0, 0.0), 0.0)
-        track.note_fix(PositionSample(0.0, 170.0, 420.0, 27000.0, 10.0), 10.0)
-        fix = track.telemetry(30.0)
-        # 2 deg/s for 20s from 170 lands at 210, which folds to -150.
-        self.assertAlmostEqual(fix.longitude, -150.0, places=4)
-        self.assertTrue(fix.has_fix)
+class _Session:
+    """Answers each URL with a payload, or raises the exception given for it."""
 
-    def test_extrapolation_stops_at_five_minutes(self):
-        track = Track()
-        track.note_fix(PositionSample(0.0, 0.0, 420.0, 27600.0, 0.0), 0.0)
-        velocity = 360.0 / ISS_ORBITAL_PERIOD_S
-        at_cap = track.telemetry(MAX_EXTRAPOLATION_S)
-        later = track.telemetry(MAX_EXTRAPOLATION_S + 300.0)
-        self.assertAlmostEqual(at_cap.longitude, velocity * MAX_EXTRAPOLATION_S, places=4)
-        self.assertAlmostEqual(later.longitude, at_cap.longitude, places=4)
-        self.assertAlmostEqual(later.data_age_sec, MAX_EXTRAPOLATION_S + 300.0)
-        self.assertFalse(is_no_link(at_cap))
-        self.assertTrue(is_no_link(later))
-        self.assertGreaterEqual(later.data_age_sec, NO_LINK_AGE_S)
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
 
-    def test_latitude_does_not_run_past_the_pole(self):
-        track = Track()
-        track.note_fix(PositionSample(80.0, 0.0, None, None, 0.0), 0.0)
-        track.note_fix(PositionSample(89.0, 0.0, None, None, 1.0), 1.0)
-        fix = track.telemetry(20.0)
-        self.assertLessEqual(fix.latitude, 90.0)
-        self.assertGreaterEqual(fix.latitude, -90.0)
+    def get(self, url, timeout=None):
+        self.calls.append(url)
+        answer = self.answers[url]
+        if isinstance(answer, Exception):
+            raise answer
+        response = mock.Mock()
+        response.json.return_value = answer
+        return response
+
+
+class TestElementsFeed(unittest.TestCase):
+    CELESTRAK_EPOCH = 1798473743.882208
+
+    def setUp(self):
+        iss_screen._reset_for_tests()
+        self.addCleanup(iss_screen._reset_for_tests)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = os.path.join(folder.name, "iss_elements.json")
+        for name, value in (("_DATA_DIR", folder.name), ("_ELEMENTS_PATH", self.path)):
+            patch = mock.patch.object(iss_feed, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.wall = self.CELESTRAK_EPOCH + 3600.0
+        patch = mock.patch.object(iss_feed.time, "time", lambda: self.wall)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _session(self, celestrak, fallback):
+        return _Session({iss_feed.CELESTRAK_URL: celestrak, iss_feed.FALLBACK_URL: fallback})
+
+    def test_celestrak_alone_is_asked_and_a_restart_reuses_the_saved_set(self):
+        session = self._session(CELESTRAK_PAYLOAD, WHERETHEISS_PAYLOAD)
+        feed = iss_feed._ElementsFeed()
+        self.assertEqual(feed.load(), 0.0)
+        self.assertEqual(feed.refresh(session), iss_feed.ELEMENTS_REFRESH_S)
+        self.assertEqual(session.calls, [iss_feed.CELESTRAK_URL])
+        iss_screen._reset_for_tests()
+        self.assertFalse(snapshot().has_fix)
+        self.wall += 3600.0
+        self.assertAlmostEqual(
+            iss_feed._ElementsFeed().load(), iss_feed.ELEMENTS_REFRESH_S - 3600.0, places=3
+        )
+        self.assertTrue(snapshot().has_fix)
+
+    def test_fallback_supplies_elements_when_celestrak_is_down(self):
+        session = self._session(requests.ConnectionError("down"), WHERETHEISS_PAYLOAD)
+        iss_feed._ElementsFeed().refresh(session)
+        self.assertEqual(session.calls, [iss_feed.CELESTRAK_URL, iss_feed.FALLBACK_URL])
+        self.assertTrue(snapshot().has_fix)
+        iss_screen._reset_for_tests()
+        # Saved, but CelesTrak is still due at once after a restart.
+        self.assertEqual(iss_feed._ElementsFeed().load(), 0.0)
+        self.assertTrue(snapshot().has_fix)
+
+    def test_fallback_is_left_alone_while_saved_elements_are_fresh(self):
+        inject_elements_for_tests(parse_elements(CELESTRAK_PAYLOAD))
+        session = self._session(requests.ConnectionError("down"), WHERETHEISS_PAYLOAD)
+        iss_feed._ElementsFeed().refresh(session)
+        self.assertEqual(session.calls, [iss_feed.CELESTRAK_URL])
+
+    def test_older_fallback_elements_do_not_replace_newer_ones(self):
+        held = parse_elements(CELESTRAK_PAYLOAD)
+        inject_elements_for_tests(held)
+        self.wall = held.epoch + 3 * 86400.0
+        session = self._session(requests.ConnectionError("down"), WHERETHEISS_PAYLOAD)
+        iss_feed._ElementsFeed().refresh(session)
+        self.assertIn(iss_feed.FALLBACK_URL, session.calls)
+        self.assertIs(iss_feed._current_elements(), held)
+
+    def test_celestrak_is_not_pressed_after_it_refuses(self):
+        down = requests.ConnectionError("down")
+        session = self._session(requests.HTTPError("403"), down)
+        feed = iss_feed._ElementsFeed()
+        first = feed.refresh(session)
+        second = feed.refresh(session)
+        self.assertEqual(session.calls.count(iss_feed.CELESTRAK_URL), 1)
+        self.assertEqual(session.calls.count(iss_feed.FALLBACK_URL), 2)
+        self.assertGreater(second, first)
+
+    def test_a_damaged_save_is_ignored(self):
+        for text in ("", "[]", "{", json.dumps({"checked_at": 1, "elements": {}})):
+            with open(self.path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            self.assertEqual(iss_feed._ElementsFeed().load(), 0.0)
+            self.assertFalse(snapshot().has_fix)
+
+    def test_without_the_sgp4_package_there_is_just_no_link(self):
+        session = self._session(CELESTRAK_PAYLOAD, WHERETHEISS_PAYLOAD)
+        with mock.patch.object(iss_feed, "Satrec", None):
+            iss_feed._ElementsFeed().refresh(session)
+        self.assertEqual(session.calls, [])
+        self.assertTrue(is_no_link(snapshot()))
+
+
+class TestPosition(unittest.TestCase):
+    def setUp(self):
+        iss_screen._reset_for_tests()
+        self.addCleanup(iss_screen._reset_for_tests)
+        self.elements = parse_elements(CELESTRAK_PAYLOAD)
+
+    def test_age_is_that_of_the_elements_and_two_weeks_is_no_link(self):
+        inject_elements_for_tests(self.elements)
+        fresh = snapshot(self.elements.epoch + 3600.0)
+        self.assertAlmostEqual(fresh.data_age_sec, 3600.0, places=3)
+        self.assertFalse(is_no_link(fresh))
+        self.assertTrue(is_no_link(snapshot(self.elements.epoch + NO_LINK_AGE_S + 1.0)))
+
+    def test_a_clock_that_is_not_set_gives_no_position(self):
+        inject_elements_for_tests(self.elements)
+        self.assertFalse(snapshot(self.elements.epoch - 30 * 86400.0).has_fix)
+
+    def test_a_pass_keeps_its_times_as_it_approaches_and_ends(self):
+        inject_elements_for_tests(self.elements)
+        now = self.elements.epoch
+        first = next_pass(40.0, -75.0, now)
+        rise, end = now + first.starts_in_s, now + first.starts_in_s + first.length_s
+        look = iss_feed._observer(40.0, -75.0)
+        for moment in (rise, end):
+            elev = look(iss_feed._ecef_state(self.elements, moment)[0])[1]
+            self.assertAlmostEqual(elev, iss_feed.PASS_ELEV_DEG, delta=0.1)
+        middle = next_pass(40.0, -75.0, (rise + end) / 2.0)
+        self.assertTrue(middle.overhead)
+        self.assertAlmostEqual(middle.length_s, first.length_s / 2.0, delta=0.01)
+        after = next_pass(40.0, -75.0, end + 1.0)
+        self.assertFalse(after.overhead)
+        self.assertGreater(after.starts_in_s, 3600.0)
 
     def test_no_fix_yet_is_no_link(self):
-        fix = Track().telemetry(0.0)
+        fix = snapshot(0.0)
         self.assertFalse(fix.has_fix)
         self.assertTrue(is_no_link(fix))
 
@@ -298,6 +454,7 @@ class TestTrack(unittest.TestCase):
         self.assertEqual(format_age(38), "38s")
         self.assertEqual(format_age(12 * 60), "12m")
         self.assertEqual(format_age(47 * 3600), "47h")
+        self.assertEqual(format_age(5 * 86400 + 3600), "5d")
 
 
 class TestRegions(unittest.TestCase):
@@ -360,26 +517,26 @@ class TestDraw(unittest.TestCase):
         return pygame.Surface((theme.SIZE, theme.SIZE))
 
     def test_ground_track_meets_at_the_fix_and_the_next_orbit_is_west(self):
-        past, future = orbit_ground_track(0.0, 10.0, going_north=True)
-        self.assertEqual(past[-1], (0.0, 10.0))
-        self.assertEqual(future[0], (0.0, 10.0))
+        inject_fix_for_tests(0.0, 10.0, 0.0)
+        past, future = ground_track(0.0)
+        self.assertEqual(past[-1], future[0])
+        self.assertAlmostEqual(future[0][0], 0.0, places=2)
+        self.assertAlmostEqual(future[0][1], 10.0, places=2)
         self.assertGreater(future[4][0], 0.0)
         self.assertGreater(future[4][1], 10.0)
         shift = wrap_lon(future[-1][1] - 10.0)
         self.assertLess(shift, -15.0)
         self.assertGreater(shift, -35.0)
         for lat, _lon in past + future:
-            self.assertLessEqual(abs(lat), 51.7)
-        _past, ahead = orbit_ground_track(0.0, 10.0, going_north=False)
-        self.assertLess(ahead[4][0], 0.0)
+            self.assertLessEqual(abs(lat), 51.9)
 
     def test_live_track_follows_an_injected_fix(self):
-        inject_fix_for_tests(PositionSample(40.0, -100.0, 420.0, 27600.0, 0.0), 0.0)
+        inject_fix_for_tests(40.0, -100.0, 0.0)
         track = ground_track(0.0)
         self.assertIsNotNone(track)
         _past, future = track
-        self.assertAlmostEqual(future[0][0], 40.0, places=3)
-        self.assertAlmostEqual(future[0][1], -100.0, places=3)
+        self.assertAlmostEqual(future[0][0], 40.0, places=2)
+        self.assertAlmostEqual(future[0][1], -100.0, places=2)
         self.assertGreater(len(_past), 20)
         iss_screen._reset_for_tests()
         self.assertIsNone(ground_track(0.0))
@@ -393,7 +550,8 @@ class TestDraw(unittest.TestCase):
         self.assertAlmostEqual(parts[0][-1][1], parts[1][0][1], delta=2)
 
     def test_past_track_does_not_continue_east_of_the_station(self):
-        past, _future = orbit_ground_track(12.0, -85.0, going_north=True)
+        inject_fix_for_tests(12.0, -85.0, 0.0)
+        past, _future = ground_track(0.0)
         kept = iss_screen._trail_behind(past)
         self.assertGreaterEqual(len(kept), 2)
         self.assertLess(len(kept), len(past) / 2)
@@ -405,7 +563,7 @@ class TestDraw(unittest.TestCase):
 
     def test_path_is_drawn_across_the_map(self):
         surface = self._surface()
-        inject_fix_for_tests(PositionSample(0.0, 10.0, 420.0, 27600.0, 0.0), 0.0)
+        inject_fix_for_tests(0.0, 10.0, 0.0)
         iss_screen.draw_iss(surface, now=0.0)
         rect = iss_screen.map_rect()
         accent = iss_screen._accent()
@@ -442,7 +600,7 @@ class TestDraw(unittest.TestCase):
         pacific = iss_screen.map_pixel(0.0, 170.0)
         plain_quiet = surface.get_at(quiet)
         plain_pacific = surface.get_at(pacific)
-        inject_fix_for_tests(PositionSample(0.0, 170.0, 420.0, 27600.0, 0.0), 0.0)
+        inject_fix_for_tests(0.0, 170.0, 0.0)
         iss_screen.draw_iss(surface, now=0.0)
         self.assertNotEqual(surface.get_at(pacific), plain_pacific)
         self.assertEqual(surface.get_at(quiet), plain_quiet)
@@ -479,7 +637,7 @@ class TestDraw(unittest.TestCase):
 
     def test_readout_and_map_corners_stay_inside_the_dial(self):
         surface = self._surface()
-        inject_fix_for_tests(PositionSample(-31.5, 149.6, 426.0, 27567.0, 0.0), 23.0)
+        inject_fix_for_tests(-31.5, 149.6, 23.0)
         iss_screen.draw_iss(surface, now=23.0)
         radius = theme.VISIBLE_RADIUS
         for y in range(theme.SIZE):
@@ -501,7 +659,7 @@ class TestDraw(unittest.TestCase):
 
     def test_a_long_over_name_scrolls(self):
         surface = self._surface()
-        inject_fix_for_tests(PositionSample(0.0, 0.0, 420.0, 27500.0, 0.0), 10.0)
+        inject_fix_for_tests(0.0, 0.0, 10.0)
         remember_place_for_tests(
             0.0,
             0.0,
@@ -545,7 +703,7 @@ class TestDraw(unittest.TestCase):
         from display.round_touch import nav
 
         def check():
-            inject_fix_for_tests(PositionSample(-50.5, 34.9, 436.0, 27537.0, 0.0), 0.0)
+            inject_fix_for_tests(-50.5, 34.9, 0.0)
             remember_place_for_tests(-50.5, 34.9, "Gqeberha")
             full = self._surface()
             iss_screen.draw_iss(full, now=0.0)
@@ -566,7 +724,7 @@ class TestDraw(unittest.TestCase):
             self._with_side(side, check)
 
     def test_accent_follows_the_radar_theme_colour(self):
-        inject_fix_for_tests(PositionSample(0.0, 10.0, 420.0, 27600.0, 0.0), 0.0)
+        inject_fix_for_tests(0.0, 10.0, 0.0)
         original = theme.SWEEP
         try:
             theme.SWEEP = (200, 40, 220)
@@ -585,7 +743,7 @@ class TestDraw(unittest.TestCase):
             theme.SWEEP = original
 
     def test_flown_track_has_a_soft_glow_inside_the_chart(self):
-        inject_fix_for_tests(PositionSample(-31.5, 149.6, 426.0, 27567.0, 0.0), 23.0)
+        inject_fix_for_tests(-31.5, 149.6, 23.0)
         with_glow = self._surface()
         iss_screen.draw_iss(with_glow, now=23.0)
         without = self._surface()
@@ -733,7 +891,7 @@ class TestDraw(unittest.TestCase):
 
         home_lat, home_lon = float(geo.LOCATION_HOME[0]), float(geo.LOCATION_HOME[1])
         inject_fix_for_tests(
-            PositionSample(home_lat, home_lon, 420.0, 27600.0, 0.0), 0.0
+            home_lat, home_lon, 0.0
         )
         point = iss_screen.radar_screen_point(0.0)
         self.assertIsNotNone(point)
@@ -748,7 +906,7 @@ class TestDraw(unittest.TestCase):
         if far_lat > 85.0:
             far_lat = home_lat - 40.0
         inject_fix_for_tests(
-            PositionSample(far_lat, home_lon, 420.0, 27600.0, 0.0), 0.0
+            far_lat, home_lon, 0.0
         )
         self.assertIsNone(iss_screen.radar_screen_point(0.0))
 
@@ -761,7 +919,7 @@ class TestDraw(unittest.TestCase):
         home_lat, home_lon = float(geo.LOCATION_HOME[0]), float(geo.LOCATION_HOME[1])
         now = time.time()
         inject_fix_for_tests(
-            PositionSample(home_lat, home_lon, 420.0, 27600.0, now), now
+            home_lat, home_lon, now
         )
         with mock.patch.object(alert_sounds, "_play") as play, mock.patch.object(
             aircraft_alert, "pulse_phase", return_value=True
@@ -789,7 +947,7 @@ class TestDraw(unittest.TestCase):
         home_lat, home_lon = float(geo.LOCATION_HOME[0]), float(geo.LOCATION_HOME[1])
         now = time.time()
         inject_fix_for_tests(
-            PositionSample(home_lat, home_lon, 420.0, 27600.0, now), now
+            home_lat, home_lon, now
         )
         try:
             with mock.patch.object(alert_sounds, "_play") as play, mock.patch.object(

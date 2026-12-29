@@ -9,45 +9,67 @@
 
 """ISS position and crew feeds for the round-display tracker.
 
-Position comes from wheretheiss.at, then open-notify if that fails. Crew
-comes from the public people-in-space JSON. No API key. The fetch thread
-is started with the display process; readers never block on the network.
+The position is computed here with SGP4 from the station's orbital elements,
+so it is exact between downloads and keeps working offline. Elements come
+from CelesTrak about every six hours and are saved in the data directory.
+When CelesTrak fails and the saved set is over a day old, wheretheiss.at's
+copy of the elements is tried; the newer set is always the one kept. Crew
+comes from the public people-in-space JSON. No API key. The fetch thread is
+started with the display process; readers never block on the network.
 
-Between fixes the ground track is dead-reckoned from the last two samples.
-That guess stops at five minutes so a long outage cannot walk the marker
-to a pole. Ten minutes without a fix is "no link": the marker holds and
-the HUD says so.
+``data_age_sec`` is the age of the elements, not of a download. SGP4 drifts
+as they age, so past two weeks the HUD says "no link".
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import math
+import os
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 import requests
 
 from i18n import tr
 from utilities import cities
 
+try:
+    from sgp4.api import WGS72, Satrec
+    from sgp4.io import verify_checksum
+except ImportError:
+    # The radar imports this module too: a device whose dependency install
+    # failed should lose the ISS position, not the whole display.
+    Satrec = None
+
 logger = logging.getLogger("flightscnr.iss")
 
-ISS_ORBITAL_PERIOD_S = 92.68 * 60.0
-ISS_INCLINATION_DEG = 51.6
-_SIDEREAL_DAY_S = 86164.0
-POLL_INTERVAL_S = 30.0
-BACKOFF_BASE_S = 30.0
-BACKOFF_MAX_S = 60.0
-MAX_EXTRAPOLATION_S = 300.0
-NO_LINK_AGE_S = 600.0
+ISS_NORAD_ID = 25544
+# CelesTrak asks clients not to download the same data more than every 2 h.
+ELEMENTS_REFRESH_S = 6 * 3600.0
+# After CelesTrak answers with an error (it blocks clients that ask too often).
+CELESTRAK_HOLD_S = 2 * 3600.0
+# Elements older than this are worth asking the fallback about.
+FALLBACK_AGE_S = 24 * 3600.0
+NO_LINK_AGE_S = 14 * 86400.0
+# Elements this far in the future mean the Pi's clock is not set yet.
+_CLOCK_SLACK_S = 86400.0
+_RETRY_WITH_ELEMENTS_S = 1800.0
+_RETRY_BASE_S = 30.0
+_RETRY_MAX_S = 600.0
 CREW_REFRESH_S = 300.0
 CREW_RETRY_S = 60.0
 _REQUEST_TIMEOUT = (3.05, 8)
 
-PRIMARY_URL = "https://api.wheretheiss.at/v1/satellites/25544"
-FALLBACK_URL = "http://api.open-notify.org/iss-now.json"
+CELESTRAK_URL = (
+    f"https://celestrak.org/NORAD/elements/gp.php?CATNR={ISS_NORAD_ID}&FORMAT=json"
+)
+FALLBACK_URL = f"https://api.wheretheiss.at/v1/satellites/{ISS_NORAD_ID}/tles"
+_DATA_DIR = os.environ.get("FLIGHTSCNR_DATA_DIR", "/var/lib/flightscnr")
+_ELEMENTS_PATH = os.path.join(_DATA_DIR, "iss_elements.json")
 CREW_URL = (
     "https://corquaid.github.io/international-space-station-APIs/"
     "JSON/people-in-space.json"
@@ -68,19 +90,18 @@ _REGION_BOXES: tuple[tuple[str, float, float, float, float], ...] = (
 
 
 @dataclass(frozen=True)
-class PositionSample:
-    """One parsed position payload, before dead reckoning."""
+class Elements:
+    """One set of orbital elements, ready to propagate."""
 
-    latitude: float
-    longitude: float
-    altitude_km: float | None
-    velocity_kmh: float | None
-    timestamp: float
+    satrec: Satrec
+    epoch: float
+    # The service's own record, kept as it came so it can be saved and reread.
+    raw: dict
 
 
 @dataclass(frozen=True)
 class ISSFix:
-    """Position the screen can draw. ``has_fix`` is false before the first success."""
+    """Position the screen can draw. ``has_fix`` is false without usable elements."""
 
     latitude: float
     longitude: float
@@ -212,18 +233,20 @@ def remember_place_for_tests(lat: float, lon: float, name: str) -> None:
 
 
 def is_no_link(fix: ISSFix) -> bool:
-    """True when there is no fix yet, or the last one is at least ten minutes old."""
+    """True when there is no position, or its elements are at least two weeks old."""
     return (not fix.has_fix) or fix.data_age_sec >= NO_LINK_AGE_S
 
 
 def format_age(seconds: float) -> str:
-    """Compact age: ``38s``, ``12m``, ``47h``."""
+    """Compact age: ``38s``, ``12m``, ``47h``, ``5d``."""
     whole = max(0, int(seconds))
     if whole < 60:
         return f"{whole}s"
     if whole < 3600:
         return f"{whole // 60}m"
-    return f"{whole // 3600}h"
+    if whole < 48 * 3600:
+        return f"{whole // 3600}h"
+    return f"{whole // 86400}d"
 
 
 def format_coordinates(lat: float, lon: float) -> str:
@@ -270,43 +293,73 @@ def format_span(seconds: float) -> str:
     return f"{hours}h {minutes}m"
 
 
-def _ground_sampler(lat: float, lon: float, going_north: bool):
-    """Phase function for the sine-wave ground track. ``at(phi)`` is ``(lat, lon)``."""
-    incl = math.radians(ISS_INCLINATION_DEG)
-    clamped = max(-ISS_INCLINATION_DEG, min(ISS_INCLINATION_DEG, float(lat)))
-    ratio = math.sin(math.radians(clamped)) / math.sin(incl)
-    ratio = max(-1.0, min(1.0, ratio))
-    phi_asc = math.asin(ratio)
-    phi0 = phi_asc if going_north else (math.pi - phi_asc)
-    lon0 = wrap_lon(lon)
-    # Degrees the ground longitude slips west per radian of orbital phase.
-    earth_west = (360.0 / _SIDEREAL_DAY_S) * (ISS_ORBITAL_PERIOD_S / (2.0 * math.pi))
-    nodal0 = math.atan2(math.cos(incl) * math.sin(phi0), math.cos(phi0))
+# WGS84, for turning positions into latitude, longitude and height.
+_WGS84_A_KM = 6378.137
+_WGS84_E2 = 6.69437999014e-3
 
-    def at_phase(phi: float) -> tuple[float, float]:
-        nodal = math.atan2(math.cos(incl) * math.sin(phi), math.cos(phi))
-        # atan2 jumps by 2π when the track crosses the antimeridian of the
-        # ascending node. Unwrap against the previous nodal angle so the
-        # longitude keeps moving east instead of leaping across the map.
-        delta = nodal - nodal0
-        delta = (delta + math.pi) % (2.0 * math.pi) - math.pi
-        # Across a full orbit the unwrapped nodal longitude advances ~2π,
-        # which the ±π fold would cancel. Add the winding from the phase.
-        winds = round(((phi - phi0) - delta) / (2.0 * math.pi))
-        delta += winds * 2.0 * math.pi
-        sample_lon = lon0 + math.degrees(delta) - earth_west * (phi - phi0)
-        sample_lat = math.degrees(math.asin(math.sin(incl) * math.sin(phi)))
-        return (sample_lat, wrap_lon(sample_lon))
 
-    return phi0, at_phase
+def _ecef_state(
+    elements: Elements, moment: float
+) -> tuple[tuple[float, float, float], float] | None:
+    """Earth-fixed position in km and inertial speed in km/s, or None on SGP4 error."""
+    day, seconds = divmod(float(moment), 86400.0)
+    jd = 2440587.5 + day
+    fraction = seconds / 86400.0
+    error, (x, y, z), (vx, vy, vz) = elements.satrec.sgp4(jd, fraction)
+    if error or not math.isfinite(x + y + z):
+        return None
+    # Greenwich mean sidereal time (IAU 1982) turns SGP4's frame into Earth's.
+    t = (jd - 2451545.0 + fraction) / 36525.0
+    gmst_s = (
+        67310.54841
+        + (876600.0 * 3600.0 + 8640184.812866) * t
+        + 0.093104 * t * t
+        - 6.2e-6 * t * t * t
+    )
+    theta = math.radians((gmst_s / 240.0) % 360.0)
+    cos_t, sin_t = math.cos(theta), math.sin(theta)
+    position = (x * cos_t + y * sin_t, y * cos_t - x * sin_t, z)
+    return position, math.sqrt(vx * vx + vy * vy + vz * vz)
+
+
+def _geodetic(position: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Latitude, longitude in degrees and height in km above the ellipsoid."""
+    x, y, z = position
+    flat = math.hypot(x, y)
+    lat = math.atan2(z, flat * (1.0 - _WGS84_E2))
+    for _ in range(4):
+        sin_lat = math.sin(lat)
+        normal = _WGS84_A_KM / math.sqrt(1.0 - _WGS84_E2 * sin_lat * sin_lat)
+        lat = math.atan2(z + normal * _WGS84_E2 * sin_lat, flat)
+    sin_lat = math.sin(lat)
+    # This form of the height holds at the poles as well.
+    height = (
+        flat * math.cos(lat)
+        + z * sin_lat
+        - _WGS84_A_KM * math.sqrt(1.0 - _WGS84_E2 * sin_lat * sin_lat)
+    )
+    return math.degrees(lat), wrap_lon(math.degrees(math.atan2(y, x))), height
 
 
 # A pass counts once the station is 10° above the home horizon.
 PASS_ELEV_DEG = 10.0
 _PASS_HORIZON_S = 18 * 3600.0
 _PASS_STEP_S = 20.0
-_EARTH_KM = 6371.0
-_pass_cache: dict[str, object] = {"key": None, "value": None}
+_PASS_NONE_RETRY_S = 600.0
+
+
+@dataclass(frozen=True)
+class _Pass:
+    """A pass in absolute time. ``start`` is the search time if already up."""
+
+    start: float
+    end: float
+    max_elev_deg: float
+    azimuth_deg: float
+
+
+# The last search: observer, elements, when it ran, and what it found.
+_pass_cache: tuple[tuple[float, float], Elements, float, _Pass | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -320,34 +373,25 @@ class PassPreview:
     overhead: bool
 
 
-def elevation_deg(
-    obs_lat: float,
-    obs_lon: float,
-    sat_lat: float,
-    sat_lon: float,
-    alt_km: float,
-) -> float:
-    """Elevation of a satellite above an observer's horizon, in degrees."""
-    lat1 = math.radians(obs_lat)
-    lat2 = math.radians(sat_lat)
-    dlon = math.radians(wrap_lon(sat_lon - obs_lon))
-    cos_g = (
-        math.sin(lat1) * math.sin(lat2)
-        + math.cos(lat1) * math.cos(lat2) * math.cos(dlon)
-    )
-    gamma = math.acos(max(-1.0, min(1.0, cos_g)))
-    ratio = _EARTH_KM / (_EARTH_KM + max(float(alt_km), 1.0))
-    return math.degrees(math.atan2(math.cos(gamma) - ratio, math.sin(gamma)))
+def _observer(lat: float, lon: float):
+    """Function giving ``(azimuth, elevation)`` in degrees of an Earth-fixed point."""
+    lat_r, lon_r = math.radians(lat), math.radians(lon)
+    sin_lat, cos_lat = math.sin(lat_r), math.cos(lat_r)
+    sin_lon, cos_lon = math.sin(lon_r), math.cos(lon_r)
+    normal = _WGS84_A_KM / math.sqrt(1.0 - _WGS84_E2 * sin_lat * sin_lat)
+    ox = normal * cos_lat * cos_lon
+    oy = normal * cos_lat * sin_lon
+    oz = normal * (1.0 - _WGS84_E2) * sin_lat
 
+    def look(position: tuple[float, float, float]) -> tuple[float, float]:
+        dx, dy, dz = position[0] - ox, position[1] - oy, position[2] - oz
+        east = -sin_lon * dx + cos_lon * dy
+        north = -sin_lat * cos_lon * dx - sin_lat * sin_lon * dy + cos_lat * dz
+        up = cos_lat * cos_lon * dx + cos_lat * sin_lon * dy + sin_lat * dz
+        azimuth = math.degrees(math.atan2(east, north)) % 360.0
+        return azimuth, math.degrees(math.atan2(up, math.hypot(east, north)))
 
-def azimuth_deg(obs_lat: float, obs_lon: float, sat_lat: float, sat_lon: float) -> float:
-    """Initial bearing from an observer to a ground point, degrees clockwise from north."""
-    lat1 = math.radians(obs_lat)
-    lat2 = math.radians(sat_lat)
-    dlon = math.radians(wrap_lon(sat_lon - obs_lon))
-    east = math.sin(dlon) * math.cos(lat2)
-    north = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlon)
-    return (math.degrees(math.atan2(east, north)) + 360.0) % 360.0
+    return look
 
 
 def compass_point(degrees: float) -> str:
@@ -356,123 +400,117 @@ def compass_point(degrees: float) -> str:
 
 
 def _predict_pass(
-    obs_lat: float,
-    obs_lon: float,
-    lat: float,
-    lon: float,
-    going_north: bool,
-    alt_km: float | None,
-) -> PassPreview | None:
-    phi0, at_phase = _ground_sampler(lat, lon, going_north)
-    alt = 420.0 if alt_km is None else float(alt_km)
+    elements: Elements, obs_lat: float, obs_lon: float, moment: float
+) -> _Pass | None:
+    """First pass at or after ``moment``, or None within the search horizon."""
+    look = _observer(obs_lat, obs_lon)
 
-    def sample(dt: float) -> tuple[float, float, float]:
-        phi = phi0 + (dt / ISS_ORBITAL_PERIOD_S) * 2.0 * math.pi
-        sat_lat, sat_lon = at_phase(phi)
-        return (
-            elevation_deg(obs_lat, obs_lon, sat_lat, sat_lon, alt),
-            sat_lat,
-            sat_lon,
-        )
+    def sample(at: float) -> tuple[float, float]:
+        state = _ecef_state(elements, at)
+        return (0.0, -90.0) if state is None else look(state[0])
 
-    def finish(start: float, elev: float, sat_lat: float, sat_lon: float, overhead: bool) -> PassPreview:
-        peak = elev
-        end = start
-        while end < _PASS_HORIZON_S:
-            end += _PASS_STEP_S
-            elev_now, _, _ = sample(end)
-            if elev_now > peak:
-                peak = elev_now
-            if elev_now < PASS_ELEV_DEG:
+    def crossing(before: float, after: float, rising: bool) -> float:
+        """When the station crosses the pass elevation between two samples."""
+        for _ in range(8):
+            middle = (before + after) / 2.0
+            if (sample(middle)[1] >= PASS_ELEV_DEG) == rising:
+                after = middle
+            else:
+                before = middle
+        return after
+
+    limit = moment + _PASS_HORIZON_S
+    start = at = moment
+    if sample(at)[1] < PASS_ELEV_DEG:
+        while True:
+            at += _PASS_STEP_S
+            if at > limit:
+                return None
+            if sample(at)[1] >= PASS_ELEV_DEG:
                 break
-        return PassPreview(
-            starts_in_s=0.0 if overhead else start,
-            length_s=max(_PASS_STEP_S, end - start),
-            max_elev_deg=peak,
-            azimuth_deg=azimuth_deg(obs_lat, obs_lon, sat_lat, sat_lon),
-            overhead=overhead,
-        )
+        start = crossing(at - _PASS_STEP_S, at, True)
 
-    elev0, lat0, lon0 = sample(0.0)
-    if elev0 >= PASS_ELEV_DEG:
-        return finish(0.0, elev0, lat0, lon0, True)
-    previous = elev0
-    dt = 0.0
-    while dt < _PASS_HORIZON_S:
-        dt += _PASS_STEP_S
-        elev_now, sat_lat, sat_lon = sample(dt)
-        if previous < PASS_ELEV_DEG <= elev_now:
-            return finish(dt, elev_now, sat_lat, sat_lon, False)
-        previous = elev_now
-    return None
+    peak_at, peak = start, sample(start)[1]
+    while True:
+        elev = sample(at)[1]
+        if elev < PASS_ELEV_DEG:
+            break
+        if elev > peak:
+            peak_at, peak = at, elev
+        at += _PASS_STEP_S
+    end = crossing(at - _PASS_STEP_S, at, False)
+
+    # A high pass climbs many degrees between samples; close in on the top.
+    low, high = max(start, peak_at - _PASS_STEP_S), min(end, peak_at + _PASS_STEP_S)
+    for _ in range(12):
+        third = (high - low) / 3.0
+        if sample(low + third)[1] < sample(high - third)[1]:
+            low += third
+        else:
+            high -= third
+    return _Pass(
+        start=start,
+        end=end,
+        max_elev_deg=max(peak, sample((low + high) / 2.0)[1]),
+        azimuth_deg=sample(start)[0],
+    )
 
 
 def next_pass(obs_lat: float, obs_lon: float, now: float | None = None) -> PassPreview | None:
     """Next pass 10° above the horizon at ``(obs_lat, obs_lon)``.
 
-    The search uses the same ground track as the map and looks 18 hours ahead.
-    Repeated draws within the same 20 seconds reuse the last result.
+    Looks 18 hours ahead. A pass found is kept until it ends, the observer
+    moves, or new elements arrive, so repeated draws do not search again.
     """
+    global _pass_cache
     moment = time.time() if now is None else float(now)
-    fix = snapshot(moment)
-    if not fix.has_fix:
+    elements = _usable_elements(moment)
+    if elements is None:
         return None
-    key = (
-        round(float(obs_lat), 2),
-        round(float(obs_lon), 2),
-        round(fix.latitude, 1),
-        round(fix.longitude, 1),
-        int(moment // 20),
-        _track.going_north(),
+    observer = (round(float(obs_lat), 3), round(float(obs_lon), 3))
+    cached = _pass_cache
+    found: _Pass | None = None
+    fresh = False
+    if cached is not None and cached[0] == observer and cached[1] is elements:
+        searched_at, found = cached[2], cached[3]
+        until = searched_at + _PASS_NONE_RETRY_S if found is None else found.end
+        fresh = searched_at <= moment < until
+    if not fresh:
+        found = _predict_pass(elements, float(obs_lat), float(obs_lon), moment)
+        _pass_cache = (observer, elements, moment, found)
+    if found is None:
+        return None
+    overhead = moment >= found.start
+    return PassPreview(
+        starts_in_s=max(0.0, found.start - moment),
+        length_s=found.end - max(moment, found.start),
+        max_elev_deg=found.max_elev_deg,
+        azimuth_deg=found.azimuth_deg,
+        overhead=overhead,
     )
-    if _pass_cache["key"] == key:
-        cached = _pass_cache["value"]
-        return cached if isinstance(cached, PassPreview) or cached is None else None
-    preview = _predict_pass(
-        float(obs_lat),
-        float(obs_lon),
-        fix.latitude,
-        fix.longitude,
-        _track.going_north(),
-        fix.altitude_km,
-    )
-    _pass_cache["key"] = key
-    _pass_cache["value"] = preview
-    return preview
-
-
-def orbit_ground_track(
-    lat: float,
-    lon: float,
-    *,
-    going_north: bool = True,
-    orbits: float = 1.0,
-    steps_per_orbit: int = 160,
-) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """One orbit behind and one ahead of a fix, as ``(lat, lon)`` samples.
-
-    The station's ground track is a sine wave between ±51.6°. Each later
-    orbit starts about 23° further west because the Earth turns under it.
-    ``going_north`` picks the ascending or descending branch. Both lists
-    include the current fix, so a solid past line and a dashed future line
-    meet at the marker.
-    """
-    phi0, at_phase = _ground_sampler(lat, lon, going_north)
-    steps = max(8, int(round(steps_per_orbit * max(orbits, 0.05))))
-    span = orbits * 2.0 * math.pi
-    past = [at_phase(phi0 - span * (steps - index) / steps) for index in range(steps + 1)]
-    future = [at_phase(phi0 + span * index / steps) for index in range(steps + 1)]
-    here = (float(lat), wrap_lon(lon))
-    past[-1] = here
-    future[0] = here
-    return past, future
 
 
 def ground_track(
-    now: float | None = None,
+    now: float | None = None, *, steps: int = 160
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float]]] | None:
-    """Past and future ground track for the latest fix, or None before one arrives."""
-    return _track.path(time.time() if now is None else now)
+    """One orbit behind and one ahead, as ``(lat, lon)`` samples, or None.
+
+    Both lists include the current position, so a solid past line and a
+    dashed future line meet at the marker.
+    """
+    moment = time.time() if now is None else float(now)
+    elements = _usable_elements(moment)
+    if elements is None:
+        return None
+    period = 2.0 * math.pi / elements.satrec.no_kozai * 60.0
+    points: list[tuple[float, float]] = []
+    for index in range(-steps, steps + 1):
+        state = _ecef_state(elements, moment + period * index / steps)
+        if state is None:
+            return None
+        lat, lon, _height = _geodetic(state[0])
+        points.append((lat, lon))
+    return points[: steps + 1], points[steps:]
 
 
 def project_orthographic(
@@ -525,40 +563,67 @@ def space_days(member: CrewMember, now: float | None = None) -> int | None:
     return (prior or 0) + mission
 
 
-def _optional_float(value: object) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
+def _checked(satrec: Satrec, epoch: float, raw: dict) -> Elements:
+    """Elements that really do describe a low Earth orbit at their epoch."""
+    elements = Elements(satrec=satrec, epoch=epoch, raw=raw)
+    state = None if satrec.error else _ecef_state(elements, epoch)
+    if state is None or not 100.0 < _geodetic(state[0])[2] < 2000.0:
+        raise ValueError("ISS elements do not give a sane orbit")
+    return elements
 
 
-def parse_position(payload: object) -> PositionSample:
-    """Parse a wheretheiss.at or open-notify ISS position object."""
-    if not isinstance(payload, dict):
-        raise ValueError(f"expected JSON object, got {type(payload).__name__}")
+def _elements_from_omm(record: dict) -> Elements:
+    """Elements from one CelesTrak OMM JSON record."""
+    if int(record["NORAD_CAT_ID"]) != ISS_NORAD_ID:
+        raise ValueError(f"not the ISS: {record['NORAD_CAT_ID']}")
+    epoch = datetime.fromisoformat(record["EPOCH"])
+    if epoch.tzinfo is None:
+        epoch = epoch.replace(tzinfo=timezone.utc)
+    moment = epoch.timestamp()
+    per_minute = 2.0 * math.pi / 1440.0
+    satrec = Satrec()
+    satrec.sgp4init(
+        WGS72,
+        "i",
+        ISS_NORAD_ID,
+        moment / 86400.0 + 7306.0,  # days since 1949-12-31
+        float(record["BSTAR"]),
+        float(record["MEAN_MOTION_DOT"]) * per_minute / 1440.0,
+        float(record["MEAN_MOTION_DDOT"]) * per_minute / 1440.0**2,
+        float(record["ECCENTRICITY"]),
+        math.radians(float(record["ARG_OF_PERICENTER"])),
+        math.radians(float(record["INCLINATION"])),
+        math.radians(float(record["MEAN_ANOMALY"])),
+        float(record["MEAN_MOTION"]) * per_minute,
+        math.radians(float(record["RA_OF_ASC_NODE"])),
+    )
+    return _checked(satrec, moment, record)
+
+
+def _elements_from_tle(record: dict) -> Elements:
+    """Elements from wheretheiss.at's JSON, which holds two TLE lines."""
+    line1, line2 = record["line1"], record["line2"]
+    verify_checksum(line1, line2)
+    satrec = Satrec.twoline2rv(line1, line2)
+    if satrec.satnum != ISS_NORAD_ID:
+        raise ValueError(f"not the ISS: {satrec.satnum}")
+    epoch = (satrec.jdsatepoch - 2440587.5 + satrec.jdsatepochF) * 86400.0
+    return _checked(satrec, epoch, record)
+
+
+def parse_elements(payload: object) -> Elements:
+    """Parse a CelesTrak OMM document or a wheretheiss.at TLE document."""
+    if Satrec is None:
+        raise RuntimeError("the sgp4 package is not installed")
+    record = payload[0] if isinstance(payload, list) and payload else payload
+    if not isinstance(record, dict):
+        raise ValueError("ISS elements are not a JSON object")
     try:
-        if "iss_position" in payload:
-            pos = payload["iss_position"]
-            if not isinstance(pos, dict):
-                raise ValueError("iss_position is not an object")
-            return PositionSample(
-                latitude=float(pos["latitude"]),
-                longitude=float(pos["longitude"]),
-                altitude_km=None,
-                velocity_kmh=None,
-                timestamp=float(payload.get("timestamp") or 0.0),
-            )
-        return PositionSample(
-            latitude=float(payload["latitude"]),
-            longitude=float(payload["longitude"]),
-            altitude_km=_optional_float(payload.get("altitude")),
-            velocity_kmh=_optional_float(payload.get("velocity")),
-            timestamp=float(payload.get("timestamp") or 0.0),
-        )
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"malformed ISS position: {exc}") from exc
+        if "line1" in record:
+            return _elements_from_tle(record)
+        return _elements_from_omm(record)
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"malformed ISS elements: {exc!r}") from exc
 
 
 def parse_crew(payload: object) -> CrewSnapshot:
@@ -604,91 +669,7 @@ def parse_crew(payload: object) -> CrewSnapshot:
     )
 
 
-class Track:
-    """Dead-reckons a ground track from successive real fixes."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._last: ISSFix | None = None
-        self._last_fetch = 0.0
-        self._lon_velocity = 360.0 / ISS_ORBITAL_PERIOD_S
-        self._lat_velocity = 0.0
-
-    def note_fix(self, sample: PositionSample, now: float) -> None:
-        """Record a real fix and update the degree-per-second guess."""
-        with self._lock:
-            alt = sample.altitude_km
-            vel = sample.velocity_kmh
-            if self._last is not None and self._last.has_fix:
-                if alt is None:
-                    alt = self._last.altitude_km
-                if vel is None:
-                    vel = self._last.velocity_kmh
-                dt = now - self._last_fetch
-                if dt > 0.1:
-                    dlon = wrap_lon(sample.longitude - self._last.longitude)
-                    self._lon_velocity = dlon / dt
-                    self._lat_velocity = (sample.latitude - self._last.latitude) / dt
-            self._last = ISSFix(
-                latitude=float(sample.latitude),
-                longitude=wrap_lon(sample.longitude),
-                altitude_km=alt,
-                velocity_kmh=vel,
-                timestamp=float(sample.timestamp),
-                data_age_sec=0.0,
-                has_fix=True,
-            )
-            self._last_fetch = float(now)
-
-    def telemetry(self, now: float) -> ISSFix:
-        """Interpolated position. Does not move the stored fix."""
-        with self._lock:
-            if self._last is None or not self._last.has_fix:
-                return ISSFix(
-                    latitude=0.0,
-                    longitude=0.0,
-                    altitude_km=None,
-                    velocity_kmh=None,
-                    timestamp=now,
-                    data_age_sec=0.0,
-                    has_fix=False,
-                )
-            dt = max(0.0, float(now) - self._last_fetch)
-            dt_pos = min(dt, MAX_EXTRAPOLATION_S)
-            lon = wrap_lon(self._last.longitude + self._lon_velocity * dt_pos)
-            lat = self._last.latitude + self._lat_velocity * dt_pos
-            lat = max(-90.0, min(90.0, lat))
-            return ISSFix(
-                latitude=lat,
-                longitude=lon,
-                altitude_km=self._last.altitude_km,
-                velocity_kmh=self._last.velocity_kmh,
-                timestamp=now,
-                data_age_sec=dt,
-                has_fix=True,
-            )
-
-    def path(
-        self, now: float
-    ) -> tuple[list[tuple[float, float]], list[tuple[float, float]]] | None:
-        """Ground track around the dead-reckoned fix. None before the first fix."""
-        with self._lock:
-            if self._last is None or not self._last.has_fix:
-                return None
-            dt = max(0.0, float(now) - self._last_fetch)
-            dt_pos = min(dt, MAX_EXTRAPOLATION_S)
-            lon = wrap_lon(self._last.longitude + self._lon_velocity * dt_pos)
-            lat = self._last.latitude + self._lat_velocity * dt_pos
-            lat = max(-90.0, min(90.0, lat))
-            going_north = self._lat_velocity >= 0.0
-        return orbit_ground_track(lat, lon, going_north=going_north)
-
-    def going_north(self) -> bool:
-        with self._lock:
-            return self._lat_velocity >= 0.0
-
-
-_track = Track()
+_elements: Elements | None = None
 _crew: CrewSnapshot | None = None
 _state_lock = threading.Lock()
 _stop = threading.Event()
@@ -696,9 +677,54 @@ _thread: threading.Thread | None = None
 _session: requests.Session | None = None
 
 
+def _current_elements() -> Elements | None:
+    with _state_lock:
+        return _elements
+
+
+def _usable_elements(moment: float) -> Elements | None:
+    """The elements held, or None when there are none or the clock is not set."""
+    elements = _current_elements()
+    if elements is None or elements.epoch - moment > _CLOCK_SLACK_S:
+        return None
+    return elements
+
+
+def _adopt_elements(elements: Elements) -> bool:
+    """Keep these elements if they are newer than the ones held."""
+    global _elements
+    with _state_lock:
+        if _elements is not None and elements.epoch <= _elements.epoch:
+            return False
+        _elements = elements
+        return True
+
+
 def snapshot(now: float | None = None) -> ISSFix:
-    """Latest dead-reckoned fix. Safe to call from the draw loop."""
-    return _track.telemetry(time.time() if now is None else now)
+    """Where the station is at ``now``. Safe to call from the draw loop."""
+    moment = time.time() if now is None else float(now)
+    elements = _usable_elements(moment)
+    state = None if elements is None else _ecef_state(elements, moment)
+    if elements is None or state is None:
+        return ISSFix(
+            latitude=0.0,
+            longitude=0.0,
+            altitude_km=None,
+            velocity_kmh=None,
+            timestamp=moment,
+            data_age_sec=0.0,
+            has_fix=False,
+        )
+    lat, lon, height = _geodetic(state[0])
+    return ISSFix(
+        latitude=lat,
+        longitude=lon,
+        altitude_km=height,
+        velocity_kmh=state[1] * 3600.0,
+        timestamp=moment,
+        data_age_sec=max(0.0, moment - elements.epoch),
+        has_fix=True,
+    )
 
 
 def crew_snapshot() -> CrewSnapshot | None:
@@ -719,36 +745,100 @@ def _fetch_json(session: requests.Session, url: str) -> object:
     return response.json()
 
 
-def _fetch_position(session: requests.Session) -> PositionSample:
-    errors: list[str] = []
-    for url in (PRIMARY_URL, FALLBACK_URL):
-        try:
-            return parse_position(_fetch_json(session, url))
-        except Exception as exc:
-            logger.debug("ISS API %s failed: %s", url, exc)
-            errors.append(f"{url}: {exc}")
-    raise requests.RequestException("; ".join(errors))
+def _save_elements(checked_at: float) -> None:
+    """Save the elements held and when CelesTrak last supplied a set."""
+    elements = _current_elements()
+    if elements is None:
+        return
+    tmp = _ELEMENTS_PATH + ".tmp"
+    try:
+        os.makedirs(_DATA_DIR, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"checked_at": checked_at, "elements": elements.raw}, fh)
+        os.replace(tmp, _ELEMENTS_PATH)
+    except OSError as exc:
+        logger.warning("Could not save ISS elements: %s", exc)
+
+
+def _load_elements() -> float:
+    """Load the saved elements. Returns when CelesTrak last supplied a set, or 0."""
+    try:
+        with open(_ELEMENTS_PATH, encoding="utf-8") as fh:
+            saved = json.load(fh)
+        elements = parse_elements(saved["elements"])
+        checked_at = float(saved["checked_at"])
+    except FileNotFoundError:
+        return 0.0
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError) as exc:
+        logger.warning("Ignoring saved ISS elements: %s", exc)
+        return 0.0
+    _adopt_elements(elements)
+    return checked_at
+
+
+class _ElementsFeed:
+    """Decides when to download elements, and from where."""
+
+    def __init__(self) -> None:
+        self._checked_at = 0.0
+        self._failures = 0
+        self._celestrak_hold_until = 0.0
+
+    def load(self) -> float:
+        """Load the saved set. Returns seconds until the next download is due."""
+        self._checked_at = _load_elements()
+        since = time.time() - self._checked_at
+        # A negative age means the clock moved back: download now.
+        return ELEMENTS_REFRESH_S - since if 0.0 <= since < ELEMENTS_REFRESH_S else 0.0
+
+    def refresh(self, session: requests.Session) -> float:
+        """Download elements. Returns seconds until the next try."""
+        if Satrec is None:
+            logger.warning("No ISS position: the sgp4 package is not installed")
+            return ELEMENTS_REFRESH_S
+        if time.monotonic() >= self._celestrak_hold_until:
+            try:
+                _adopt_elements(parse_elements(_fetch_json(session, CELESTRAK_URL)))
+                self._checked_at = time.time()
+                self._failures = 0
+                _save_elements(self._checked_at)
+                return ELEMENTS_REFRESH_S
+            except Exception as exc:
+                self._failures += 1
+                if isinstance(exc, (requests.HTTPError, ValueError)):
+                    # It answered, but not with elements. Do not press it.
+                    self._celestrak_hold_until = time.monotonic() + CELESTRAK_HOLD_S
+                if self._failures <= 3 or self._failures % 20 == 0:
+                    logger.warning(
+                        "CelesTrak ISS elements failed (%dx): %s", self._failures, exc
+                    )
+        else:
+            self._failures += 1
+        held = _current_elements()
+        if held is None or time.time() - held.epoch > FALLBACK_AGE_S:
+            try:
+                if _adopt_elements(parse_elements(_fetch_json(session, FALLBACK_URL))):
+                    logger.info("ISS elements taken from wheretheiss.at")
+                    _save_elements(self._checked_at)
+            except Exception as exc:
+                if self._failures <= 3 or self._failures % 20 == 0:
+                    logger.warning("wheretheiss.at ISS elements failed: %s", exc)
+        if _current_elements() is not None:
+            return _RETRY_WITH_ELEMENTS_S
+        return min(_RETRY_BASE_S * 2 ** min(self._failures - 1, 10), _RETRY_MAX_S)
 
 
 def _fetch_loop() -> None:
-    failures = 0
+    feed = _ElementsFeed()
+    next_elements = time.monotonic() + feed.load()
     crew_failures = 0
     next_crew = 0.0
     while not _stop.is_set():
         session = _session
         if session is None:
             return
-        try:
-            sample = _fetch_position(session)
-            _track.note_fix(sample, time.time())
-            failures = 0
-            logger.debug(
-                "ISS fix lat %.2f lon %.2f", sample.latitude, sample.longitude
-            )
-        except Exception as exc:
-            failures += 1
-            if failures <= 3 or failures % 20 == 0:
-                logger.warning("ISS position fetch failed (%dx): %s", failures, exc)
+        if time.monotonic() >= next_elements:
+            next_elements = time.monotonic() + feed.refresh(session)
         now = time.monotonic()
         if now >= next_crew:
             try:
@@ -762,11 +852,8 @@ def _fetch_loop() -> None:
                 next_crew = now + CREW_RETRY_S
                 if crew_failures <= 3 or crew_failures % 10 == 0:
                     logger.warning("ISS crew fetch failed (%dx): %s", crew_failures, exc)
-        if failures > 0:
-            delay = min(BACKOFF_BASE_S * (2 ** (failures - 1)), BACKOFF_MAX_S)
-        else:
-            delay = POLL_INTERVAL_S
-        if _stop.wait(delay):
+        wait = min(next_elements, next_crew) - time.monotonic()
+        if _stop.wait(max(1.0, wait)):
             return
 
 
@@ -801,11 +888,12 @@ def stop() -> None:
 
 
 def reset_for_tests() -> None:
-    """Stop any fetch and drop cached fixes. Tests only."""
-    global _track, _crew
+    """Stop any fetch and drop cached elements. Tests only."""
+    global _elements, _crew, _pass_cache
     stop()
-    _track = Track()
+    _pass_cache = None
     with _state_lock:
+        _elements = None
         _crew = None
     with _place_lock:
         _place["lat"] = None
@@ -813,13 +901,13 @@ def reset_for_tests() -> None:
         _place["name"] = None
         _place["busy"] = False
         _place["gen"] = int(_place["gen"]) + 1
-    _pass_cache["key"] = None
-    _pass_cache["value"] = None
 
 
-def inject_fix_for_tests(sample: PositionSample, now: float) -> None:
-    """Record a fix without touching the network. Tests only."""
-    _track.note_fix(sample, now)
+def inject_elements_for_tests(elements: Elements) -> None:
+    """Replace the elements without touching the network. Tests only."""
+    global _elements
+    with _state_lock:
+        _elements = elements
 
 
 def inject_crew_for_tests(crew: CrewSnapshot | None) -> None:

@@ -1118,7 +1118,7 @@
   "iss.label.coordinates": "GPS-KOORDINÁTÁK",
   "iss.label.alt": "MAG.",
   "iss.label.vel": "SEB.",
-  "iss.label.last": "FRISSÍTVE",
+  "iss.label.last": "GP KORA",
   "iss.no_link": "NINCS KAPCSOLAT",
   "iss.near_city": "{name} közelében",
   "iss.crew.title": "AZ ŰRBEN",
