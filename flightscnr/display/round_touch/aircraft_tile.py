@@ -25,7 +25,7 @@ import time
 
 import pygame
 
-from display.round_touch import draw as draw_mod, theme
+from display.round_touch import draw as draw_mod, theme, aa_draw
 from i18n import tr
 from utilities.aircraft_photo import get_cached_aircraft_photo
 from utilities.icao_types import format_aircraft_type
@@ -229,8 +229,8 @@ def draw(surface: pygame.Surface, flights: list[dict] | None = None) -> pygame.R
 
     panel = pygame.Surface((width, height), pygame.SRCALPHA)
     radius = theme.s(12)
-    pygame.draw.rect(panel, _FILL, panel.get_rect(), border_radius=radius)
-    pygame.draw.rect(
+    aa_draw.rect(panel, _FILL, panel.get_rect(), border_radius=radius)
+    aa_draw.rect(
         panel, _EDGE, panel.get_rect(), width=max(1, theme.s(1)), border_radius=radius
     )
 

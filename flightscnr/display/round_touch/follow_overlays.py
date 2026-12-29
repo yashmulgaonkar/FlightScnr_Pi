@@ -25,6 +25,7 @@ from typing import Any, Callable
 import pygame
 
 from display.round_touch import settings, theme
+from display.round_touch import aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -228,7 +229,7 @@ def _draw_airports(
                 p1[0] - cx, p1[1] - cy
             ) > max_r:
                 continue
-            pygame.draw.line(surface, color, p0, p1, width_px)
+            aa_draw.line(surface, color, p0, p1, width_px)
 
     if icons and not chart_style:
         # Classic pins ride above the centerlines, as on the radar.
@@ -328,7 +329,7 @@ def _draw_fires(
         if icon is not None:
             surface.blit(icon, icon.get_rect(center=pos))
         else:
-            pygame.draw.circle(surface, (255, 0, 0), pos, max(2, theme.s(3)))
+            aa_draw.circle(surface, (255, 0, 0), pos, max(2, theme.s(3)))
 
 
 # --- Earthquakes --------------------------------------------------------------
@@ -537,7 +538,7 @@ def _stroke_path(surface: pygame.Surface, xy: list[tuple[int, int]]) -> None:
     color = getattr(theme, "SWEEP", (0, 220, 90))
     width = max(2, theme.s(2))
     try:
-        pygame.draw.lines(surface, color, False, xy, width)
+        aa_draw.lines(surface, color, False, xy, width)
     except pygame.error:
         pass
 
@@ -711,7 +712,7 @@ def draw_callout(
             bubble.top = pin_y + theme.s(14)
 
     panel = pygame.Surface((bubble.width, bubble.height), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         panel, fill_rgba, panel.get_rect(), border_radius=max(8, theme.s(10))
     )
     y = pad_y

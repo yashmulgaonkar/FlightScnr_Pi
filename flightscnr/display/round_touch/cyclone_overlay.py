@@ -28,7 +28,7 @@ from typing import Any
 import pygame
 import requests
 
-from display.round_touch import geo, theme
+from display.round_touch import geo, theme, aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -258,14 +258,14 @@ def _motion_end(storm: dict[str, Any]) -> tuple[float, float] | None:
 
 def _draw_symbol(surface: pygame.Surface, x: int, y: int, color, radius: int) -> None:
     """Hurricane glyph: eye plus two spiral arms."""
-    pygame.draw.circle(surface, (0, 0, 0), (x, y), radius + 1)
-    pygame.draw.circle(surface, color, (x, y), radius, max(1, theme.s(2)))
-    pygame.draw.circle(surface, color, (x, y), max(2, radius // 3))
+    aa_draw.circle(surface, (0, 0, 0), (x, y), radius + 1)
+    aa_draw.circle(surface, color, (x, y), radius, max(1, theme.s(2)))
+    aa_draw.circle(surface, color, (x, y), max(2, radius // 3))
     for sign in (1, -1):
         rect = pygame.Rect(0, 0, radius * 2, radius * 2)
         rect.center = (x + sign * radius // 2, y)
         start = 0.4 if sign > 0 else math.pi + 0.4
-        pygame.draw.arc(surface, color, rect, start, start + math.pi * 0.8, max(1, theme.s(2)))
+        aa_draw.arc(surface, color, rect, start, start + math.pi * 0.8, max(1, theme.s(2)))
 
 
 def draw_cyclones(
@@ -327,7 +327,7 @@ def _draw_clipped_line(surface, color, p0, p1, cx, cy, max_r) -> None:
         b = (x0 + ux * min(t + dash, length), y0 + uy * min(t + dash, length))
         if math.hypot(b[0] - cx, b[1] - cy) > max_r:
             break
-        pygame.draw.line(surface, color, a, b, max(1, theme.s(2)))
+        aa_draw.line(surface, color, a, b, max(1, theme.s(2)))
         t += dash + gap
 
 
@@ -345,7 +345,7 @@ def _draw_rim_pointer(surface, storm, x, y, cx, cy, max_r, font) -> None:
         px + math.cos(ang - 2.5) * size,
         py + math.sin(ang - 2.5) * size,
     )
-    pygame.draw.polygon(surface, storm["color"], [tip, left, right])
+    aa_draw.polygon(surface, storm["color"], [tip, left, right])
     if font is None:
         return
     dist_km = geo.local_offset_km(storm["lat"], storm["lon"])[2]

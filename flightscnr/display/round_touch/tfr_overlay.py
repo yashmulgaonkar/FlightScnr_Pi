@@ -35,6 +35,7 @@ import requests
 
 from display.round_touch import airspace_overlay as _sua
 from display.round_touch import geo, theme
+from display.round_touch import aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -515,8 +516,8 @@ def draw_tfrs(
                 continue
             if max(xs) - min(xs) > w * 20 or max(ys) - min(ys) > h * 20:
                 continue
-            pygame.draw.polygon(fill, (*COLOR, 40), pts)
-            pygame.draw.polygon(fill, (*COLOR, 210), pts, line_w)
+            aa_draw.polygon(fill, (*COLOR, 40), pts)
+            aa_draw.polygon(fill, (*COLOR, 210), pts, line_w)
             if len(labels) < 10:
                 lx = sum(xs) // len(xs)
                 ly = sum(ys) // len(ys)
@@ -524,7 +525,7 @@ def draw_tfrs(
                     labels.append((f"TFR {area['name']}", lx, ly))
 
     mask = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.circle(mask, (255, 255, 255, 255), (cx, cy), int(clip_r))
+    aa_draw.circle(mask, (255, 255, 255, 255), (cx, cy), int(clip_r))
     fill.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
     surface.blit(fill, (0, 0))
 

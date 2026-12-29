@@ -28,6 +28,7 @@ from display.round_touch import draw as draw_mod
 from display.round_touch import live_map
 from display.round_touch import route_map as _rm
 from i18n import tr
+from display.round_touch import aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -466,7 +467,7 @@ def draw(surface: pygame.Surface, flights) -> None:
     _draw_runways(panel)
 
     mask = pygame.Surface((side, side), pygame.SRCALPHA)
-    pygame.draw.circle(mask, (255, 255, 255, 255), (side // 2, side // 2), side // 2)
+    aa_draw.circle(mask, (255, 255, 255, 255), (side // 2, side // 2), side // 2)
     clipped = panel.copy()
     clipped.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     rect = clipped.get_rect(center=(theme.CENTER_X, theme.CENTER_Y))

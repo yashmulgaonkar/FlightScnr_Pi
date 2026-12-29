@@ -30,6 +30,7 @@ from utilities.airline_branding import display_flight_id_for_flight
 from utilities.icao_types import format_aircraft_type
 from utilities.overhead import load_tracked_callsign
 from utilities.route_labels import route_display_lines
+from display.round_touch import aa_draw
 
 try:
     from config import web_portal_url
@@ -95,8 +96,8 @@ def draw_tracking_cleared_popup(surface: pygame.Surface) -> None:
     w = max(l.get_width() for l in lines) + theme.s(44)
     panel = pygame.Rect(0, 0, max(w, theme.s(230)), theme.s(118))
     panel.center = (theme.CENTER_X, theme.CENTER_Y)
-    pygame.draw.rect(surface, (18, 20, 24), panel, border_radius=theme.s(14))
-    pygame.draw.rect(surface, theme.GRID, panel, width=1, border_radius=theme.s(14))
+    aa_draw.rect(surface, (18, 20, 24), panel, border_radius=theme.s(14))
+    aa_draw.rect(surface, theme.GRID, panel, width=1, border_radius=theme.s(14))
     y = panel.top + theme.s(14)
     for line in lines:
         surface.blit(line, line.get_rect(midtop=(panel.centerx, y)))
@@ -105,8 +106,8 @@ def draw_tracking_cleared_popup(surface: pygame.Surface) -> None:
     label = btn_font.render("OK", True, (240, 244, 248))
     r = pygame.Rect(0, 0, label.get_width() + theme.s(28), label.get_height() + theme.s(12))
     r.center = (panel.centerx, panel.bottom - theme.s(24))
-    pygame.draw.rect(surface, (26, 120, 52), r, border_radius=r.height // 2)
-    pygame.draw.rect(surface, theme.GRID, r, width=1, border_radius=r.height // 2)
+    aa_draw.rect(surface, (26, 120, 52), r, border_radius=r.height // 2)
+    aa_draw.rect(surface, theme.GRID, r, width=1, border_radius=r.height // 2)
     surface.blit(label, label.get_rect(center=r.center))
     _tracking_cleared_ok_rect = pygame.Rect(r).inflate(theme.s(6), theme.s(6))
     _tracking_cleared_panel_rect = pygame.Rect(panel)
@@ -219,7 +220,7 @@ def _draw_live_scrim(
         return
     h = height + pad_y * 2
     plate = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         plate,
         (0, 0, 0, 110),
         plate.get_rect(),
@@ -407,8 +408,8 @@ def draw_follow_photo_popup(surface: pygame.Surface, data: dict | None) -> None:
     card_h = min(card_h, theme.VISIBLE_RADIUS * 2 - theme.s(48))
     card = pygame.Rect(0, 0, card_w, card_h)
     card.center = (theme.CENTER_X, theme.CENTER_Y)
-    pygame.draw.rect(surface, (18, 24, 32), card, border_radius=theme.s(10))
-    pygame.draw.rect(surface, theme.GRID, card, max(1, theme.s(1)), border_radius=theme.s(10))
+    aa_draw.rect(surface, (18, 24, 32), card, border_radius=theme.s(10))
+    aa_draw.rect(surface, theme.GRID, card, max(1, theme.s(1)), border_radius=theme.s(10))
 
     surface.blit(title_img, title_img.get_rect(midtop=(card.centerx, card.top + pad)))
     if isinstance(photo, pygame.Surface):
@@ -420,8 +421,8 @@ def draw_follow_photo_popup(surface: pygame.Surface, data: dict | None) -> None:
     # Circular X close affordance at the top-right of the card.
     close_r = max(theme.s(14), theme.s(12))
     close_c = (card.right - close_r - theme.s(4), card.top + close_r + theme.s(4))
-    pygame.draw.circle(surface, (40, 48, 58), close_c, close_r)
-    pygame.draw.circle(surface, theme.LABEL, close_c, close_r, max(1, theme.s(1)))
+    aa_draw.circle(surface, (40, 48, 58), close_c, close_r)
+    aa_draw.circle(surface, theme.LABEL, close_c, close_r, max(1, theme.s(1)))
     x_font = draw.load_font(theme.s(14), bold=True)
     x_img = x_font.render("×", True, theme.LABEL)
     surface.blit(x_img, x_img.get_rect(center=close_c))
@@ -1171,7 +1172,7 @@ def _draw_progress_bar(surface, data, y: int) -> int:
     x0 = theme.CENTER_X - bar_w // 2
     bar_y = y + (row_h - bar_h) // 2
     bar_rect = pygame.Rect(x0, bar_y, bar_w, bar_h)
-    pygame.draw.rect(surface, theme.GRID, bar_rect, 1)
+    aa_draw.rect(surface, theme.GRID, bar_rect, 1)
 
     progress = _calc_progress(data)
     is_live = data.get("is_live", True)
@@ -1179,10 +1180,10 @@ def _draw_progress_bar(surface, data, y: int) -> int:
 
     flown_w = int(bar_w * progress)
     if flown_w > 0:
-        pygame.draw.rect(surface, flown_color, pygame.Rect(x0, bar_y, flown_w, bar_h))
+        aa_draw.rect(surface, flown_color, pygame.Rect(x0, bar_y, flown_w, bar_h))
 
     if flown_w < bar_w:
-        pygame.draw.rect(
+        aa_draw.rect(
             surface,
             theme.GRID,
             pygame.Rect(x0 + flown_w, bar_y, bar_w - flown_w, bar_h),

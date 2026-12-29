@@ -19,6 +19,8 @@ import time
 
 import pygame
 
+from display.round_touch import aa_draw
+
 logger = logging.getLogger(__name__)
 
 _ASSETS_DIR = os.path.join(
@@ -622,8 +624,8 @@ def _spinning_rotor_surface(radius: int, color, phase: int) -> pygame.Surface:
     surf = pygame.Surface((side, side), pygame.SRCALPHA)
     oc = side // 2
     hub = max(1, int(round(radius * 0.20)))
-    pygame.draw.circle(surf, (*rgb, 62), (oc, oc), radius)
-    pygame.draw.circle(surf, (0, 0, 0, 0), (oc, oc), hub)
+    aa_draw.circle(surf, (*rgb, 62), (oc, oc), radius)
+    aa_draw.circle(surf, (0, 0, 0, 0), (oc, oc), hub)
     blade_w = max(1, radius // 6)
     step = 180.0 / _ROTOR_STEPS
     for lag, alpha in ((0, 215), (1, 100), (2, 42)):
@@ -632,11 +634,11 @@ def _spinning_rotor_surface(radius: int, color, phase: int) -> pygame.Surface:
             rad = math.radians(deg + extra)
             dx = math.sin(rad) * radius
             dy = -math.cos(rad) * radius
-            pygame.draw.line(
+            aa_draw.line(
                 surf, (*rgb, alpha),
                 (oc, oc), (oc + dx, oc + dy), blade_w,
             )
-    pygame.draw.circle(surf, (*rgb, 230), (oc, oc), max(1, hub - 1))
+    aa_draw.circle(surf, (*rgb, 230), (oc, oc), max(1, hub - 1))
     _rotor_cache[key] = surf
     return surf
 

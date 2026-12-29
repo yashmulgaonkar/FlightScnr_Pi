@@ -42,7 +42,7 @@ except ImportError:
             return "http://localhost"
         return f"http://{name}.local"
 
-from display.round_touch import alert_prefs, draw, nav, settings, theme
+from display.round_touch import alert_prefs, draw, nav, settings, theme, aa_draw
 from i18n import available_languages, catalog_for, tr
 
 PAGE_MAIN = 0
@@ -1094,7 +1094,7 @@ def _draw_targets_blip_preview(
     )
     alpha = settings.blip_opacity()
     if alpha >= 100:
-        pygame.draw.circle(surface, color, (cx, cy), r)
+        aa_draw.circle(surface, color, (cx, cy), r)
         return
     dot = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
     pygame.draw.circle(
@@ -1205,21 +1205,21 @@ def _draw_targets_editor(surface, kind: str) -> int:
         cxs = x0 + (idx % 7) * cell + cell // 2
         cys = y0 + (idx // 7) * cell + cell // 2
         if rgb is None:
-            pygame.draw.circle(surface, (30, 38, 32), (cxs, cys), dot_r)
-            pygame.draw.circle(surface, theme.MUTED, (cxs, cys), dot_r, 1)
+            aa_draw.circle(surface, (30, 38, 32), (cxs, cys), dot_r)
+            aa_draw.circle(surface, theme.MUTED, (cxs, cys), dot_r, 1)
             a_img = small_font.render("A", True, theme.LABEL)
             surface.blit(a_img, a_img.get_rect(center=(cxs, cys)))
             selected = current is None
         else:
-            pygame.draw.circle(surface, rgb, (cxs, cys), dot_r)
+            aa_draw.circle(surface, rgb, (cxs, cys), dot_r)
             selected = current is not None and tuple(rgb) == tuple(current)
         if selected:
-            pygame.draw.circle(
+            aa_draw.circle(
                 surface, (255, 255, 255), (cxs, cys),
                 dot_r + theme.s(3), max(1, theme.s(2)),
             )
         else:
-            pygame.draw.circle(surface, theme.GRID, (cxs, cys), dot_r, 1)
+            aa_draw.circle(surface, theme.GRID, (cxs, cys), dot_r, 1)
         hit = pygame.Rect(0, 0, cell, cell)
         hit.center = (cxs, cys)
         _atc_picker_hits.append(("tgt_swatch", key, hit))
@@ -1271,8 +1271,8 @@ def _draw_targets_editor(surface, kind: str) -> int:
         active = value == active_value
         fill = _CARD_FILL_FOCUS if active else _CARD_FILL
         border = theme.SWEEP if active else _CARD_BORDER
-        pygame.draw.rect(surface, fill, rect, border_radius=rect.height // 2)
-        pygame.draw.rect(
+        aa_draw.rect(surface, fill, rect, border_radius=rect.height // 2)
+        aa_draw.rect(
             surface, border, rect,
             max(1, theme.s(2)) if active else 1,
             border_radius=rect.height // 2,
@@ -1462,11 +1462,11 @@ def _draw_time_picker(surface, kind: str) -> int:
             selected = number == minute
             label = f"{number:02d}"
         if selected:
-            pygame.draw.circle(surface, theme.SWEEP, (px, py), dot_r)
+            aa_draw.circle(surface, theme.SWEEP, (px, py), dot_r)
             img = num_font.render(label, True, (10, 16, 12))
         else:
-            pygame.draw.circle(surface, _CARD_FILL, (px, py), dot_r)
-            pygame.draw.circle(surface, _CARD_BORDER, (px, py), dot_r, 1)
+            aa_draw.circle(surface, _CARD_FILL, (px, py), dot_r)
+            aa_draw.circle(surface, _CARD_BORDER, (px, py), dot_r, 1)
             img = num_font.render(label, True, theme.MUTED)
         surface.blit(img, img.get_rect(center=(px, py)))
         hit = pygame.Rect(0, 0, dot_r * 2 + theme.s(8), dot_r * 2 + theme.s(8))
@@ -1485,8 +1485,8 @@ def _draw_time_picker(surface, kind: str) -> int:
         active = (label == "PM") == pm
         fill = _CARD_FILL_FOCUS if active else _CARD_FILL
         border = theme.SWEEP if active else _CARD_BORDER
-        pygame.draw.rect(surface, fill, rect, border_radius=pill_h // 2)
-        pygame.draw.rect(surface, border, rect,
+        aa_draw.rect(surface, fill, rect, border_radius=pill_h // 2)
+        aa_draw.rect(surface, border, rect,
                          max(1, theme.s(2)) if active else 1,
                          border_radius=pill_h // 2)
         img = small_font.render(label, True,
@@ -1592,14 +1592,14 @@ def draw_atc_picker(
     # Draw a geometric X — unicode glyphs often fail on the Pi font set.
     inset = max(6, theme.s(7))
     x_w = max(2, theme.s(2))
-    pygame.draw.line(
+    aa_draw.line(
         surface,
         theme.LABEL,
         (close_rect.left + inset, close_rect.top + inset),
         (close_rect.right - inset, close_rect.bottom - inset),
         x_w,
     )
-    pygame.draw.line(
+    aa_draw.line(
         surface,
         theme.LABEL,
         (close_rect.right - inset, close_rect.top + inset),
@@ -1664,8 +1664,8 @@ def draw_atc_picker(
             # Same pill chrome as the settings cards.
             fill = _CARD_FILL_FOCUS if selected else _CARD_FILL
             border = theme.SWEEP if selected else _CARD_BORDER
-            pygame.draw.rect(surface, fill, row_rect, border_radius=radius)
-            pygame.draw.rect(
+            aa_draw.rect(surface, fill, row_rect, border_radius=radius)
+            aa_draw.rect(
                 surface,
                 border,
                 row_rect,
@@ -1760,8 +1760,8 @@ def _draw_system_button(
         fill = _SYSTEM_BTN_FILL
         border = _SYSTEM_BTN_BORDER
     radius = max(theme.s(8), btn_h // 3)
-    pygame.draw.rect(surface, fill, rect, border_radius=radius)
-    pygame.draw.rect(
+    aa_draw.rect(surface, fill, rect, border_radius=radius)
+    aa_draw.rect(
         surface, border, rect, width=max(1, theme.s(2)), border_radius=radius
     )
 
@@ -1878,8 +1878,8 @@ def draw_confirm_panel(
     panel_rect.center = (theme.CENTER_X, theme.CENTER_Y)
     border = _SYSTEM_BTN_DANGER_BORDER if danger else _SYSTEM_BTN_BORDER
     radius = theme.s(10)
-    pygame.draw.rect(surface, (8, 28, 14), panel_rect, border_radius=radius)
-    pygame.draw.rect(
+    aa_draw.rect(surface, (8, 28, 14), panel_rect, border_radius=radius)
+    aa_draw.rect(
         surface, border, panel_rect, max(1, theme.s(2)), border_radius=radius
     )
 
@@ -1898,8 +1898,8 @@ def draw_confirm_panel(
     cancel_rect.right = theme.CENTER_X - btn_gap // 2
     confirm_rect.left = theme.CENTER_X + btn_gap // 2
 
-    pygame.draw.rect(surface, (20, 40, 24), cancel_rect, border_radius=theme.s(8))
-    pygame.draw.rect(
+    aa_draw.rect(surface, (20, 40, 24), cancel_rect, border_radius=theme.s(8))
+    aa_draw.rect(
         surface, theme.GRID, cancel_rect, max(1, theme.s(1)), border_radius=theme.s(8)
     )
     cancel_label = btn_font.render(cancel_text, True, theme.LABEL)
@@ -1907,8 +1907,8 @@ def draw_confirm_panel(
 
     confirm_fill = _SYSTEM_BTN_DANGER_FILL if danger else _SYSTEM_BTN_FILL
     confirm_border = _SYSTEM_BTN_DANGER_BORDER if danger else _SYSTEM_BTN_BORDER
-    pygame.draw.rect(surface, confirm_fill, confirm_rect, border_radius=theme.s(8))
-    pygame.draw.rect(
+    aa_draw.rect(surface, confirm_fill, confirm_rect, border_radius=theme.s(8))
+    aa_draw.rect(
         surface,
         confirm_border,
         confirm_rect,
@@ -1948,8 +1948,8 @@ def draw_reboot_progress_popup(
     panel_rect = pygame.Rect(0, 0, panel_w, panel_h)
     panel_rect.center = (theme.CENTER_X, theme.CENTER_Y)
     radius = theme.s(10)
-    pygame.draw.rect(surface, (8, 28, 14), panel_rect, border_radius=radius)
-    pygame.draw.rect(
+    aa_draw.rect(surface, (8, 28, 14), panel_rect, border_radius=radius)
+    aa_draw.rect(
         surface,
         _SYSTEM_BTN_DANGER_BORDER,
         panel_rect,
@@ -2270,8 +2270,8 @@ def _draw_card(
     else:
         fill = _CARD_FILL_FOCUS if focused else _CARD_FILL
         border = theme.GRID if focused else _CARD_BORDER
-    pygame.draw.rect(surface, fill, rect, border_radius=radius)
-    pygame.draw.rect(
+    aa_draw.rect(surface, fill, rect, border_radius=radius)
+    aa_draw.rect(
         surface, border, rect,
         width=max(1, theme.s(2)) if focused else 1, border_radius=radius,
     )
@@ -3004,13 +3004,13 @@ def _draw_quiet_dim_slider_row(surface, ry: int, focused: bool) -> None:
     ring = (theme.SWEEP if enabled else theme.HINT)
     r_icon = icon.width // 2 - theme.s(1)
     shade = int(255 * pct / 100) if enabled else 150
-    pygame.draw.circle(
+    aa_draw.circle(
         surface, (shade, shade, shade), icon.center, r_icon - theme.s(2)
     )
-    pygame.draw.circle(surface, ring, icon.center, r_icon, lw)
+    aa_draw.circle(surface, ring, icon.center, r_icon, lw)
     if off_active:
         off = int(r_icon * 0.7071)
-        pygame.draw.line(
+        aa_draw.line(
             surface, ring,
             (icon.centerx - off, icon.centery + off),
             (icon.centerx + off, icon.centery - off),
@@ -3971,8 +3971,8 @@ def draw_info(
                     swatch_size,
                 )
                 if preview.right < theme.CENTER_X + theme.VISIBLE_RADIUS - theme.s(4):
-                    pygame.draw.rect(surface, rgb, preview)
-                    pygame.draw.rect(surface, theme.GRID, preview, max(1, theme.s(1)))
+                    aa_draw.rect(surface, rgb, preview)
+                    aa_draw.rect(surface, theme.GRID, preview, max(1, theme.s(1)))
 
             # Crayon-box grid: tap a swatch to set this group's color.
             cell = _swatch_cell()
@@ -3984,15 +3984,15 @@ def draw_info(
                 cys = gy0 + (idx // _SWATCH_COLS) * cell + cell // 2
                 if cys + dot_r < top or cys - dot_r > bottom:
                     continue
-                pygame.draw.circle(surface, swatch, (cxs, cys), dot_r)
+                aa_draw.circle(surface, swatch, (cxs, cys), dot_r)
                 if tuple(swatch) == tuple(rgb):
                     # Selected crayon: white ring with a breathing gap.
-                    pygame.draw.circle(
+                    aa_draw.circle(
                         surface, (255, 255, 255), (cxs, cys),
                         dot_r + theme.s(4), max(1, theme.s(2)),
                     )
                 else:
-                    pygame.draw.circle(
+                    aa_draw.circle(
                         surface, theme.GRID, (cxs, cys), dot_r, 1
                     )
 
@@ -4020,7 +4020,7 @@ def draw_info(
                         (tri_cx - tri_r // 2, tri_cy + tri_r),
                         (tri_cx + tri_r, tri_cy),
                     ]
-                pygame.draw.polygon(surface, theme.MUTED, pts)
+                aa_draw.polygon(surface, theme.MUTED, pts)
 
             slider_y0 = exp_y + exp_h
             if expanded:

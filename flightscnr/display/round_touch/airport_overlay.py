@@ -30,6 +30,7 @@ from typing import Any
 import pygame
 
 from display.round_touch import draw, geo, theme
+from display.round_touch import aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -341,9 +342,9 @@ def _fallback_mark(surface: pygame.Surface, x: int, y: int) -> None:
     """Tiny cross if the PNG failed to load."""
     color = getattr(theme, "AIRPORT", (120, 150, 175))
     r = max(2, theme.s(3))
-    pygame.draw.circle(surface, color, (int(x), int(y)), r, max(1, theme.s(1)))
-    pygame.draw.line(surface, color, (x - r, y), (x + r, y), max(1, theme.s(1)))
-    pygame.draw.line(surface, color, (x, y - r), (x, y + r), max(1, theme.s(1)))
+    aa_draw.circle(surface, color, (int(x), int(y)), r, max(1, theme.s(1)))
+    aa_draw.line(surface, color, (x - r, y), (x + r, y), max(1, theme.s(1)))
+    aa_draw.line(surface, color, (x, y - r), (x, y + r), max(1, theme.s(1)))
 
 
 def _runway_color():
@@ -381,7 +382,7 @@ def _draw_runway(
         if _map_style() in ("light", "voyager", "streets", "toner", "satellite", "seamap")
         else max(1, theme.s(2))
     )
-    pygame.draw.line(surface, _runway_color(), (x0, y0), (x1, y1), width)
+    aa_draw.line(surface, _runway_color(), (x0, y0), (x1, y1), width)
 
 
 def _draw_marker(
@@ -690,7 +691,7 @@ def draw_callout(
             bubble.top = pin_y + theme.s(14)
 
     panel = pygame.Surface((bubble.width, bubble.height), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         panel,
         fill_rgba,
         panel.get_rect(),

@@ -28,6 +28,7 @@ import pygame
 from display.round_touch import draw, flags, nav, route_map, settings, theme
 from i18n import tr
 from utilities import iss as iss_feed
+from display.round_touch import aa_draw
 
 VALUE_WHITE = (255, 255, 255)
 LABEL_MUTED = (132, 146, 160)
@@ -436,7 +437,7 @@ def _paint_basemap(chart: pygame.Surface) -> None:
 def _clip_rounded(chart: pygame.Surface) -> None:
     """Keep the chart inside its rounded border. Square corners were showing past it."""
     mask = pygame.Surface(chart.get_size(), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         mask,
         (255, 255, 255, 255),
         mask.get_rect(),
@@ -448,7 +449,7 @@ def _clip_rounded(chart: pygame.Surface) -> None:
 def _draw_chart_border(surface: pygame.Surface, rect: pygame.Rect) -> None:
     style = route_map._route_map_style()
     border = (40, 60, 80) if style in _LIGHT_STYLES else (52, 66, 80)
-    pygame.draw.rect(
+    aa_draw.rect(
         surface,
         border,
         rect,
@@ -536,7 +537,7 @@ def draw_radar_blip(surface: pygame.Surface, now: float | None = None) -> None:
     color = _radar_icon_color(fix.altitude_km)
     icon = _radar_marker(_radar_icon_size(), color)
     if icon is None:
-        pygame.draw.circle(surface, color, point, max(3, theme.s(4)))
+        aa_draw.circle(surface, color, point, max(3, theme.s(4)))
         return
     surface.blit(icon, icon.get_rect(center=point))
 
@@ -547,7 +548,7 @@ def _draw_marker(surface: pygame.Surface, x: int, y: int) -> None:
     rect = map_rect()
     if icon is None:
         if rect.collidepoint(x, y):
-            pygame.draw.circle(surface, theme.AIRCRAFT, (x, y), max(3, theme.s(4)))
+            aa_draw.circle(surface, theme.AIRCRAFT, (x, y), max(3, theme.s(4)))
         return
     icon_rect = icon.get_rect(center=(x, y))
     visible = icon_rect.clip(rect)
@@ -638,7 +639,7 @@ def _draw_hud_row(
     rule_bottom = value_y + value_h // 2
     for (x, width), (next_x, next_width) in zip(centers, centers[1:]):
         edge = int((x + width / 2.0 + next_x - next_width / 2.0) / 2.0)
-        pygame.draw.line(
+        aa_draw.line(
             surface, RULE_DIM, (edge, rule_top), (edge, rule_bottom), max(1, theme.s(1))
         )
     for (x, width), (label, value, unit, value_color) in zip(centers, cells):
@@ -875,7 +876,7 @@ def _draw_tracker_hud(surface: pygame.Surface, fix: iss_feed.ISSFix, now: float)
     )
     rule_half = int(theme.VISIBLE_RADIUS * 0.46)
     rule_y = int(layout["rule_y"])
-    pygame.draw.line(
+    aa_draw.line(
         surface,
         RULE_DIM,
         (theme.CENTER_X - rule_half, rule_y),
@@ -905,10 +906,10 @@ def _draw_track_glow(
         for points in segments:
             if len(points) < 2:
                 continue
-            pygame.draw.lines(glow, (*color, alpha), False, points, width)
+            aa_draw.lines(glow, (*color, alpha), False, points, width)
             # Thick polylines leave notches at the joints; round them off.
             for point in points:
-                pygame.draw.circle(glow, (*color, alpha), point, width // 2)
+                aa_draw.circle(glow, (*color, alpha), point, width // 2)
     chart.blit(glow, (0, 0))
 
 
@@ -929,7 +930,7 @@ def _draw_map(surface: pygame.Surface, now: float) -> None:
         flown = [local(seg) for seg in _track_segments(_trail_behind(past))]
         _draw_track_glow(chart, flown, accent, line_w)
         for points in flown:
-            pygame.draw.lines(chart, accent, False, points, line_w)
+            aa_draw.lines(chart, accent, False, points, line_w)
         for segment in _track_segments(future):
             route_map._draw_dashed_polyline(
                 chart, local(segment), (*accent, 200), width=line_w
@@ -993,12 +994,12 @@ def _star(
         angle = rotation + index * math.pi / 5.0
         arm = radius if index % 2 == 0 else inner
         points.append((cx + arm * math.cos(angle), cy + arm * math.sin(angle)))
-    pygame.draw.polygon(surface, color, points)
+    aa_draw.polygon(surface, color, points)
 
 
 def _paint_china(surface: pygame.Surface) -> None:
     width, height = surface.get_size()
-    pygame.draw.rect(surface, (222, 41, 16), (0, 0, width, height))
+    aa_draw.rect(surface, (222, 41, 16), (0, 0, width, height))
     # Construction sheet is 30 by 20. The large star sits in the upper hoist.
     large = (5.0 / 30.0 * width, 5.0 / 20.0 * height)
     _star(surface, large[0], large[1], 3.0 / 20.0 * height, (255, 222, 0), -math.pi / 2)
@@ -1018,14 +1019,14 @@ def _paint_united_states(surface: pygame.Surface) -> None:
     width, height = surface.get_size()
     red = (191, 10, 48)
     white = (255, 255, 255)
-    pygame.draw.rect(surface, red, (0, 0, width, height))
+    aa_draw.rect(surface, red, (0, 0, width, height))
     for index in range(1, 13, 2):
         y0 = index * height // 13
         y1 = (index + 1) * height // 13
-        pygame.draw.rect(surface, white, (0, y0, width, max(1, y1 - y0)))
+        aa_draw.rect(surface, white, (0, y0, width, max(1, y1 - y0)))
     canton_w = width * 2 // 5
     canton_h = height * 7 // 13
-    pygame.draw.rect(surface, (0, 40, 104), (0, 0, canton_w, canton_h))
+    aa_draw.rect(surface, (0, 40, 104), (0, 0, canton_w, canton_h))
     for row in range(9):
         count = 6 if row % 2 == 0 else 5
         for col in range(count):
@@ -1038,9 +1039,9 @@ def _paint_canada(surface: pygame.Surface) -> None:
     width, height = surface.get_size()
     red = (255, 0, 0)
     band = width // 4
-    pygame.draw.rect(surface, red, (0, 0, band, height))
-    pygame.draw.rect(surface, (255, 255, 255), (band, 0, width - 2 * band, height))
-    pygame.draw.rect(surface, red, (width - band, 0, band, height))
+    aa_draw.rect(surface, red, (0, 0, band, height))
+    aa_draw.rect(surface, (255, 255, 255), (band, 0, width - 2 * band, height))
+    aa_draw.rect(surface, red, (width - band, 0, band, height))
     # Radius vs angle, measured from the top. Deep notches separate the lobes.
     profile = (
         (0, 1.00), (14, 0.42), (28, 0.78), (42, 0.36),
@@ -1060,9 +1061,9 @@ def _paint_canada(surface: pygame.Surface) -> None:
     scale = height * 0.40
     cx = width / 2.0
     cy = height * 0.46
-    pygame.draw.polygon(surface, red, [(cx + x * scale, cy + y * scale) for x, y in leaf])
+    aa_draw.polygon(surface, red, [(cx + x * scale, cy + y * scale) for x, y in leaf])
     stem_w = max(2, int(scale * 0.12))
-    pygame.draw.rect(
+    aa_draw.rect(
         surface,
         red,
         (int(cx - stem_w / 2), int(cy + 0.28 * scale), stem_w, int(0.42 * scale)),
@@ -1076,7 +1077,7 @@ def _paint_flag(surface: pygame.Surface, code: str, rect: pygame.Rect) -> None:
     if loaded is not None:
         placed = loaded.get_rect(midleft=(rect.x, rect.centery))
         surface.blit(loaded, placed)
-        pygame.draw.rect(surface, (0, 0, 0), placed, 1)
+        aa_draw.rect(surface, (0, 0, 0), placed, 1)
         return
     big = pygame.Surface((max(8, rect.width * 4), max(6, rect.height * 4)))
     stripes = {
@@ -1116,7 +1117,7 @@ def _paint_flag(surface: pygame.Surface, code: str, rect: pygame.Rect) -> None:
         big.fill((50, 54, 62))
     fitted = pygame.transform.smoothscale(big, (rect.width, rect.height))
     surface.blit(fitted, rect.topleft)
-    pygame.draw.rect(surface, (0, 0, 0), rect, 1)
+    aa_draw.rect(surface, (0, 0, 0), rect, 1)
 
 
 _NAME_SIZES = (15, 14, 13, 12)
@@ -1252,7 +1253,7 @@ def _draw_crew_section(
     _blit_outlined(surface, font, name, (left + font.size(name)[0] // 2, y + h // 2), _accent())
     surface.blit(station, station.get_rect(midright=(right, y + h // 2)))
     y += h + theme.s(3)
-    pygame.draw.line(surface, RULE_DIM, (left, y), (right, y), max(1, theme.s(1)))
+    aa_draw.line(surface, RULE_DIM, (left, y), (right, y), max(1, theme.s(1)))
     return y + theme.s(4)
 
 
@@ -1261,7 +1262,7 @@ def _fade_edge(surface: pygame.Surface, edge: int, height: int, *, top: bool) ->
     layer = pygame.Surface((surface.get_width(), height), pygame.SRCALPHA)
     for row in range(height):
         alpha = int(255 * (1 - row / height)) if top else int(255 * row / height)
-        pygame.draw.line(layer, (0, 0, 0, alpha), (0, row), (surface.get_width(), row))
+        aa_draw.line(layer, (0, 0, 0, alpha), (0, row), (surface.get_width(), row))
     surface.blit(layer, (0, edge if top else edge - height))
 
 

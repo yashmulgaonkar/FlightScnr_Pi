@@ -31,6 +31,7 @@ import pygame
 from display.round_touch import draw, settings, theme
 from i18n import tr
 from utilities import sun_moon
+from display.round_touch import aa_draw
 
 # sun_moon.phase_name() returns English identifiers; map them to catalog keys.
 _PHASE_KEYS = {
@@ -189,7 +190,7 @@ def _moon_image(size: int) -> pygame.Surface | None:
 
 
 def _draw_disc_fallback(surface: pygame.Surface, center: tuple[int, int], radius: int) -> None:
-    pygame.draw.circle(surface, (188, 190, 196), center, radius)
+    aa_draw.circle(surface, (188, 190, 196), center, radius)
 
 
 def format_event_time(dt: datetime | None) -> str:
@@ -242,7 +243,7 @@ def _starfield() -> pygame.Surface:
         roll = rng.random()
         tier = tiers[0] if roll < 0.5 else (tiers[1] if roll < 0.85 else tiers[2])
         px = 3 if tier is tiers[2] else 2
-        pygame.draw.rect(
+        aa_draw.rect(
             surf, (*tier, 255),
             pygame.Rect(int(theme.CENTER_X + x), int(theme.CENTER_Y + y), px, px),
         )

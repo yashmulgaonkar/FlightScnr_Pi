@@ -44,6 +44,7 @@ import pygame
 
 from display.round_touch import draw, power_menu, settings, theme, weather_data, weather_icons
 from i18n import format_date, format_weekday, tr
+from display.round_touch import aa_draw
 
 # Kept for the app's footer dispatch; this screen has no footer buttons.
 FOOTER_BUTTONS: tuple[str, ...] = ()
@@ -265,7 +266,7 @@ def _vignette(size: int) -> pygame.Surface:
         t = i / steps                      # 0 at the rim -> 1 at the inner edge
         r = rim * (1.0 - _VIGNETTE_REACH * t)
         alpha = int(_VIGNETTE_ALPHA * (1 - t) ** 1.7)
-        pygame.draw.circle(layer, (*_RIM, alpha), (small // 2, small // 2), max(1, int(r)))
+        aa_draw.circle(layer, (*_RIM, alpha), (small // 2, small // 2), max(1, int(r)))
     out = pygame.transform.smoothscale(layer, (size, size))
     _cache[key] = out
     return out
@@ -371,10 +372,10 @@ def _rim_card(top: float, bottom: float, fill_top, fill_bottom,
                   (0, row, big[0], 1))
     mask = pygame.Surface(big, pygame.SRCALPHA)
     mask.fill((255, 255, 255, 0))
-    pygame.draw.polygon(mask, (255, 255, 255, 255), poly)
+    aa_draw.polygon(mask, (255, 255, 255, 255), poly)
     grad.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
     if edge:
-        pygame.draw.lines(grad, edge, True, poly, max(1, _SS))
+        aa_draw.lines(grad, edge, True, poly, max(1, _SS))
     out = pygame.transform.smoothscale(grad, (w, h))
     _cache[key] = out
     return out, pos
@@ -387,8 +388,8 @@ def _pill(size: tuple[int, int]) -> pygame.Surface:
     w, h = size[0] * _SS, size[1] * _SS
     layer = pygame.Surface((w, h), pygame.SRCALPHA)
     layer.fill((*_PILL_FILL[:3], 0))
-    pygame.draw.rect(layer, _PILL_FILL, (0, 0, w, h), border_radius=h // 2)
-    pygame.draw.rect(layer, _CARD_EDGE, (0, 0, w, h), max(1, _SS), border_radius=h // 2)
+    aa_draw.rect(layer, _PILL_FILL, (0, 0, w, h), border_radius=h // 2)
+    aa_draw.rect(layer, _CARD_EDGE, (0, 0, w, h), max(1, _SS), border_radius=h // 2)
     out = pygame.transform.smoothscale(layer, size)
     _cache[key] = out
     return out
@@ -430,9 +431,9 @@ def _monotone(ys: list[float], samples: int = 14) -> list[tuple[float, float]]:
 
 def _thick_polyline(d, color, pts, width):
     w = max(1, int(round(width)))
-    pygame.draw.lines(d, color, False, pts, w)
+    aa_draw.lines(d, color, False, pts, w)
     for p in pts[:: max(1, len(pts) // 40)] + [pts[-1]]:
-        pygame.draw.circle(d, color, (int(p[0]), int(p[1])), max(1, w // 2))
+        aa_draw.circle(d, color, (int(p[0]), int(p[1])), max(1, w // 2))
 
 
 # --- helpers --------------------------------------------------------------------
@@ -520,8 +521,8 @@ def _round_button(size: int) -> pygame.Surface:
     big = size * _SS
     layer = pygame.Surface((big, big), pygame.SRCALPHA)
     layer.fill((*_POWER_FILL, 0))
-    pygame.draw.circle(layer, _POWER_RING, (big // 2, big // 2), big // 2 - 1)
-    pygame.draw.circle(layer, _POWER_FILL, (big // 2, big // 2), big // 2 - 1 - max(2, int(_u(1.2) * _SS)))
+    aa_draw.circle(layer, _POWER_RING, (big // 2, big // 2), big // 2 - 1)
+    aa_draw.circle(layer, _POWER_FILL, (big // 2, big // 2), big // 2 - 1 - max(2, int(_u(1.2) * _SS)))
     _cache[key] = pygame.transform.smoothscale(layer, (size, size))
     return _cache[key]
 
@@ -853,7 +854,7 @@ def _draw_trend(surf, wx: dict) -> None:
     for t in grid:
         gy = ly(ty(t, plot_top))
         x = 0.0
-        pygame.draw.line(layer, _GRID, (0, gy), (layer.get_width(), gy), max(1, int(0.5 * k)))
+        aa_draw.line(layer, _GRID, (0, gy), (layer.get_width(), gy), max(1, int(0.5 * k)))
 
     def curve(key):
         pts = _monotone([ty(d[key], plot_top) for d in days])
@@ -863,7 +864,7 @@ def _draw_trend(surf, wx: dict) -> None:
     if n > 1:
         band = pygame.Surface(layer.get_size(), pygame.SRCALPHA)
         band.fill((*_BAND[:3], 0))
-        pygame.draw.polygon(band, _BAND, hi_pts + lo_pts[::-1])
+        aa_draw.polygon(band, _BAND, hi_pts + lo_pts[::-1])
         layer.blit(band, (0, 0))
         _thick_polyline(layer, _LO_LINE, lo_pts, 1.6 * k)
         _thick_polyline(layer, _HI_LINE, hi_pts, 1.6 * k)
@@ -872,8 +873,8 @@ def _draw_trend(surf, wx: dict) -> None:
         x = int(lx(xs[i]))
         for key, color in (("temp_min", _LO_LINE), ("temp_max", _HI_LINE)):
             y = int(ly(ty(d[key], plot_top)))
-            pygame.draw.circle(layer, color, (x, y), int(3.0 * k))
-            pygame.draw.circle(layer, _MARKER_HOLE, (x, y), int(1.7 * k))
+            aa_draw.circle(layer, color, (x, y), int(3.0 * k))
+            aa_draw.circle(layer, _MARKER_HOLE, (x, y), int(1.7 * k))
     surf.blit(pygame.transform.smoothscale(layer, box.size), box)
 
     # --- labels at native resolution ---
@@ -894,7 +895,7 @@ def _draw_footer(surf, wx: dict) -> None:
           max_w=170, center=(195, 369))
     # Page dots: this face | the analog faces (swipe left).
     for i, on in enumerate((True, False)):
-        pygame.draw.circle(surf, _DOT_ON if on else _DOT_OFF, _xy(190 + i * 10, 381),
+        aa_draw.circle(surf, _DOT_ON if on else _DOT_OFF, _xy(190 + i * 10, 381),
                            max(2, _p(2.0)))
 
 

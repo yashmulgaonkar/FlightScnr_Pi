@@ -39,6 +39,7 @@ from display.round_touch import vessel_declutter
 from i18n import tr
 from utilities import aircraft_alert
 from utilities.overhead import load_tracked_callsign
+from display.round_touch import aa_draw
 
 
 _sweep_angle = 0.0
@@ -194,7 +195,7 @@ def draw_location_toast(surface: pygame.Surface) -> pygame.Rect | None:
     except Exception:
         fill_rgba = (255, 255, 255, 180)
     panel = pygame.Surface((bubble.width, bubble.height), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         panel,
         fill_rgba,
         panel.get_rect(),
@@ -978,8 +979,8 @@ def _draw_tag_leader(
     color = _tag_leader_color(text_rgb)
     geo_pts = _tag_leader_geometry(x, y, rect, on_right, underline_w)
     if geo_pts["stem"] is not None:
-        pygame.draw.line(surface, color, geo_pts["stem"][0], geo_pts["stem"][1], 2)
-    pygame.draw.line(
+        aa_draw.line(surface, color, geo_pts["stem"][0], geo_pts["stem"][1], 2)
+    aa_draw.line(
         surface, color, geo_pts["underline"][0], geo_pts["underline"][1], 2
     )
 
@@ -1233,8 +1234,8 @@ def draw_hockey_stick(
     underline_w = rows[-1][0].get_width()
     geo_pts = _tag_leader_geometry(x, y, rect, on_right, underline_w)
     if geo_pts["stem"] is not None:
-        pygame.draw.line(surface, color, geo_pts["stem"][0], geo_pts["stem"][1], 2)
-    pygame.draw.line(
+        aa_draw.line(surface, color, geo_pts["stem"][0], geo_pts["stem"][1], 2)
+    aa_draw.line(
         surface, color, geo_pts["underline"][0], geo_pts["underline"][1], 2
     )
     top = rect.top
@@ -1707,7 +1708,7 @@ def _clip_to_display(sprite, ix, iy):
         return pygame.Surface((1, 1), pygame.SRCALPHA), ix, iy
     clipped = sprite.copy()
     mask = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.circle(mask, (255, 255, 255, 255), (cx - (ix - w // 2), cy - (iy - h // 2)), r)
+    aa_draw.circle(mask, (255, 255, 255, 255), (cx - (ix - w // 2), cy - (iy - h // 2)), r)
     clipped.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     return clipped, ix, iy
 
@@ -1803,7 +1804,7 @@ def _rim_spec(ident: str, flight, x: int, y: int, color, rim_style: str, heli_ic
         blip_rgb = settings.blip_color() or color
         alpha = int(255 * min(100, settings.blip_opacity()) / 100)
         dot = pygame.Surface((r_blip * 2, r_blip * 2), pygame.SRCALPHA)
-        pygame.draw.circle(dot, (*blip_rgb[:3], alpha), (r_blip, r_blip), r_blip)
+        aa_draw.circle(dot, (*blip_rgb[:3], alpha), (r_blip, r_blip), r_blip)
         sprite.blit(dot, (half - r_blip, half - r_blip))
     else:
         aircraft.draw_plane_icon(
@@ -2340,6 +2341,9 @@ def _draw_trails(surface, items) -> None:
             overlay, ident, project, width=width, now=now,
             base_alpha=_TRAIL_ALPHA, head_xy=(x, y), dot_radius=dot_r,
             proj_key=proj_key,
+            # Smooth the trail you are looking at; "all" mode's background
+            # trails stay raw to keep the layer rebuild cheap on a Pi 3.
+            smooth=mode != "all" or moving,
         )
         pts = flight_trails.points(ident)
         if pts:
@@ -2361,6 +2365,7 @@ def _draw_trails(surface, items) -> None:
             overlay, ident, project, width=width, now=now,
             base_alpha=_TRAIL_ALPHA, head_xy=None, dot_radius=dot_r,
             proj_key=proj_key,
+            smooth=mode != "all" or ident == _trail_selected_id,
         )
     flight_trails.prune_projection_cache(drawn | gone)
     if overlay is not None:
@@ -2759,10 +2764,10 @@ def _draw_flights(surface, flights, live=None, live_labels=None):
                     highlighted_any = True
                 alpha = settings.blip_opacity()
                 if alpha >= 100:
-                    pygame.draw.circle(surface, blip_rgb, (x, y), r_blip)
+                    aa_draw.circle(surface, blip_rgb, (x, y), r_blip)
                 else:
                     dot = pygame.Surface((r_blip * 2, r_blip * 2), pygame.SRCALPHA)
-                    pygame.draw.circle(
+                    aa_draw.circle(
                         dot, (*blip_rgb[:3], int(255 * alpha / 100)),
                         (r_blip, r_blip), r_blip,
                     )
@@ -3018,13 +3023,13 @@ def _draw_map_pan_overlay(
     panel_rect.top = theme.CENTER_Y + theme.s(14)
     panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
     panel.fill((0, 0, 0, 200))
-    pygame.draw.rect(panel, (*theme.GRID[:3], 90), panel.get_rect(), max(1, theme.s(1)))
+    aa_draw.rect(panel, (*theme.GRID[:3], 90), panel.get_rect(), max(1, theme.s(1)))
     surface.blit(panel, panel_rect.topleft)
     y = panel_rect.top + pad_y
     for surf, _fo in rendered:
         surface.blit(surf, surf.get_rect(midtop=(theme.CENTER_X, y)))
         y += surf.get_height() + gap
-    pygame.draw.circle(
+    aa_draw.circle(
         surface,
         theme.LABEL,
         (theme.CENTER_X, theme.CENTER_Y),
@@ -3081,7 +3086,7 @@ def _draw_pan_commit_overlay(surface):
     panel_rect.centery = theme.CENTER_Y + theme.s(8)
     panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
     panel.fill((0, 0, 0, 210))
-    pygame.draw.rect(panel, (*theme.GRID[:3], 100), panel.get_rect(), max(1, theme.s(1)))
+    aa_draw.rect(panel, (*theme.GRID[:3], 100), panel.get_rect(), max(1, theme.s(1)))
     surface.blit(panel, panel_rect.topleft)
     y = panel_rect.top + pad_y
     for surf, _fo in rendered:
@@ -3093,8 +3098,8 @@ def _draw_pan_commit_overlay(surface):
         btn_rect = pygame.Rect(0, 0, btn_w, btn_h)
         btn_rect.centerx = theme.CENTER_X
         btn_rect.top = y
-        pygame.draw.rect(surface, (40, 40, 40), btn_rect, border_radius=theme.s(6))
-        pygame.draw.rect(
+        aa_draw.rect(surface, (40, 40, 40), btn_rect, border_radius=theme.s(6))
+        aa_draw.rect(
             surface, theme.GRID, btn_rect, max(1, theme.s(1)), border_radius=theme.s(6)
         )
         surface.blit(label_surf, label_surf.get_rect(center=btn_rect.center))
@@ -3142,7 +3147,7 @@ def _draw_facing_calibrate_overlay(surface):
 
     panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
     panel.fill((0, 0, 0, 200))
-    pygame.draw.rect(panel, (*theme.GRID[:3], 90), panel.get_rect(), max(1, theme.s(1)))
+    aa_draw.rect(panel, (*theme.GRID[:3], 90), panel.get_rect(), max(1, theme.s(1)))
     surface.blit(panel, panel_rect.topleft)
 
     y = panel_rect.top + pad_y
@@ -3151,7 +3156,7 @@ def _draw_facing_calibrate_overlay(surface):
         y += surf.get_height() + gap
 
     # Small center marker so the save tap zone is obvious.
-    pygame.draw.circle(
+    aa_draw.circle(
         surface,
         theme.LABEL,
         (theme.CENTER_X, theme.CENTER_Y),

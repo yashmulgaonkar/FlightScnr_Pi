@@ -143,6 +143,11 @@ def _arc_cache_hits() -> int:
     return _arc_hits
 
 
+# Supersampling for arc stamps (scroll bar, radial menu); cached, so the
+# cost is paid once per distinct arc.
+_ARC_SS = 3
+
+
 def _stamp_arc(r, a0, span, width, color_rgba):
     """Render the arc once, positioned relative to a centre at the origin.
 
@@ -153,26 +158,28 @@ def _stamp_arc(r, a0, span, width, color_rgba):
     step = max(0.002, radius / max(1.0, r))
     steps = max(1, int(math.ceil(span / step)))
     pts = []
-    min_x = min_y = 10 ** 9
-    max_x = max_y = -(10 ** 9)
     for i in range(steps + 1):
         a = a0 + span * i / steps
-        px = int(round(r * math.cos(a)))
-        py = int(round(r * math.sin(a)))
-        pts.append((px, py))
-        min_x = min(min_x, px)
-        max_x = max(max_x, px)
-        min_y = min(min_y, py)
-        max_y = max(max_y, py)
+        pts.append((r * math.cos(a), r * math.sin(a)))
+    min_x = int(math.floor(min(p[0] for p in pts)))
+    max_x = int(math.ceil(max(p[0] for p in pts)))
+    min_y = int(math.floor(min(p[1] for p in pts)))
+    max_y = int(math.ceil(max(p[1] for p in pts)))
     # Size the layer to the arc's bounding box, not the screen — a full-size
     # SRCALPHA allocation plus blit cost ~8 ms per call on the Pi.
     pad = radius + 1
     dx, dy = min_x - pad, min_y - pad
-    layer = pygame.Surface(
-        (max_x - min_x + 2 * pad, max_y - min_y + 2 * pad), pygame.SRCALPHA
-    )
+    w = max_x - min_x + 2 * pad
+    h = max_y - min_y + 2 * pad
+    # Stamp at _ARC_SS x on exact (unrounded) positions, then scale down:
+    # anti-aliased edges instead of the stair-steps of 1x discs.
+    ss = _ARC_SS
+    big = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
     for px, py in pts:
-        pygame.draw.circle(layer, color_rgba, (px - dx, py - dy), radius)
+        pygame.draw.circle(
+            big, color_rgba, ((px - dx) * ss, (py - dy) * ss), radius * ss
+        )
+    layer = pygame.transform.smoothscale(big, (w, h))
     return layer, dx, dy
 
 

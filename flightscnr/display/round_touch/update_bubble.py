@@ -20,7 +20,7 @@ import time
 
 import pygame
 
-from display.round_touch import draw, radar_hud, theme
+from display.round_touch import draw, radar_hud, theme, aa_draw
 
 _LABEL_AVAILABLE = "Update available — tap for notes"
 _LABEL_SCHEDULED = (
@@ -246,14 +246,14 @@ def draw_bubble(surface: pygame.Surface) -> pygame.Rect | None:
     if close.width > 0:
         inset = max(5, theme.s(6))
         x_w = max(2, theme.s(2))
-        pygame.draw.line(
+        aa_draw.line(
             surface,
             glyph,
             (close.left + inset, close.top + inset),
             (close.right - inset, close.bottom - inset),
             x_w,
         )
-        pygame.draw.line(
+        aa_draw.line(
             surface,
             glyph,
             (close.right - inset, close.top + inset),

@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 
 import pygame
 
-from display.round_touch import alarm_clock, draw, settings, theme
+from display.round_touch import alarm_clock, draw, settings, theme, aa_draw
 from i18n import tr
 
 logger = logging.getLogger("flightscnr.alarm")
@@ -720,7 +720,7 @@ def _draw_dock(surface, layout: dict, accent) -> None:
     surface.blit(_glass(dock.width, dock.height, corner), dock.topleft)
     sound, snooze, vol = layout["sound"], layout["snooze"], layout["volume_cell"]
     for cell in (sound, snooze):
-        pygame.draw.line(
+        aa_draw.line(
             surface, (62, 72, 66),
             (cell.right, dock.top + int(radius * 0.05)),
             (cell.right, dock.bottom - int(radius * 0.05)),
@@ -805,15 +805,15 @@ def _draw_dock(surface, layout: dict, accent) -> None:
     level = max(0, min(100, int(_draft["volume"])))
     pct = _font(.058, bold=True).render(f"{level}%", True, _TXT)
     surface.blit(pct, pct.get_rect(center=(vol.centerx, row_y)))
-    pygame.draw.rect(surface, (60, 68, 64), track, border_radius=track.height // 2)
+    aa_draw.rect(surface, (60, 68, 64), track, border_radius=track.height // 2)
     fill = track.copy()
     fill.width = max(track.height, int(track.width * level / 100))
-    pygame.draw.rect(surface, accent, fill, border_radius=track.height // 2)
+    aa_draw.rect(surface, accent, fill, border_radius=track.height // 2)
     knob_x = track.left + int(track.width * level / 100)
     glow = pygame.Surface((track.height * 8, track.height * 8), pygame.SRCALPHA)
     pygame.draw.circle(glow, (*accent, 70), glow.get_rect().center, track.height * 3)
     surface.blit(_blur(glow, 4), glow.get_rect(center=(knob_x, track.centery)))
-    pygame.draw.circle(surface, _TXT, (knob_x, track.centery), int(radius * 0.022))
+    aa_draw.circle(surface, _TXT, (knob_x, track.centery), int(radius * 0.022))
     _hit("volume", "", track.inflate(0, int(radius * 0.13)))
 
 
@@ -978,7 +978,7 @@ def draw_ringing(surface) -> None:
 
 
 def _draw_pill(surface, rect, label, font, fill, text_color) -> None:
-    pygame.draw.rect(surface, fill, rect, border_radius=rect.height // 2)
+    aa_draw.rect(surface, fill, rect, border_radius=rect.height // 2)
     img = font.render(label, True, text_color)
     surface.blit(img, img.get_rect(center=rect.center))
 

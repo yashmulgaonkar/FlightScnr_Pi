@@ -20,7 +20,7 @@ import time
 
 import pygame
 
-from display.round_touch import scale, settings, theme
+from display.round_touch import scale, settings, theme, aa_draw
 
 ZOOM_IN = "in"    # step to a smaller band (index − 1)
 ZOOM_OUT = "out"  # step to a larger band (index + 1)
@@ -127,13 +127,13 @@ def _draw_glyph(surface: pygame.Surface, center: tuple[int, int], action: str,
     glyph = pygame.Surface((side, side), pygame.SRCALPHA)
     rgba = (*color, _glyph_alpha(action))
     mid = side // 2
-    pygame.draw.rect(
+    aa_draw.rect(
         glyph, rgba,
         pygame.Rect(mid - half, mid - thick // 2, half * 2, thick),
         border_radius=thick // 2,
     )
     if action == ZOOM_IN:
-        pygame.draw.rect(
+        aa_draw.rect(
             glyph, rgba,
             pygame.Rect(mid - thick // 2, mid - half, thick, half * 2),
             border_radius=thick // 2,

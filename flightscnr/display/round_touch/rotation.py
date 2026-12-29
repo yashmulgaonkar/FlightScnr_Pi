@@ -19,6 +19,7 @@ import weakref
 import pygame
 
 from display.round_touch import frame_debug, gpu, theme
+from display.round_touch import aa_draw
 
 logger = logging.getLogger(__name__)
 
@@ -978,7 +979,7 @@ def _alpha_line(display, p0, p1, color, width: int):
         _line_scratch = pygame.Surface((max(rect.w, 8), max(rect.h, 8)), pygame.SRCALPHA)
     area = pygame.Rect(0, 0, rect.w, rect.h)
     _line_scratch.fill((0, 0, 0, 0), area)
-    pygame.draw.line(
+    aa_draw.line(
         _line_scratch,
         color,
         (p0[0] - rect.x, p0[1] - rect.y),

@@ -27,7 +27,7 @@ from typing import Any
 import pygame
 import requests
 
-from display.round_touch import geo, theme
+from display.round_touch import geo, theme, aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -415,4 +415,4 @@ def draw_fires(
             surface.blit(icon, rect)
         else:
             r = max(2, theme.s(3))
-            pygame.draw.circle(surface, (255, 0, 0), (int(x), int(y)), r)
+            aa_draw.circle(surface, (255, 0, 0), (int(x), int(y)), r)

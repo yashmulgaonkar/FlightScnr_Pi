@@ -169,7 +169,8 @@ class TestRadarTagSide(unittest.TestCase):
         stem = self.radar._tag_stem_segment(x, self.cy, rect, on_right)
         self.assertNotEqual(stem[0], stem[1])
         surface = self.radar.pygame.Surface((self.theme.SIZE, self.theme.SIZE))
-        with mock.patch.object(self.radar.pygame.draw, "line") as draw_line:
+        # Both segments go through the anti-aliased drawing helpers.
+        with mock.patch.object(self.radar.aa_draw, "line") as draw_line:
             self.radar._draw_tag_leader(
                 surface, x, self.cy, rect, on_right, (255, 140, 0), [], []
             )

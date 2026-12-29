@@ -27,6 +27,7 @@ import os
 import pygame
 
 from display.round_touch import draw, theme
+from display.round_touch import aa_draw
 
 logger = logging.getLogger(__name__)
 
@@ -118,12 +119,12 @@ def render_tile(
     top_color, bottom_color = _palette(empty=not char, accent=accent)
     half = height // 2
     radius = max(1, theme.s(2))
-    pygame.draw.rect(
+    aa_draw.rect(
         tile, top_color, pygame.Rect(0, 0, width, height), border_radius=radius
     )
     # Lower flap is the lighter tone; clip it to the bottom half.
     lower = pygame.Surface((width, height), pygame.SRCALPHA)
-    pygame.draw.rect(
+    aa_draw.rect(
         lower, bottom_color, pygame.Rect(0, 0, width, height), border_radius=radius
     )
     tile.blit(lower, (0, half), pygame.Rect(0, half, width, height - half))
@@ -242,7 +243,7 @@ def _draw_segment_digit(
         color = SEGMENT_ON if lit else SEGMENT_OFF
         if not lit and not show_off:
             return
-        pygame.draw.rect(surface, color, pygame.Rect(int(px), int(py), int(pw), int(ph)))
+        aa_draw.rect(surface, color, pygame.Rect(int(px), int(py), int(pw), int(ph)))
 
     bar(x + inset, y, w - t, t, on[0])                       # top
     bar(x, y + inset, t, (h // 2) - inset, on[1])            # upper left
@@ -277,7 +278,7 @@ def draw_segment_clock(
             r = max(1, h // 12)
             cx = cursor + colon_w // 2
             for cy in (y + h // 3, y + 2 * h // 3):
-                pygame.draw.circle(surface, SEGMENT_ON, (int(cx), int(cy)), r)
+                aa_draw.circle(surface, SEGMENT_ON, (int(cx), int(cy)), r)
             cursor += colon_w + gap
             continue
         _draw_segment_digit(surface, ch, cursor, int(y), scale=scale)

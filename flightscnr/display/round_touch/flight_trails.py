@@ -169,8 +169,13 @@ def draw_trail(
     dot_radius: int = 0,
     dot_gap_px: int = 14,
     proj_key=None,
+    smooth: bool = True,
 ) -> None:
     """Paint one aircraft's trail onto an SRCALPHA ``surface``.
+
+    ``smooth`` draws it anti-aliased. Off for the background trails of
+    "all trails" mode: dozens of trails of short segments, rebuilt with the
+    radar layer, cost several times more smoothed on a Pi 3.
 
     ``project(lat, lon)`` returns ``(x, y)`` radar pixels or ``None``. ``head_xy``
     is the (smoothed) current marker position: trail points that lie *ahead* of
@@ -182,6 +187,8 @@ def draw_trail(
     map a point differently) fixes projected in an earlier pass are reused.
     """
     import pygame
+
+    from display.round_touch import aa_draw
 
     pts = points(identity)
     if not pts:
@@ -243,6 +250,8 @@ def draw_trail(
     prev = None
     last_dot = None
     draws = 0
+    line_fn = aa_draw.line if smooth else pygame.draw.line
+    circle_fn = aa_draw.circle if smooth else pygame.draw.circle
     for p, spd, seg, age in xy:
         if p is None:
             prev = None
@@ -257,7 +266,7 @@ def draw_trail(
                     col = speed_color(0.5 * (s0 + spd))
                 else:
                     col = speed_color(spd if spd is not None else s0)
-                pygame.draw.line(surface, (*col, alpha), (x0, y0), (x1, y1), max(1, width))
+                line_fn(surface, (*col, alpha), (x0, y0), (x1, y1), max(1, width))
                 draws += 1
                 lines += 1
         if dot_radius and alpha >= 3 and age > 0.0:
@@ -265,7 +274,7 @@ def draw_trail(
                 if (p[0] - cx) ** 2 + (p[1] - cy) ** 2 < reach2:
                     base = speed_color(spd)
                     light = tuple(min(255, c + 70) for c in base)
-                    pygame.draw.circle(surface, (*light, alpha), p, dot_radius)
+                    circle_fn(surface, (*light, alpha), p, dot_radius)
                     last_dot = p
                     draws += 1
                     dots += 1

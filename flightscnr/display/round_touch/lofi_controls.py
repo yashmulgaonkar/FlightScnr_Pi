@@ -21,7 +21,7 @@ import time
 
 import pygame
 
-from display.round_touch import draw as draw_mod
+from display.round_touch import draw as draw_mod, aa_draw
 from display.round_touch import settings, theme
 
 _prev_rect = pygame.Rect(0, 0, 0, 0)

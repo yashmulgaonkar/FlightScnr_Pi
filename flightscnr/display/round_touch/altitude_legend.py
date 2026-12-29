@@ -64,6 +64,8 @@ def _panel(radius: int, font_size: int) -> tuple[pygame.Surface, pygame.Rect]:
         position = index + (angles[index]-angle)/(angles[index]-angles[index+1])
         low, high = _TICKS[index][0], _TICKS[index+1][0]
         color = altitude_color.color_for_altitude(low + (high-low)*(position-index))
+        # Touching radial lines tile one solid gradient band: pygame's solid
+        # lines, since soft edges would streak the band between steps.
         pygame.draw.line(panel, color, point(bar_r-bar_half, angle), point(bar_r+bar_half, angle), 2)
     for index, (_, text) in enumerate(_TICKS):
         angle = angles[index]

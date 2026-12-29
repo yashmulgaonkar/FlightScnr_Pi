@@ -24,6 +24,7 @@ import pygame
 from display.round_touch import aa_shapes as aa
 from display.round_touch import draw, theme
 from display.round_touch.screens import common
+from display.round_touch import aa_draw
 
 TXT = (246, 248, 250)
 TXT2 = (160, 170, 180)
@@ -122,7 +123,7 @@ def _compact_back(w: int, h: int) -> pygame.Surface:
         surf = pygame.Surface((w, h), pygame.SRCALPHA)
         for yy in range(h):
             t = yy / max(1, h - 1)
-            pygame.draw.line(surf, (*aa.mix(top, bottom, t), 255), (0, yy), (w, yy))
+            aa_draw.line(surf, (*aa.mix(top, bottom, t), 255), (0, yy), (w, yy))
         if len(_compact_cache) > 6:
             _compact_cache.clear()
         _compact_cache[key] = surf
@@ -154,7 +155,7 @@ def _chip(surface, right: int, cy: int, text: str, dot=None) -> int:
     x = rect.left + pad
     if dot:
         d = px(0.024)
-        pygame.draw.circle(surface, dot, (x + d // 2, rect.centery), d // 2)
+        aa_draw.circle(surface, dot, (x + d // 2, rect.centery), d // 2)
         x += dot_w
     surface.blit(img, img.get_rect(midleft=(x, rect.centery)))
     return rect.left
@@ -358,7 +359,7 @@ def draw_route(surface, y: int, band, origin: str, dest: str, unknown: str) -> i
             aa.line(surface, (pos, cy), (min(pos + dash, x1), cy), thick, accent)
             pos += dash + gap_px
         for xx in (x0, x1):
-            pygame.draw.circle(surface, accent, (xx, cy), max(3, px(0.012)))
+            aa_draw.circle(surface, accent, (xx, cy), max(3, px(0.012)))
         glow = aa.glow(px(0.12), accent, 120)
         surface.blit(glow, glow.get_rect(center=(cx, cy)))
         size = px(0.085)
@@ -453,7 +454,7 @@ def draw_stats(surface, y: int, band, items) -> int:
             surface.blit(cap, cap.get_rect(midleft=(left + icon_px + px(0.014), cap_y)))
             if i:
                 x_div = theme.CENTER_X + int((i - n / 2.0) * pitch)
-                pygame.draw.line(surface, (66, 76, 72), (x_div, y + px(0.005)), (x_div, y + h - px(0.020)))
+                aa_draw.line(surface, (66, 76, 72), (x_div, y + px(0.005)), (x_div, y + h - px(0.020)))
     return y + h + gap()
 
 

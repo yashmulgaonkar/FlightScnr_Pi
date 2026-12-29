@@ -22,6 +22,7 @@ import pygame
 
 from display.round_touch import draw, settings, theme
 from i18n import tr
+from display.round_touch import aa_draw
 
 # Reference layout was 600×600 with center 300; scale via dial radius.
 _REF_R = 270.0
@@ -104,7 +105,7 @@ def _aviation_hand(
         (cx + length * 0.8 * cos_a - width * cos_p, cy + length * 0.8 * sin_a - width * sin_p),
     ]
     ip = [(int(round(x)), int(round(y))) for x, y in pts]
-    pygame.draw.polygon(surface, color, ip)
+    aa_draw.polygon(surface, color, ip)
 
 
 def _draw_drums(
@@ -117,7 +118,7 @@ def _draw_drums(
     """One equal-width drum cell per character, spanning the full window."""
     for w in windows:
         rect = pygame.Rect(int(w["x"]), int(w["y"]), int(w["w"]), int(w["h"]))
-        pygame.draw.rect(surface, pal.drum, rect)
+        aa_draw.rect(surface, pal.drum, rect)
 
         curr = w["curr"]
         nxt = w["next"]
@@ -148,7 +149,7 @@ def _draw_drums(
                 )
         for i in range(1, n):
             x = int(round(rect.left + cell_w * i))
-            pygame.draw.line(
+            aa_draw.line(
                 surface,
                 pal.divider,
                 (x, rect.top + 2),
@@ -175,7 +176,7 @@ def _draw_hazard(
     tile.fill(pal.flag_bg)
     stripe = max(4, rect.w // 3)
     for y in range(-rect.h, rect.h * 2, stripe * 2):
-        pygame.draw.polygon(
+        aa_draw.polygon(
             tile,
             pal.hazard,
             [
@@ -186,7 +187,7 @@ def _draw_hazard(
             ],
         )
     surface.blit(tile, rect.topleft)
-    pygame.draw.rect(surface, pal.ink, rect, max(1, theme.s(2)))
+    aa_draw.rect(surface, pal.ink, rect, max(1, theme.s(2)))
 
 
 def draw_analog_clock(surface: pygame.Surface, *, night_vision: bool = False) -> None:
@@ -234,7 +235,7 @@ def draw_analog_clock(surface: pygame.Surface, *, night_vision: bool = False) ->
         },
     ]
 
-    pygame.draw.circle(
+    aa_draw.circle(
         surface,
         pal.bezel,
         (int(cx), int(cy)),
@@ -274,7 +275,7 @@ def draw_analog_clock(surface: pygame.Surface, *, night_vision: bool = False) ->
         y2 = cy + outer_r * math.sin(angle)
         if not _tick_blocked(x1, y1, x2, y2):
             width = max(1, int((6 if is_hour else 2) * scale * 0.55))
-            pygame.draw.line(surface, pal.ink, (x1, y1), (x2, y2), width)
+            aa_draw.line(surface, pal.ink, (x1, y1), (x2, y2), width)
         if is_hour:
             hour_num = i // 5
             if hour_num in (2, 4):
@@ -293,7 +294,7 @@ def draw_analog_clock(surface: pygame.Surface, *, night_vision: bool = False) ->
 
     border = max(1, theme.s(2))
     for w in windows:
-        pygame.draw.rect(
+        aa_draw.rect(
             surface,
             pal.ink,
             pygame.Rect(int(w["x"]), int(w["y"]), int(w["w"]), int(w["h"])),
@@ -322,9 +323,9 @@ def draw_analog_clock(surface: pygame.Surface, *, night_vision: bool = False) ->
     _aviation_hand(surface, cx, cy, m_angle, 210 * scale, 12 * scale, 35 * scale, pal.ink)
 
     hub_r = 15 * scale
-    pygame.draw.circle(surface, pal.face, (int(cx), int(cy)), int(hub_r))
-    pygame.draw.circle(surface, pal.ink, (int(cx), int(cy)), int(hub_r), border)
-    pygame.draw.circle(surface, pal.hub, (int(cx), int(cy)), int(5 * scale))
+    aa_draw.circle(surface, pal.face, (int(cx), int(cy)), int(hub_r))
+    aa_draw.circle(surface, pal.ink, (int(cx), int(cy)), int(hub_r), border)
+    aa_draw.circle(surface, pal.hub, (int(cx), int(cy)), int(5 * scale))
 
 
 def draw_analog_clock_night(surface: pygame.Surface) -> None:

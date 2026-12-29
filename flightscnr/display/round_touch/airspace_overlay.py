@@ -27,6 +27,7 @@ import pygame
 import requests
 
 from display.round_touch import geo, theme
+from display.round_touch import aa_draw
 
 logger = logging.getLogger("flightscnr.display")
 
@@ -421,8 +422,8 @@ def draw_airspace(
             # Guard against absurd coordinates from a bad projection.
             if max(xs) - min(xs) > w * 20 or max(ys) - min(ys) > h * 20:
                 continue
-            pygame.draw.polygon(fill, (*color, 46), pts)
-            pygame.draw.polygon(fill, (*color, 200), pts, line_w)
+            aa_draw.polygon(fill, (*color, 46), pts)
+            aa_draw.polygon(fill, (*color, 200), pts, line_w)
             if len(labels) < 12:
                 lx = sum(xs) // len(xs)
                 ly = sum(ys) // len(ys)
@@ -431,7 +432,7 @@ def draw_airspace(
 
     # Mask everything outside the radar circle so edges stay clean.
     mask = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.circle(mask, (255, 255, 255, 255), (cx, cy), int(clip_r))
+    aa_draw.circle(mask, (255, 255, 255, 255), (cx, cy), int(clip_r))
     fill.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
     surface.blit(fill, (0, 0))
 
