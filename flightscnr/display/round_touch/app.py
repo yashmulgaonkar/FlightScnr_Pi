@@ -70,6 +70,8 @@ from display.round_touch import (
 )
 from utilities import aircraft_alert
 from display.round_touch import alert_sounds
+from display.round_touch import ui_anim
+from display.round_touch import ui_sounds
 from display.round_touch import gpu
 from i18n import tr
 from display.round_touch.screens import (
@@ -2678,6 +2680,7 @@ class RoundTouchDisplay:
             "military_sfx_volume",
             "iss_sfx_volume",
             "earthquake_voice_volume",
+            "ui_sound_volume",
         ):
             # Switch and slider are hit-tested directly on the row.
             return
@@ -3334,6 +3337,7 @@ class RoundTouchDisplay:
             "military_sfx": "military_sfx_volume",
             "iss_sfx": "iss_sfx_volume",
             "earthquake_voice": "earthquake_voice_volume",
+            "ui_sound": "ui_sound_volume",
         }.get(action)
         if volume_action is None:
             return False
@@ -3350,6 +3354,8 @@ class RoundTouchDisplay:
             settings.toggle_earthquake_voice_enabled()
             if settings.earthquake_voice_enabled():
                 earthquake_overlay.prime_voice_seen()
+        elif action == "ui_sound":
+            settings.toggle_ui_sound_enabled()
         else:
             settings.toggle_military_sfx_enabled()
         self._display_focus = info.hud_volume_row_index(volume_action)
@@ -3729,6 +3735,7 @@ class RoundTouchDisplay:
         settings.set_facing_preview(None)
         self._calibrating_facing = False
         self._facing_drag_angle = None
+        ui_sounds.confirm()
         self._refresh_flights()
 
     def _begin_map_pan(self, *, from_long_press: bool = False):
@@ -3962,6 +3969,8 @@ class RoundTouchDisplay:
             return False
         channel = self._hud_mute_channel
         if channel == "atc":
+            # Power flips asynchronously; the cue follows the intent.
+            ui_sounds.mute_changed(not settings.atc_enabled())
             self._toggle_radar_hud_atc()
         elif channel == "lofi":
             # LoFi cannot arm without ATC power — toast instead of a stuck "on".
@@ -3969,10 +3978,13 @@ class RoundTouchDisplay:
                 if settings.lofi_enabled():
                     settings.set_lofi_enabled(False)
                 radar.show_location_toast(tr("lofi.plays_under_atc"))
+                ui_sounds.error()
             else:
                 settings.toggle_hud_channel_mute("lofi")
+                ui_sounds.mute_changed(not settings.hud_channel_muted("lofi"))
         else:
             settings.toggle_hud_channel_mute(channel)
+            ui_sounds.mute_changed(not settings.hud_channel_muted(channel))
             if channel == "speaker":
                 try:
                     from utilities import atc_audio
@@ -5497,6 +5509,7 @@ class RoundTouchDisplay:
             gesture = self.input.consume_gesture()
             if gesture and gesture[0] == "tap":
                 tap = gesture[1]
+                ui_sounds.tap()
                 if disclaimer.hit_remember(tap[0], tap[1]):
                     self._toggle_disclaimer_remember()
                 elif (
@@ -5510,6 +5523,7 @@ class RoundTouchDisplay:
             gesture = self.input.consume_gesture()
             if gesture and gesture[0] == "tap":
                 tap = gesture[1]
+                ui_sounds.tap()
                 if self._handle_wifi_setup_tap(tap[0], tap[1]):
                     return
             return
@@ -5545,6 +5559,7 @@ class RoundTouchDisplay:
                 swipe_start = gesture[3] if len(gesture) > 3 else None
             else:
                 tap = gesture[1]
+                ui_sounds.tap()
 
         # Power menu (glyph / overlay / confirm / manual screen-off) swallows
         # input before any screen-specific navigation sees it.
@@ -6793,6 +6808,7 @@ class RoundTouchDisplay:
         "master_sound_",
         "flip_board_sound",
         "new_year_melody",
+        "ui_sound_",
     )
     _RELOAD_BRIGHTNESS_KEYS = frozenset(
         {
@@ -8047,7 +8063,15 @@ class RoundTouchDisplay:
                         and not self._alarm_overlay_active()
                         and not self._ram_notice_active()
                     ) or self._quake_ripple_on()
-                    if ring_on:
+                    anim_iv = ui_anim.frame_interval()
+                    if anim_iv is not None:
+                        # A switch sliding, a spinner or a result tick: full
+                        # redraws at the motion's pace, back to normal at rest.
+                        if (now - self._last_static_draw) >= anim_iv:
+                            self._last_static_draw = now
+                            self._last_timeout_content_draw = now
+                            self._safe_draw()
+                    elif ring_on:
                         # Never timer-refresh content while the ring is crawling —
                         # a full ATC layout blocks the UI thread and the tip jumps.
                         need_content = (
@@ -8149,7 +8173,7 @@ class RoundTouchDisplay:
                     if self.screen == SCREEN_RADAR:
                         frame_s = gpu.radar_frame_ms(theme.SWEEP_FRAME_MS) / 1000.0
                     requested = sweep_poll_sleep_s(last_draw, time.time(), frame_s)
-                elif ring_animating:
+                elif ring_animating or ui_anim.animating():
                     requested = _SWEEP_POLL_SLEEP_S
                 else:
                     requested = 0.01

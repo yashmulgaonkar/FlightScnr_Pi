@@ -1077,6 +1077,8 @@ def display_json():
             "iss_sfx_volume": settings.iss_sfx_volume(),
             "earthquake_voice_enabled": settings.earthquake_voice_enabled(),
             "earthquake_voice_volume": settings.earthquake_voice_volume(),
+            "ui_sound_enabled": settings.ui_sound_enabled(),
+            "ui_sound_volume": settings.ui_sound_volume(),
             "lofi_enabled": settings.lofi_enabled(),
             "lofi_volume": settings.lofi_volume(),
             "lofi_controls_enabled": settings.lofi_controls_enabled(),
@@ -1185,6 +1187,13 @@ def display_save():
             settings.set_military_sfx_volume(int(data.get("military_sfx_volume")))
         except (TypeError, ValueError):
             return jsonify({"message": "military_sfx_volume must be a number"}), 400
+    if "ui_sound_enabled" in data:
+        settings.set_ui_sound_enabled(bool(data.get("ui_sound_enabled")))
+    if "ui_sound_volume" in data:
+        try:
+            settings.set_ui_sound_volume(int(data.get("ui_sound_volume")))
+        except (TypeError, ValueError):
+            return jsonify({"message": "ui_sound_volume must be a number"}), 400
     if "iss_sfx_enabled" in data:
         settings.set_iss_sfx_enabled(bool(data.get("iss_sfx_enabled")))
     if "iss_sfx_volume" in data:
@@ -1260,6 +1269,8 @@ def display_save():
             "iss_sfx_volume": settings.iss_sfx_volume(),
             "earthquake_voice_enabled": settings.earthquake_voice_enabled(),
             "earthquake_voice_volume": settings.earthquake_voice_volume(),
+            "ui_sound_enabled": settings.ui_sound_enabled(),
+            "ui_sound_volume": settings.ui_sound_volume(),
             "lofi_enabled": settings.lofi_enabled(),
             "lofi_volume": settings.lofi_volume(),
             "lofi_controls_enabled": settings.lofi_controls_enabled(),
@@ -1652,6 +1663,30 @@ def display_iss_sfx_preview():
             "ok": True,
             "iss_sfx_volume": settings.iss_sfx_volume(),
             "message": "Playing ISS sound preview.",
+        }
+    )
+
+
+@app.post("/display/ui-sound-preview")
+def display_ui_sound_preview():
+    """Play one touch sound (tap by default) at the current volume."""
+    from display.round_touch import settings, ui_sounds
+
+    data = request.get_json(silent=True) or {}
+    if "ui_sound_volume" in data:
+        try:
+            settings.set_ui_sound_volume(int(data.get("ui_sound_volume")))
+        except (TypeError, ValueError):
+            return jsonify({"message": "ui_sound_volume must be a number"}), 400
+    kind = str(data.get("kind") or "tap")
+    if kind not in ui_sounds.KINDS:
+        return jsonify({"message": f"Unknown touch sound: {kind}"}), 400
+    ui_sounds.preview(kind)
+    return jsonify(
+        {
+            "ok": True,
+            "ui_sound_volume": settings.ui_sound_volume(),
+            "message": "Playing touch sound preview.",
         }
     )
 

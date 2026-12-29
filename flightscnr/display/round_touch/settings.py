@@ -635,6 +635,9 @@ _defaults = {
     "iss_sfx_enabled": True,
     "iss_sfx_volume": 80,
     "earthquake_voice_volume": 80,
+    # Touch sounds: tap / mute / unmute / confirm / error cues (ui_sounds.py).
+    "ui_sound_enabled": True,
+    "ui_sound_volume": 50,
     # Master mute for ATC / chime / alert SFX (radar HUD volume icon).
     "master_sound_enabled": True,
     # Master gain (0–100%); multiplies every HUD audio path when unmuted.
@@ -4741,6 +4744,36 @@ def set_military_sfx_volume(value: int, *, persist: bool = True) -> int:
     _state["military_sfx_volume"] = vol
     if persist:
         _rmw_save({"military_sfx_volume": vol})
+    else:
+        _disk_synced = False
+    return vol
+
+
+def ui_sound_enabled() -> bool:
+    """Touch sounds (tap, mute/unmute, confirm, error) on the device."""
+    return bool(_state.get("ui_sound_enabled", True))
+
+
+def set_ui_sound_enabled(enabled: bool) -> None:
+    _state["ui_sound_enabled"] = bool(enabled)
+    _save(_state)
+
+
+def toggle_ui_sound_enabled() -> bool:
+    set_ui_sound_enabled(not ui_sound_enabled())
+    return ui_sound_enabled()
+
+
+def ui_sound_volume() -> int:
+    return clamp_sfx_volume(_state.get("ui_sound_volume", 50))
+
+
+def set_ui_sound_volume(value: int, *, persist: bool = True) -> int:
+    global _disk_synced
+    vol = clamp_sfx_volume(value)
+    _state["ui_sound_volume"] = vol
+    if persist:
+        _rmw_save({"ui_sound_volume": vol})
     else:
         _disk_synced = False
     return vol

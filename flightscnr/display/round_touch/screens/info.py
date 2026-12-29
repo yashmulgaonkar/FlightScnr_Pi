@@ -114,6 +114,7 @@ HUD_ACTIONS = (
     "military_sfx_volume",
     "iss_sfx_volume",
     "earthquake_voice_volume",
+    "ui_sound_volume",
     "flip_board_sound",
     "new_year_melody",
 )
@@ -1097,7 +1098,7 @@ def _draw_targets_blip_preview(
         aa_draw.circle(surface, color, (cx, cy), r)
         return
     dot = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
-    pygame.draw.circle(
+    aa_draw.circle(
         dot, (*color[:3], int(255 * alpha / 100)), (r, r), r,
     )
     surface.blit(dot, (cx - r, cy - r))
@@ -2505,7 +2506,10 @@ def _chime_volume_slider_metrics() -> tuple[int, int, int, int]:
     # Widest HUD volume label so all SFX sliders share geometry.
     label_w = max(
         body_font.size(lbl)[0]
-        for lbl in ("Chime volume", "Tracked volume", "Military volume", "ISS volume", "Quake volume")
+        for lbl in (
+            "Chime volume", "Tracked volume", "Military volume", "ISS volume",
+            "Quake volume", tr("settings.vol.touch"),
+        )
     )
     value_w = body_font.size("100%")[0]
     # Shorter than the other sliders — each row also carries an on/off switch.
@@ -2520,6 +2524,7 @@ _HUD_VOLUME_ACTIONS = (
     "military_sfx_volume",
     "iss_sfx_volume",
     "earthquake_voice_volume",
+    "ui_sound_volume",
 )
 # Volume row -> the sound toggle drawn as a switch at the head of that row.
 _HUD_VOLUME_TOGGLES = {
@@ -2528,6 +2533,7 @@ _HUD_VOLUME_TOGGLES = {
     "military_sfx_volume": "military_sfx",
     "iss_sfx_volume": "iss_sfx",
     "earthquake_voice_volume": "earthquake_voice",
+    "ui_sound_volume": "ui_sound",
 }
 
 
@@ -2563,6 +2569,12 @@ def _hud_volume_meta(action: str):
             settings.earthquake_voice_volume,
             settings.set_earthquake_voice_volume,
         )
+    if action == "ui_sound_volume":
+        return (
+            tr("settings.vol.touch"),
+            settings.ui_sound_volume,
+            settings.set_ui_sound_volume,
+        )
     return None
 
 
@@ -2578,6 +2590,8 @@ def hud_sound_enabled(action: str) -> bool:
         return settings.iss_sfx_enabled()
     if action == "earthquake_voice_volume":
         return settings.earthquake_voice_enabled()
+    if action == "ui_sound_volume":
+        return settings.ui_sound_enabled()
     return True
 
 
@@ -3278,6 +3292,7 @@ def _hud_row_labels() -> list[str]:
         "",  # military switch + volume slider
         "",  # ISS switch + volume slider
         "",  # earthquake voice switch + volume slider
+        "",  # touch sounds switch + volume slider
         tr("settings.row.board_flip_sound"),
         tr("settings.row.new_year_melody"),
     ]
@@ -3403,7 +3418,7 @@ def _draw_toggle_row(surface, label: str, ry: int, focused: bool, on: bool) -> N
     text = draw.fit_text(label, body_font, inner.width - switch_w - theme.s(10))
     ty = inner.centery - text_h // 2
     surface.blit(_cached_text(body_font, text, theme.LABEL), (inner.left, ty))
-    draw.draw_toggle_switch(surface, _toggle_switch_rect(int(ry)), on)
+    draw.draw_toggle_switch(surface, _toggle_switch_rect(int(ry)), on, key=("row", label))
 
 
 def _draw_settings_rows(
@@ -3444,6 +3459,9 @@ def _draw_settings_rows(
     )
     quake_vol_idx = (
         hud_volume_row_index("earthquake_voice_volume") if draw_chime_volume_slider else -1
+    )
+    touch_vol_idx = (
+        hud_volume_row_index("ui_sound_volume") if draw_chime_volume_slider else -1
     )
     vfr_idx = vfr_opacity_row_index() if draw_vfr_opacity_slider else -1
     volume_idx = atc_volume_row_index() if draw_atc_volume_slider else -1
@@ -3486,6 +3504,11 @@ def _draw_settings_rows(
             if draw_chime_volume_slider and i == quake_vol_idx:
                 _draw_hud_volume_slider_row(
                     surface, int(ry), display_focus == i, "earthquake_voice_volume"
+                )
+                continue
+            if draw_chime_volume_slider and i == touch_vol_idx:
+                _draw_hud_volume_slider_row(
+                    surface, int(ry), display_focus == i, "ui_sound_volume"
                 )
                 continue
             if draw_vfr_opacity_slider and i == vfr_idx:
@@ -3718,7 +3741,8 @@ def _draw_hud_volume_slider_row(
     enabled = hud_sound_enabled(action)
     text_h = body_font.get_height()
     _draw_card(surface, ry, focused=focused)
-    draw.draw_toggle_switch(surface, _hud_switch_rect(action, ry), enabled)
+    draw.draw_toggle_switch(
+        surface, _hud_switch_rect(action, ry), enabled, key=("hud", action))
     label = body_font.render(label_text, True, theme.LABEL if enabled else theme.HINT)
     surface.blit(label, (label_x, int(ry + (row_h - text_h) // 2)))
     track_cy = int(ry + row_h // 2)
