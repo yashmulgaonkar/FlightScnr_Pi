@@ -95,6 +95,47 @@
         width:1.05rem;height:1.05rem;border-radius:50%;background:#9a9a9a;transition:.18s;}
         .switch input:checked + .track{background:var(--accent);border-color:var(--accent2);}
         .switch input:checked + .track::after{left:1.32rem;background:#fff;}
+        /* UI motion: springy knob, a stretch while pressed, a focus ring for keys. */
+        .switch .track::after{transition:left .26s cubic-bezier(.34,1.56,.64,1),width .16s ease,background .2s ease;}
+        .switch .track{transition:background .2s ease,border-color .2s ease,box-shadow .2s ease;}
+        .switch input:active + .track::after{width:1.4rem;}
+        .switch input:checked:active + .track::after{left:.97rem;}
+        .switch input:focus-visible + .track{box-shadow:0 0 0 3px rgba(120,190,255,.45);}
+        /* Buttons: spinner while a request runs, tick when done, shake on failure. */
+        .btn,.track-row button{position:relative;transition:transform .12s ease,filter .2s ease;}
+        .btn:active:not(:disabled){transform:scale(.97);}
+        .btn.is-busy{cursor:wait;}
+        .btn.is-busy::before,.btn.is-done::before,
+        .track-row button.is-busy::before,.track-row button.is-done::before{content:"";display:inline-block;vertical-align:-.12em;margin-right:.45em;}
+        .btn.is-busy::before,.track-row button.is-busy::before{width:.85em;height:.85em;border-radius:50%;
+          border:2px solid currentColor;border-right-color:transparent;animation:fsSpin .7s linear infinite;}
+        .btn.is-done::before,.track-row button.is-done::before{width:.32em;height:.62em;border:solid currentColor;
+          border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 .6em 0 .15em;vertical-align:.02em;
+          animation:fsTick .35s cubic-bezier(.34,1.56,.64,1);}
+        .btn.is-fail,.track-row button.is-fail{animation:fsShake .45s ease;}
+        .status.show{animation:fsRise .28s ease-out;}
+        .status.show.error{animation:fsRise .28s ease-out,fsShake .45s ease .05s;}
+        /* Indeterminate bar for work with no percent (an update installing). */
+        .indet{height:.35rem;margin-top:.55rem;border-radius:999px;background:var(--field);
+          border:1px solid var(--fline);overflow:hidden;position:relative;}
+        .indet>span{position:absolute;top:0;bottom:0;left:-40%;width:40%;border-radius:inherit;
+          background:var(--accent2);animation:fsIndet 1.3s ease-in-out infinite;}
+        .bar-live{background-image:linear-gradient(45deg,rgba(255,255,255,.18) 25%,transparent 25%,
+          transparent 50%,rgba(255,255,255,.18) 50%,rgba(255,255,255,.18) 75%,transparent 75%);
+          background-size:1rem 1rem;animation:fsStripes .8s linear infinite;}
+        @keyframes fsSpin{to{transform:rotate(360deg)}}
+        @keyframes fsTick{from{transform:rotate(45deg) scale(0);opacity:0}to{transform:rotate(45deg) scale(1);opacity:1}}
+        @keyframes fsShake{0%,100%{transform:translateX(0)}20%{transform:translateX(-5px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}80%{transform:translateX(3px)}}
+        @keyframes fsRise{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+        @keyframes fsIndet{0%{left:-40%}100%{left:100%}}
+        @keyframes fsStripes{to{background-position:1rem 0}}
+        @media (prefers-reduced-motion:reduce){
+          .switch .track::after,.switch .track{transition:none;}
+          .btn.is-busy::before,.btn.is-done::before,.btn.is-fail,.status.show,.status.show.error,
+          .track-row button.is-busy::before,.track-row button.is-done::before,.track-row button.is-fail,
+          .indet>span,.bar-live{animation:none;}
+          .indet>span{left:0;width:100%;opacity:.6;}
+        }
         a{color:var(--link);}
         .lofi-player{display:flex;gap:.8rem;align-items:center;background:var(--card2);
         border:1px solid var(--fline);border-radius:12px;padding:.7rem;margin:.9rem 0 .5rem;}
@@ -1005,6 +1046,20 @@
             <input id="earthquake_voice_volume" type="range" min="0" max="100" step="1" value="80">
             <p class="hint">Off by default. Plays a voice clip once per new USGS event M3.0+ in radar range. Not earthquake early warning — catalog events can be minutes old. Silent during quiet hours and display off-hours. Needs the earthquake layer on, plus a USB or Bluetooth speaker.</p>
             <div class="chk">
+                <label for="ui_sound" data-i18n="portal.display.ui_sound.label">Touch sounds</label>
+                <button class="btn btn-sm" id="btn-ui-sound-preview" type="button" data-i18n="portal.language_region.preview">Preview</button>
+                <span class="switch"><input id="ui_sound" type="checkbox" checked><span class="track"></span></span>
+            </div>
+            <label for="ui_sound_volume"><span data-i18n="portal.display.ui_sound_volume.label">Touch sound volume</span> <span id="ui_sound_volume_label">50%</span></label>
+            <input id="ui_sound_volume" type="range" min="0" max="100" step="1" value="50">
+            <div class="ui-sound-previews" style="display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.45rem">
+                <button class="btn btn-sm" type="button" data-ui-sound="mute" data-i18n="portal.display.ui_sound.mute">Mute</button>
+                <button class="btn btn-sm" type="button" data-ui-sound="unmute" data-i18n="portal.display.ui_sound.unmute">Unmute</button>
+                <button class="btn btn-sm" type="button" data-ui-sound="confirm" data-i18n="portal.display.ui_sound.confirm">Confirm</button>
+                <button class="btn btn-sm" type="button" data-ui-sound="error" data-i18n="portal.display.ui_sound.error">Error</button>
+            </div>
+            <p class="hint" data-i18n="portal.display.ui_sound.hint">A soft click on every tap, a cue when you hold a radar sound icon to mute or unmute it, and a chime or buzz when something like a Wi-Fi join succeeds or fails. Silent during display off-hours.</p>
+            <div class="chk">
                 <label for="flip_board_sound" data-i18n="portal.radar.flip_board_sound.label">Board flip sound</label>
                 <span class="switch"><input id="flip_board_sound" type="checkbox"><span class="track"></span></span>
             </div>
@@ -1331,6 +1386,7 @@
                 <button class="btn" id="btn-update-confirm-no" type="button">Cancel</button>
             </div>
             <div id="updates-status" class="status"></div>
+            <div id="updates-progress" class="indet" hidden><span></span></div>
         </div>
     </details>
 
@@ -1663,6 +1719,9 @@ function wireRgbGroup(prefix) {
 function showStatus(id, msg, error = false) {
     const el = $(id);
     el.textContent = i18nFromSource(msg || "");
+    // Reset first so a repeated message (or error) animates again.
+    el.className = "status";
+    void el.offsetWidth;
     el.className = "status show" + (error ? " error" : "");
 }
 
@@ -1672,13 +1731,66 @@ function clearStatus(id) {
     el.className = "status";
 }
 
+// Button motion: the button the user just pressed shows a spinner while the
+// request(s) it started run, then a tick, or a shake when one failed.
+let fsPressedBtn = null;
+let fsPressedAt = 0;
+const fsBtnState = new WeakMap();
+document.addEventListener("click", (ev) => {
+    const btn = ev.target && ev.target.closest
+        ? ev.target.closest("button.btn, .track-row button")
+        : null;
+    if (btn) { fsPressedBtn = btn; fsPressedAt = performance.now(); }
+}, true);
+
+function fsBtnBegin() {
+    const btn = fsPressedBtn;
+    if (!btn || performance.now() - fsPressedAt > 800 || !btn.isConnected) return null;
+    let st = fsBtnState.get(btn);
+    if (!st) { st = { n: 0, failed: false, timer: 0, doneTimer: 0 }; fsBtnState.set(btn, st); }
+    if (st.n === 0) {
+        st.failed = false;
+        clearTimeout(st.doneTimer);
+        btn.classList.remove("is-done", "is-fail");
+        // Quick saves skip the spinner so it does not flicker.
+        st.timer = setTimeout(() => btn.classList.add("is-busy"), 160);
+    }
+    st.n += 1;
+    return btn;
+}
+
+function fsBtnEnd(btn, ok) {
+    if (!btn) return;
+    const st = fsBtnState.get(btn);
+    if (!st) return;
+    if (!ok) st.failed = true;
+    st.n = Math.max(0, st.n - 1);
+    if (st.n > 0) return;
+    clearTimeout(st.timer);
+    btn.classList.remove("is-busy");
+    // Restart the animation even when the same class is set again.
+    void btn.offsetWidth;
+    btn.classList.add(st.failed ? "is-fail" : "is-done");
+    st.doneTimer = setTimeout(
+        () => btn.classList.remove("is-done", "is-fail"),
+        st.failed ? 500 : 1400
+    );
+}
+
 async function jsonFetch(url, opts = {}) {
     const headers = { ...(opts.headers || {}) };
-    // Prefer fresh prefs from the Pi — portal + display are separate processes.
-    const res = await fetch(url, { cache: "no-store", ...opts, headers });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(i18nFromSource(data.message || "Request failed"));
-    return data;
+    const btn = fsBtnBegin();
+    let ok = false;
+    try {
+        // Prefer fresh prefs from the Pi — portal + display are separate processes.
+        const res = await fetch(url, { cache: "no-store", ...opts, headers });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(i18nFromSource(data.message || "Request failed"));
+        ok = true;
+        return data;
+    } finally {
+        fsBtnEnd(btn, ok);
+    }
 }
 
 function applyKeyHints(keys) {
@@ -1898,6 +2010,7 @@ async function checkUpdates() {
 
 function startUpdatePoll() {
     if (updatePollTimer) return;
+    if ($("updates-progress")) $("updates-progress").hidden = false;
     showStatus(
         "updates-status",
         i18nText(
@@ -1911,6 +2024,7 @@ function startUpdatePoll() {
             if (!data.update_running) {
                 clearInterval(updatePollTimer);
                 updatePollTimer = null;
+                if ($("updates-progress")) $("updates-progress").hidden = true;
                 const st = (data.status && data.status.state) || "";
                 await checkUpdates();
                 if (st === "failed") {
@@ -2254,6 +2368,11 @@ async function loadAll() {
             $("iss_sfx_volume").value = String(d.iss_sfx_volume ?? 80);
             syncChimeVolumeLabel();
         }
+        if ($("ui_sound")) $("ui_sound").checked = d.ui_sound_enabled !== false;
+        if ($("ui_sound_volume")) {
+            $("ui_sound_volume").value = String(d.ui_sound_volume ?? 50);
+            syncChimeVolumeLabel();
+        }
         if ($("earthquake_voice")) $("earthquake_voice").checked = !!d.earthquake_voice_enabled;
         if ($("earthquake_voice_volume")) {
             $("earthquake_voice_volume").value = String(d.earthquake_voice_volume ?? 80);
@@ -2406,6 +2525,8 @@ function syncChimeVolumeLabel() {
     if (mel && $("military_sfx_volume")) mel.textContent = `${$("military_sfx_volume").value}%`;
     const iel = $("iss_sfx_volume_label");
     if (iel && $("iss_sfx_volume")) iel.textContent = `${$("iss_sfx_volume").value}%`;
+    const uel = $("ui_sound_volume_label");
+    if (uel && $("ui_sound_volume")) uel.textContent = `${$("ui_sound_volume").value}%`;
     const qel = $("earthquake_voice_volume_label");
     if (qel && $("earthquake_voice_volume")) qel.textContent = `${$("earthquake_voice_volume").value}%`;
 }
@@ -3061,6 +3182,8 @@ async function saveAndReloadSettings(statusId) {
                 military_sfx_volume: $("military_sfx_volume") ? Number($("military_sfx_volume").value) : 80,
                 iss_sfx_enabled: $("iss_sfx") ? $("iss_sfx").checked : true,
                 iss_sfx_volume: $("iss_sfx_volume") ? Number($("iss_sfx_volume").value) : 80,
+                ui_sound_enabled: $("ui_sound") ? $("ui_sound").checked : true,
+                ui_sound_volume: $("ui_sound_volume") ? Number($("ui_sound_volume").value) : 50,
                 earthquake_voice_enabled: $("earthquake_voice") ? $("earthquake_voice").checked : false,
                 earthquake_voice_volume: $("earthquake_voice_volume") ? Number($("earthquake_voice_volume").value) : 80,
                 lofi_enabled: $("lofi_enabled") ? $("lofi_enabled").checked : false,
@@ -4221,6 +4344,30 @@ if ($("traffic_sfx_volume")) $("traffic_sfx_volume").addEventListener("input", s
 if ($("military_sfx_volume")) $("military_sfx_volume").addEventListener("input", syncChimeVolumeLabel);
 if ($("iss_sfx_volume")) $("iss_sfx_volume").addEventListener("input", syncChimeVolumeLabel);
 if ($("earthquake_voice_volume")) $("earthquake_voice_volume").addEventListener("input", syncChimeVolumeLabel);
+if ($("ui_sound_volume")) $("ui_sound_volume").addEventListener("input", syncChimeVolumeLabel);
+async function previewUiSound(kind) {
+    clearStatus("display-status");
+    try {
+        const volume = $("ui_sound_volume") ? Number($("ui_sound_volume").value) : 50;
+        await jsonFetch("/display/ui-sound-preview", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ui_sound_volume: volume, kind }),
+        });
+        showStatus(
+            "display-status",
+            i18nText("portal.display.preview_ui_sound", "Playing touch sound preview.")
+        );
+    } catch (err) {
+        showStatus("display-status", err.message || String(err), true);
+    }
+}
+if ($("btn-ui-sound-preview")) {
+    $("btn-ui-sound-preview").addEventListener("click", () => previewUiSound("tap"));
+}
+document.querySelectorAll("[data-ui-sound]").forEach((btn) => {
+    btn.addEventListener("click", () => previewUiSound(btn.dataset.uiSound));
+});
 if ($("btn-chime-preview")) {
     $("btn-chime-preview").addEventListener("click", async () => {
         clearStatus("display-status");
@@ -5060,6 +5207,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             if (btn) btn.disabled = busy;
             $("lofi_pack_progress").hidden = !busy && d.state !== "error";
+            $("lofi_pack_bar").classList.toggle("bar-live", busy);
             if (busy) {
                 const pct = d.total > 0 ? Math.round(100 * d.received / d.total) : 0;
                 $("lofi_pack_bar").style.width = pct + "%";

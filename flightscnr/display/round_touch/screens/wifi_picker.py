@@ -22,7 +22,7 @@ import time
 
 import pygame
 
-from display.round_touch import draw, keyboard, theme, aa_draw
+from display.round_touch import draw, keyboard, theme, ui_anim, aa_draw
 from i18n import tr
 from utilities import wifi_setup
 
@@ -43,6 +43,8 @@ _join_ssid = ""
 _join_row: dict | None = None
 _last_job_poll = 0.0
 _redraw = False
+# ui_anim badge key for the join / forget result next to the notice.
+_RESULT_KEY = "wifi_result"
 _kb: keyboard.KeyboardState | None = None
 _kb_flash_pending = False
 
@@ -205,7 +207,9 @@ def _start_join(row: dict, password: str = "") -> None:
         ok, msg = wifi_setup.start_join(row["ssid"], password)
     if not ok:
         _notice, _notice_ok = msg or tr("settings.wifi.failed"), False
+        ui_anim.start_result(_RESULT_KEY, False, tag=_notice)
         return
+    ui_anim.clear_result(_RESULT_KEY)
     _joining, _join_ssid = True, row["ssid"]
     _join_row = dict(row) if row.get("profile") and not password else None
     _notice, _notice_ok = tr("settings.wifi.joining", ssid=row["ssid"]), True
@@ -222,6 +226,7 @@ def _forget_worker(ssid: str) -> None:
         _notice, _notice_ok = tr("settings.wifi.forgotten", ssid=ssid), True
     else:
         _notice, _notice_ok = msg or tr("settings.wifi.failed"), False
+    ui_anim.start_result(_RESULT_KEY, ok, tag=_notice)
     _set_redraw()
     refresh(rescan=False)
 
@@ -374,6 +379,7 @@ def tick() -> bool:
                     _notice_ok = False
                     if job.get("reason") == "auth" and _join_row is not None and _kb is None:
                         _set_auth_confirm(_join_row)
+                ui_anim.start_result(_RESULT_KEY, state == "ok", tag=_notice)
                 refresh(rescan=False)
                 redraw = True
     return redraw
@@ -546,10 +552,25 @@ def draw_sheet(surface, *, scroll_offset: int = 0, pressed_id: str | None = None
     notice = _notice or (tr("settings.wifi.load_failed") if err and ov is None else "")
     if notice:
         color = theme.SWEEP if _notice_ok and not err else (235, 110, 90)
+        badge = theme.s(14)
         width = int(2 * half_chord(y, y + hint_font.get_linesize() * 2, r_in)) - theme.s(24)
-        for line in _wrap(hint_font, notice, width)[:2]:
+        width -= badge + theme.s(6)
+        badge_res = None if _joining else ui_anim.result(_RESULT_KEY, tag=notice)
+        for i, line in enumerate(_wrap(hint_font, notice, width)[:2]):
             img = hint_font.render(line, True, color)
-            surface.blit(img, img.get_rect(midtop=(cx, y)))
+            rect = img.get_rect(midtop=(cx, y))
+            if i == 0 and (_joining or badge_res is not None):
+                # Busy spinner while joining; tick / cross once it is done.
+                rect.x += (badge + theme.s(6)) // 2
+                icon_c = (rect.left - theme.s(6) - badge // 2, rect.centery)
+                if _joining:
+                    ui_anim.draw_spinner(surface, icon_c, badge // 2, theme.SWEEP,
+                                         max(2, theme.s(2)))
+                else:
+                    ok, prog = badge_res
+                    ui_anim.draw_result(surface, icon_c, badge, ok, prog,
+                                        ok_color=theme.SWEEP, width=max(2, theme.s(2)))
+            surface.blit(img, rect)
             y += hint_font.get_linesize()
     y += theme.s(8)
 
@@ -610,7 +631,14 @@ def draw_sheet(surface, *, scroll_offset: int = 0, pressed_id: str | None = None
                          border_radius=radius)
         if kind == "action":
             img = body_font.render(row["label"], True, theme.SWEEP)
-            surface.blit(img, img.get_rect(center=rect.center))
+            label_rect = img.get_rect(center=rect.center)
+            if hit_id == "scan" and loading:
+                spin = theme.s(7)
+                label_rect.x += spin + theme.s(4)
+                ui_anim.draw_spinner(
+                    surface, (label_rect.left - theme.s(8) - spin, rect.centery),
+                    spin, theme.SWEEP, max(2, theme.s(2)))
+            surface.blit(img, label_rect)
         else:
             dim = not row["in_range"]
             text_color = theme.HINT if dim else theme.LABEL

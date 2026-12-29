@@ -20,7 +20,7 @@ import time
 
 import pygame
 
-from display.round_touch import draw, radar_hud, theme, aa_draw
+from display.round_touch import draw, radar_hud, theme, ui_anim, aa_draw
 
 _LABEL_AVAILABLE = "Update available — tap for notes"
 _LABEL_SCHEDULED = (
@@ -141,6 +141,15 @@ def _compose_label(
     return block
 
 
+def _spinner_radius(label_h: int) -> int:
+    return max(4, int(label_h * 0.42))
+
+
+def _spinner_room(label_h: int) -> int:
+    """Width the progress spinner takes, its gap to the label included."""
+    return _spinner_radius(label_h) * 2 + theme.s(8)
+
+
 def _geometry(
     mode: str,
 ) -> tuple[pygame.Rect, pygame.Rect, pygame.Surface, tuple[int, int, int], tuple[int, int, int, int]]:
@@ -178,7 +187,11 @@ def _geometry(
     max_text_w = max(theme.s(80), max_w - pad_x - gap - close_size - pad_x)
     # Progress notice is critical — use amber TAG_TYPE; available stays TAG_TYPE too.
     label_surf = _compose_label(lines, font, theme.TAG_TYPE, max_text_w)
-    width = min(max_w, pad_x + label_surf.get_width() + gap + close_size + pad_x)
+    # The progress notice leads with a busy spinner.
+    spin_room = _spinner_room(label_surf.get_height()) if progress else 0
+    width = min(
+        max_w, pad_x + spin_room + label_surf.get_width() + gap + close_size + pad_x
+    )
     height = (
         max(label_surf.get_height(), close_size or label_surf.get_height()) + pad_y * 2
     )
@@ -232,13 +245,24 @@ def draw_bubble(surface: pygame.Surface) -> pygame.Rect | None:
         (bubble.width + pad * 2, bubble.height + pad * 2), pygame.SRCALPHA
     )
     shadow = pygame.Rect(pad + 1, pad + 2, bubble.width, bubble.height)
-    pygame.draw.rect(layer, (0, 0, 0, 55), shadow, border_radius=radius)
+    aa_draw.rect(layer, (0, 0, 0, 55), shadow, border_radius=radius)
     body = pygame.Rect(pad, pad, bubble.width, bubble.height)
-    pygame.draw.rect(layer, fill_rgba, body, border_radius=radius)
+    aa_draw.rect(layer, fill_rgba, body, border_radius=radius)
     surface.blit(layer, (bubble.x - pad, bubble.y - pad))
 
+    spin_room = 0
+    if mode == _MODE_PROGRESS:
+        spin_room = _spinner_room(label_surf.get_height())
+        spin_r = _spinner_radius(label_surf.get_height())
+        ui_anim.draw_spinner(
+            surface,
+            (bubble.left + theme.s(12) + spin_r, bubble.centery),
+            spin_r,
+            theme.TAG_TYPE,
+            max(2, theme.s(2)),
+        )
     label_pos = (
-        bubble.left + theme.s(12),
+        bubble.left + theme.s(12) + spin_room,
         bubble.centery - label_surf.get_height() // 2,
     )
     surface.blit(label_surf, label_pos)

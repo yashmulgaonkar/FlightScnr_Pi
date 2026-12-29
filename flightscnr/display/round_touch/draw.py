@@ -200,26 +200,47 @@ def draw_slider(
     return rect
 
 
-def draw_toggle_switch(surface: pygame.Surface, rect: pygame.Rect, on: bool) -> None:
+def draw_toggle_switch(
+    surface: pygame.Surface, rect: pygame.Rect, on: bool, *, key=None
+) -> None:
     """Material 3 style switch: filled track + big thumb when on,
-    outlined track + small thumb when off."""
+    outlined track + small thumb when off.
+
+    With a ``key`` the switch animates when ``on`` changes: the thumb slides
+    (with a small spring), grows or shrinks, and the colours cross-fade.
+    """
+    from display.round_touch import ui_anim
+
+    pos = 1.0 if on else 0.0
+    if key is not None:
+        pos = ui_anim.switch_pos(key, on)
     radius = max(2, rect.height // 2)
-    if on:
-        aa_draw.rect(surface, theme.GRID, rect, border_radius=radius)
-        aa_draw.rect(
-            surface, theme.SWEEP, rect, max(1, theme.s(1)), border_radius=radius)
-        knob_r = max(3, radius - max(1, theme.s(2)))
-        knob_x = rect.right - radius
-        aa_draw.circle(
-            surface, SWITCH_KNOB_ON, (int(knob_x), rect.centery), knob_r)
-    else:
-        aa_draw.rect(surface, SWITCH_OFF_FILL, rect, border_radius=radius)
-        aa_draw.rect(
-            surface, theme.HINT, rect, max(1, theme.s(2)), border_radius=radius)
-        knob_r = max(3, radius - max(2, theme.s(5)))
-        knob_x = rect.left + radius
-        aa_draw.circle(
-            surface, SWITCH_KNOB_OFF, (int(knob_x), rect.centery), knob_r)
+    # Colours fade on the clamped position; the knob may overshoot a little.
+    k = max(0.0, min(1.0, pos))
+    fill = ui_anim.mix(SWITCH_OFF_FILL, theme.GRID, k) if 0.0 < k < 1.0 else (
+        theme.GRID if k >= 1.0 else SWITCH_OFF_FILL)
+    border = ui_anim.mix(theme.HINT, theme.SWEEP, k) if 0.0 < k < 1.0 else (
+        theme.SWEEP if k >= 1.0 else theme.HINT)
+    knob_col = ui_anim.mix(SWITCH_KNOB_OFF, SWITCH_KNOB_ON, k) if 0.0 < k < 1.0 else (
+        SWITCH_KNOB_ON if k >= 1.0 else SWITCH_KNOB_OFF)
+    border_w = max(1, theme.s(1)) if k >= 0.5 else max(1, theme.s(2))
+    aa_draw.rect(surface, fill, rect, border_radius=radius)
+    aa_draw.rect(surface, border, rect, border_w, border_radius=radius)
+    r_on = max(3, radius - max(1, theme.s(2)))
+    r_off = max(3, radius - max(2, theme.s(5)))
+    knob_r = int(round(r_off + (r_on - r_off) * k))
+    x_off = rect.left + radius
+    x_on = rect.right - radius
+    knob_x = x_off + (x_on - x_off) * pos
+    # Mid-slide the knob stretches a touch, like a finger pushing it.
+    if 0.0 < pos < 1.0 and key is not None:
+        stretch = int(round(knob_r * 0.35 * math.sin(math.pi * k)))
+        if stretch > 0:
+            pill = pygame.Rect(0, 0, knob_r * 2 + stretch, knob_r * 2)
+            pill.center = (int(round(knob_x)), rect.centery)
+            aa_draw.rect(surface, knob_col, pill, border_radius=knob_r)
+            return
+    aa_draw.circle(surface, knob_col, (int(round(knob_x)), rect.centery), knob_r)
 
 
 def draw_center_line(
