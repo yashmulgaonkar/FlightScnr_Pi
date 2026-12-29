@@ -1147,6 +1147,8 @@
   "iss.region.indian": "Indiai-óceán",
   "iss.region.pacific": "Csendes-óceán",
   "iss.label.next_pass": "ÁTHALADÁS",
+  "iss.label.visible_pass": "LÁTHATÓ ÁTHALADÁS",
+  "iss.label.hidden_pass": "ÁTHALADÁS · NEM LÁTHATÓ",
   "iss.pass.upcoming": "{when} múlva · {elev}° · {length} · {where}",
   "iss.pass.overhead": "most · {left} · {elev}°",
   "iss.pass.none": "nincs",

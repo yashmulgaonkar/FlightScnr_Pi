@@ -17,6 +17,7 @@ import math
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timezone
@@ -275,6 +276,8 @@ class TestParsers(unittest.TestCase):
     def test_pass_wait_is_zero_padded(self):
         self.assertEqual(format_pass_wait(3 * 3600 + 59 * 60), "03h 59m")
         self.assertEqual(format_pass_wait(14 * 60), "00h 14m")
+        self.assertEqual(format_pass_wait(47 * 3600), "47h 00m")
+        self.assertEqual(format_pass_wait(3 * 86400 + 4 * 3600 + 59), "3d 04h")
 
     def test_coordinates_are_signed_decimal_degrees(self):
         self.assertEqual(format_coordinates(32.30642, -122.61458), "32.30642, -122.61458")
@@ -444,6 +447,93 @@ class TestPosition(unittest.TestCase):
         after = next_pass(40.0, -75.0, end + 1.0)
         self.assertFalse(after.overhead)
         self.assertGreater(after.starts_in_s, 3600.0)
+
+    def _wait_for_search(self, lat, lon, now):
+        """Start the visible-pass search and return the pass shown after it."""
+        iss_feed.best_pass(lat, lon, now)
+        for thread in threading.enumerate():
+            if thread.name == "iss-visible-pass":
+                thread.join(60.0)
+        return iss_feed.best_pass(lat, lon, now)
+
+    def test_the_sun_is_where_the_almanac_has_it(self):
+        # 2026 June solstice, 08:24 UTC: declination 23.44, equation of time -1m50s.
+        moment = datetime(2026, 6, 21, 8, 24, tzinfo=timezone.utc).timestamp()
+        lat, lon, _height = iss_feed._geodetic(iss_feed._sun_position(moment))
+        self.assertAlmostEqual(lat, 23.44, delta=0.02)
+        self.assertAlmostEqual(lon, (12.0 - 8.4) * 15.0 + 0.46, delta=0.1)
+
+    def test_only_the_far_side_of_the_earth_is_in_shadow(self):
+        sun = (1.496e8, 0.0, 0.0)
+        self.assertTrue(iss_feed._in_sunlight((6800.0, 0.0, 0.0), sun))
+        self.assertFalse(iss_feed._in_sunlight((-6800.0, 0.0, 0.0), sun))
+        self.assertTrue(iss_feed._in_sunlight((-1000.0, 6800.0, 0.0), sun))
+
+    def test_every_moment_of_a_visible_pass_can_be_seen(self):
+        now = self.elements.epoch
+        # The answer an exhaustive scan gives, with none of the long strides.
+        lat, lon = 52.52, 13.405
+        look = iss_feed._observer(lat, lon)
+
+        def seen(at):
+            sun = iss_feed._sun_position(at)
+            position = iss_feed._ecef_state(self.elements, at)[0]
+            return (
+                look(position)[1] >= iss_feed.PASS_ELEV_DEG
+                and look(sun)[1] <= iss_feed.DARK_SUN_ELEV_DEG
+                and iss_feed._in_sunlight(position, sun)
+            )
+
+        found = iss_feed._predict_pass(self.elements, lat, lon, now, visible=True)
+        self.assertGreaterEqual(found.end - found.start, 60.0)
+        at = found.start + 0.5
+        while at < found.end - 0.5:
+            self.assertTrue(seen(at))
+            at += 5.0
+        self.assertFalse(seen(found.start - 1.0))
+        self.assertFalse(seen(found.end + 1.0))
+        run, at = 0, now
+        while at < found.start - 1.0:
+            run = run + 1 if seen(at) else 0
+            self.assertLess(run, 7, "an earlier visible pass was skipped")
+            at += 10.0
+
+    def test_a_visible_pass_is_shown_ahead_of_earlier_ones(self):
+        inject_elements_for_tests(self.elements)
+        now = self.elements.epoch
+        # Until the search is done, the next pass of any kind is shown.
+        first = iss_feed.best_pass(52.52, 13.405, now)
+        self.assertIsNone(first.visible)
+        self.assertEqual(first, next_pass(52.52, 13.405, now))
+        shown = self._wait_for_search(52.52, 13.405, now)
+        self.assertTrue(shown.visible)
+        self.assertGreater(shown.starts_in_s, first.starts_in_s)
+        # An unseen pass overhead right now still takes the screen.
+        during = iss_feed.best_pass(52.52, 13.405, now + first.starts_in_s + 5.0)
+        self.assertTrue(during.overhead)
+        self.assertFalse(during.visible)
+        rise = now + shown.starts_in_s
+        self.assertTrue(iss_feed.best_pass(52.52, 13.405, rise + 5.0).visible)
+
+    def test_without_a_visible_pass_the_next_one_is_marked_hidden(self):
+        inject_elements_for_tests(self.elements)
+        now = self.elements.epoch
+        with mock.patch.object(iss_feed, "DARK_SUN_ELEV_DEG", -91.0):
+            shown = self._wait_for_search(52.52, 13.405, now)
+        self.assertIs(shown.visible, False)
+        self.assertEqual(shown.starts_in_s, next_pass(52.52, 13.405, now).starts_in_s)
+
+    def test_new_elements_keep_the_visible_pass_on_screen(self):
+        inject_elements_for_tests(self.elements)
+        now = self.elements.epoch
+        shown = self._wait_for_search(52.52, 13.405, now)
+        inject_elements_for_tests(parse_elements(CELESTRAK_PAYLOAD))
+        with mock.patch.object(iss_feed.threading, "Thread") as thread:
+            self.assertEqual(iss_feed.best_pass(52.52, 13.405, now), shown)
+            iss_feed.best_pass(52.52, 13.405, now + 1.0)
+        thread.assert_called_once()
+        # Another home is another answer.
+        self.assertIsNone(iss_feed.best_pass(-33.87, 151.21, now).visible)
 
     def test_no_fix_yet_is_no_link(self):
         fix = snapshot(0.0)
