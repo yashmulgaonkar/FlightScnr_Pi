@@ -213,7 +213,8 @@ SFX_VOLUME_MAX = 100
 MASTER_SOUND_VOLUME_MIN = 0
 MASTER_SOUND_VOLUME_MAX = 100
 # HUD volume-popover channel keys.
-HUD_VOLUME_CHANNELS = ("speaker", "chime", "alert", "atc", "lofi")
+# "iss_live" is the sound of the live video on the ISS screen.
+HUD_VOLUME_CHANNELS = ("speaker", "chime", "alert", "atc", "lofi", "iss_live")
 
 
 def clamp_brightness_percent(value: int) -> int:
@@ -541,6 +542,8 @@ _defaults = {
     "atc_airport": "",
     "atc_mount": "",
     "atc_volume": 100,
+    # Sound of the ISS live video; None = same as atc_volume until it is set.
+    "iss_live_volume": None,
     "atc_quiet_hours_enabled": True,
     "atc_quiet_start": "",
     "atc_quiet_end": "",
@@ -908,6 +911,7 @@ _ATC_PRESERVE_KEYS = (
     "atc_airport",
     "atc_mount",
     "atc_volume",
+    "iss_live_volume",
     "atc_quiet_hours_enabled",
     "atc_quiet_start",
     "atc_quiet_end",
@@ -4124,6 +4128,23 @@ def set_atc_volume(value: int, *, persist: bool = True) -> int:
     return vol
 
 
+def iss_live_volume() -> int:
+    """Volume of the ISS live video. Follows ATC's until it is set."""
+    saved = _state.get("iss_live_volume")
+    return atc_volume() if saved is None else clamp_atc_volume(saved)
+
+
+def set_iss_live_volume(value: int, *, persist: bool = True) -> int:
+    global _disk_synced
+    vol = clamp_atc_volume(value)
+    _state["iss_live_volume"] = vol
+    if persist:
+        _rmw_save({"iss_live_volume": vol})
+    else:
+        _disk_synced = False
+    return vol
+
+
 def atc_quiet_hours_enabled() -> bool:
     return bool(_state.get("atc_quiet_hours_enabled", True))
 
@@ -4939,6 +4960,8 @@ def hud_channel_volume(channel: str) -> int:
         return atc_volume()
     if key == "lofi":
         return lofi_volume()
+    if key == "iss_live":
+        return iss_live_volume()
     return 0
 
 
@@ -4957,6 +4980,8 @@ def set_hud_channel_volume(
         return set_atc_volume(value, persist=persist)
     if key == "lofi":
         return set_lofi_volume(value, persist=persist)
+    if key == "iss_live":
+        return set_iss_live_volume(value, persist=persist)
     return 0
 
 
@@ -4973,6 +4998,10 @@ def hud_channel_muted(channel: str) -> bool:
         return not atc_enabled() or atc_volume() <= 0
     if key == "lofi":
         return not lofi_enabled()
+    if key == "iss_live":
+        from utilities import iss_live
+
+        return iss_live.muted()
     return True
 
 
@@ -4993,6 +5022,10 @@ def toggle_hud_channel_mute(channel: str) -> bool:
         return atc_enabled()
     if key == "lofi":
         return toggle_lofi_enabled()
+    if key == "iss_live":
+        from utilities import iss_live
+
+        return not iss_live.toggle_muted()
     return False
 
 

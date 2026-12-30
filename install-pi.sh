@@ -161,6 +161,7 @@ install_apt_packages() {
         plymouth plymouth-themes \
         unzip git curl \
         mpv \
+        ffmpeg \
         bluez \
         libspa-0.2-bluetooth \
         pulseaudio-utils \
@@ -1046,6 +1047,11 @@ setup_venv() {
     if ! run_with_timeout 30 1200 "$VENV_DIR/bin/python" -m pip install -r "$REPO_ROOT/requirements.txt"; then
         echo "pip install -r requirements.txt failed or timed out" >&2
         return 1
+    fi
+    # YouTube changes break old yt-dlp releases within weeks (the ISS live
+    # video needs a current one), so refresh it on every update. Warn only.
+    if ! run_with_timeout 15 300 "$VENV_DIR/bin/python" -m pip install --upgrade yt-dlp >/dev/null; then
+        log_warn "yt-dlp upgrade failed (ISS live video may not connect)"
     fi
     log_ok "Python dependencies installed"
 }

@@ -31,6 +31,9 @@ pygame>=2.5.0
 # ISS position, ground track and passes from orbital elements
 sgp4>=2.23
 
+# NASA's live ISS video (YouTube stream lookup; install-pi.sh upgrades it on every update)
+yt-dlp
+
 # Lofi playlist album art (ID3 APIC extraction for the web portal)
 mutagen>=1.46
 

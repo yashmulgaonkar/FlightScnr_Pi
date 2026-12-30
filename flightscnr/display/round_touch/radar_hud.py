@@ -36,6 +36,7 @@ _atc_rect = pygame.Rect(0, 0, 0, 0)
 _lofi_rect = pygame.Rect(0, 0, 0, 0)
 _home_rect = pygame.Rect(0, 0, 0, 0)
 _slider_track = pygame.Rect(0, 0, 0, 0)
+_popover_rect = pygame.Rect(0, 0, 0, 0)
 _hud_bounds = pygame.Rect(0, 0, 0, 0)
 
 # Channel id -> catalog key; label resolves at draw time.
@@ -45,6 +46,7 @@ _CHANNEL_LABELS = {
     "alert": "radar_hud.channel.alert",
     "atc": "radar_hud.channel.atc",
     "lofi": "radar_hud.channel.lofi",
+    "iss_live": "radar_hud.channel.iss_live",
 }
 _CHANNEL_ICONS = {
     "speaker": "volume",
@@ -52,6 +54,7 @@ _CHANNEL_ICONS = {
     "alert": "alert",
     "atc": "atc",
     "lofi": "lofi",
+    "iss_live": "volume",
 }
 
 
@@ -1351,89 +1354,105 @@ def draw_hud(
             .inflate(theme.s(48), theme.s(24))
         )
     _slider_track = pygame.Rect(0, 0, 0, 0)
-    if include_popover and _volume_popover and _popover_channel:
-        color, fill_rgba = _hud_chrome()
-        light_icons = settings.radar_hud_dark()
-        channel = _popover_channel
-        track_w = theme.s(120)
-        track_h = theme.s(10)
-        label_font = draw_mod.load_font(max(8, theme.s(10)), bold=True)
-        pct_font = draw_mod.load_font(max(8, theme.s(10)), bold=True)
-        label = tr(_CHANNEL_LABELS[channel]) if channel in _CHANNEL_LABELS else channel.title()
-        vol = settings.hud_channel_volume(channel)
-        label_img = label_font.render(label, True, color)
-        pct_img = pct_font.render(f"{vol}%", True, color)
-        icon_name = _CHANNEL_ICONS.get(channel, "volume")
-        pop_icon_px = theme.s(18)
-        gap = theme.s(8)
-        pad = theme.s(12)
-        header_h = max(pop_icon_px, label_img.get_height(), pct_img.get_height())
-        back_w = (
-            max(
-                track_w,
-                label_img.get_width() + gap + pct_img.get_width() + pop_icon_px + gap,
-            )
-            + pad * 2
-        )
-        back_h = pad + header_h + gap + track_h + pad
-        back = pygame.Rect(0, 0, back_w, back_h)
-        back.center = g["pop_c"]
-        pop = pygame.Surface((back.w * 2, back.h * 2), pygame.SRCALPHA)
-        aa_draw.rect(
-            pop,
-            fill_rgba,
-            pop.get_rect(),
-            border_radius=theme.s(16),
-        )
-        border = (
-            (70, 74, 80, min(255, alpha))
-            if settings.radar_hud_dark()
-            else (180, 185, 190, min(255, alpha))
-        )
-        aa_draw.rect(
-            pop,
-            border,
-            pop.get_rect(),
-            max(2, theme.s(2)),
-            border_radius=theme.s(16),
-        )
-        surface.blit(pygame.transform.smoothscale(pop, back.size), back.topleft)
+    if include_popover:
+        back = draw_volume_popover(surface, g["pop_c"])
+        if back is not None:
+            _hud_bounds = _hud_bounds.union(back)
 
-        header_y = back.y + pad + header_h // 2
-        icon_x = back.x + pad + pop_icon_px // 2
-        _blit_icon(
-            surface,
-            icon_name,
-            (icon_x, header_y),
-            pop_icon_px,
-            alpha=_OFF_ICON_ALPHA if settings.hud_channel_muted(channel) else 255,
-            light=light_icons,
-        )
-        label_x = icon_x + pop_icon_px // 2 + gap
-        surface.blit(
-            label_img,
-            label_img.get_rect(midleft=(label_x, header_y)),
-        )
-        surface.blit(
-            pct_img,
-            pct_img.get_rect(midright=(back.right - pad, header_y)),
-        )
 
-        _slider_track = pygame.Rect(0, 0, track_w, track_h)
-        _slider_track.midtop = (back.centerx, back.y + pad + header_h + gap)
-        track_col = (70, 74, 80) if settings.radar_hud_dark() else (200, 205, 210)
-        aa_draw.rect(surface, track_col, _slider_track, border_radius=theme.s(4))
-        fill_w = int(_slider_track.w * max(0, min(100, vol)) / 100)
-        if fill_w > 0:
-            fill = pygame.Rect(_slider_track.x, _slider_track.y, fill_w, _slider_track.h)
-            aa_draw.rect(surface, theme.SWEEP, fill, border_radius=theme.s(4))
-        aa_draw.circle(
-            surface,
-            color,
-            (_slider_track.x + fill_w, _slider_track.centery),
-            theme.s(7),
+def draw_volume_popover(
+    surface: pygame.Surface, center: tuple[int, int]
+) -> pygame.Rect | None:
+    """Draw the open volume popover at ``center``. Returns its box, or None."""
+    global _slider_track, _popover_rect
+    _slider_track = pygame.Rect(0, 0, 0, 0)
+    _popover_rect = pygame.Rect(0, 0, 0, 0)
+    if not _volume_popover or not _popover_channel:
+        return None
+    color, fill_rgba = _hud_chrome()
+    alpha = _fill_alpha()
+    light_icons = settings.radar_hud_dark()
+    channel = _popover_channel
+    track_w = theme.s(120)
+    track_h = theme.s(10)
+    label_font = draw_mod.load_font(max(8, theme.s(10)), bold=True)
+    pct_font = draw_mod.load_font(max(8, theme.s(10)), bold=True)
+    label = tr(_CHANNEL_LABELS[channel]) if channel in _CHANNEL_LABELS else channel.title()
+    vol = settings.hud_channel_volume(channel)
+    label_img = label_font.render(label, True, color)
+    pct_img = pct_font.render(f"{vol}%", True, color)
+    icon_name = _CHANNEL_ICONS.get(channel, "volume")
+    pop_icon_px = theme.s(18)
+    gap = theme.s(8)
+    pad = theme.s(12)
+    header_h = max(pop_icon_px, label_img.get_height(), pct_img.get_height())
+    back_w = (
+        max(
+            track_w,
+            label_img.get_width() + gap + pct_img.get_width() + pop_icon_px + gap,
         )
-        _hud_bounds = _hud_bounds.union(back)
+        + pad * 2
+    )
+    back_h = pad + header_h + gap + track_h + pad
+    back = pygame.Rect(0, 0, back_w, back_h)
+    back.center = center
+    pop = pygame.Surface((back.w * 2, back.h * 2), pygame.SRCALPHA)
+    aa_draw.rect(
+        pop,
+        fill_rgba,
+        pop.get_rect(),
+        border_radius=theme.s(16),
+    )
+    border = (
+        (70, 74, 80, min(255, alpha))
+        if settings.radar_hud_dark()
+        else (180, 185, 190, min(255, alpha))
+    )
+    aa_draw.rect(
+        pop,
+        border,
+        pop.get_rect(),
+        max(2, theme.s(2)),
+        border_radius=theme.s(16),
+    )
+    surface.blit(pygame.transform.smoothscale(pop, back.size), back.topleft)
+
+    header_y = back.y + pad + header_h // 2
+    icon_x = back.x + pad + pop_icon_px // 2
+    _blit_icon(
+        surface,
+        icon_name,
+        (icon_x, header_y),
+        pop_icon_px,
+        alpha=_OFF_ICON_ALPHA if settings.hud_channel_muted(channel) else 255,
+        light=light_icons,
+    )
+    label_x = icon_x + pop_icon_px // 2 + gap
+    surface.blit(
+        label_img,
+        label_img.get_rect(midleft=(label_x, header_y)),
+    )
+    surface.blit(
+        pct_img,
+        pct_img.get_rect(midright=(back.right - pad, header_y)),
+    )
+
+    _slider_track = pygame.Rect(0, 0, track_w, track_h)
+    _slider_track.midtop = (back.centerx, back.y + pad + header_h + gap)
+    track_col = (70, 74, 80) if settings.radar_hud_dark() else (200, 205, 210)
+    aa_draw.rect(surface, track_col, _slider_track, border_radius=theme.s(4))
+    fill_w = int(_slider_track.w * max(0, min(100, vol)) / 100)
+    if fill_w > 0:
+        fill = pygame.Rect(_slider_track.x, _slider_track.y, fill_w, _slider_track.h)
+        aa_draw.rect(surface, theme.SWEEP, fill, border_radius=theme.s(4))
+    aa_draw.circle(
+        surface,
+        color,
+        (_slider_track.x + fill_w, _slider_track.centery),
+        theme.s(7),
+    )
+    _popover_rect = back.copy()
+    return back
 
 
 def _draw_arrange_chrome(surface: pygame.Surface, g: dict) -> None:
@@ -1539,6 +1558,13 @@ def hit_volume_slider(x: int, y: int) -> bool:
         return False
     pad = theme.s(12)
     return _slider_track.inflate(pad, pad * 2).collidepoint(x, y)
+
+
+def hit_volume_popover(x: int, y: int) -> bool:
+    """True inside the box of the open popover, slider included."""
+    return bool(_volume_popover) and (
+        _popover_rect.collidepoint(x, y) or hit_volume_slider(x, y)
+    )
 
 
 def volume_slider_drag_band(x: int, y: int) -> bool:
