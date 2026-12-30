@@ -1506,6 +1506,39 @@ def _stop_locked(*, clear_override: bool = True) -> dict:
     return status()
 
 
+# Reasons ATC is held off the air (e.g. "iss_live" while the ISS live video
+# plays its own audio). While any is set, every start path (user toggle,
+# keepalive, speaker watch, boot resume, retune) is a no-op; resume() lets
+# the normal keepalive bring the stream back.
+_suspended: set[str] = set()
+
+
+def is_suspended() -> bool:
+    return bool(_suspended)
+
+
+def suspend(reason: str) -> dict:
+    """Stop ATC for ``reason`` without forgetting that it should be playing."""
+    with _transport_lock:
+        _suspended.add(str(reason))
+        if is_playing() or _atc_mpv_pids():
+            logger.info("ATC suspended (%s)", reason)
+            return _stop_locked(clear_override=False)
+    return status()
+
+
+def resume(reason: str) -> dict:
+    """Lift a ``suspend(reason)``; restart ATC if it should be playing."""
+    global _keepalive_next_at
+    with _transport_lock:
+        _suspended.discard(str(reason))
+        if _suspended:
+            return status()
+    _keepalive_next_at = 0.0
+    logger.info("ATC resumed (%s)", reason)
+    return maybe_keepalive()
+
+
 def start(
     *,
     airport: str | None = None,
@@ -1527,6 +1560,11 @@ def _start_locked(
     global _deferred_logged
 
     settings = _settings()
+
+    if _suspended:
+        with _lock:
+            _last_error = "Paused while the ISS live video plays"
+        return status()
 
     if not settings.atc_enabled():
         with _lock:

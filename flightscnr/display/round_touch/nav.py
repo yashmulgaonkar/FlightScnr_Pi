@@ -724,7 +724,7 @@ def draw_lines_scrolled(
 from display.round_touch import arc_ui  # noqa: E402  (kept near its users)
 
 _CURVED_FOOTER_ORDER = (
-    "pin", "prev", "worldmap", "radar", "back", "next", "board_id", "astronaut",
+    "pin", "prev", "worldmap", "live", "radar", "audio", "feed", "back", "next", "board_id", "astronaut",
 )  # screen left → right
 
 
@@ -762,6 +762,11 @@ def curved_footer_bottom_center() -> tuple[int, int]:
     return theme.CENTER_X, theme.CENTER_Y + r
 
 
+def _is_live_view(kinds: list[str]) -> bool:
+    """True for the ISS live video footer, whose buttons are all small pills."""
+    return "live" in kinds and "worldmap" in kinds
+
+
 def curved_footer_segments(kinds: list[str]) -> list[tuple[str, float, float]]:
     """(kind, mid_angle, half_span) per segment along the bottom arc.
 
@@ -773,9 +778,11 @@ def curved_footer_segments(kinds: list[str]) -> list[tuple[str, float, float]]:
     present = [k for k in _CURVED_FOOTER_ORDER if k in kinds]
     out: list[tuple[str, float, float]] = []
     offset = radar_half + gap + side_half
+    # The ISS live view has LIVE and a map button in the span of Prev.
+    live_with_map = _is_live_view(present)
     for kind in present:
         if kind == "radar":
-            out.append((kind, bottom, radar_half))
+            out.append((kind, bottom, side_half * 0.2 if live_with_map else radar_half))
         elif kind == "prev":
             out.append((kind, bottom + offset, side_half))
         elif kind == "next":
@@ -794,6 +801,11 @@ def curved_footer_segments(kinds: list[str]) -> list[tuple[str, float, float]]:
                     pin_half,
                 )
             )
+        elif kind == "worldmap" and live_with_map:
+            map_half = side_half * 0.12
+            out.append(
+                (kind, bottom + radar_half + gap * 4.0 + side_half * 0.56 + map_half, map_half)
+            )
         elif kind == "worldmap":
             # Airport basemap switch: tucked against the radar, screen-left.
             id_half = side_half * 0.42
@@ -804,6 +816,19 @@ def curved_footer_segments(kinds: list[str]) -> list[tuple[str, float, float]]:
                     id_half,
                 )
             )
+        elif kind == "live":
+            # ISS live video switch: a curved "LIVE" word tucked against the
+            # radar, screen-left (the ISS footer has no prev/next).
+            live_half = side_half * (0.28 if live_with_map else 0.62)
+            out.append((kind, bottom + radar_half + gap + live_half, live_half))
+        elif kind == "audio":
+            # Live video sound switch, screen-right of the radar. This and the
+            # camera switch share the span Next has on other screens.
+            out.append((kind, bottom - radar_half - gap - side_half * 0.2, side_half * 0.2))
+        elif kind == "feed":
+            # Live video camera switch, between the sound switch and astronaut.
+            small = side_half * 0.2
+            out.append((kind, bottom - radar_half - gap * 4.0 - small * 3.0, small))
         elif kind in ("board_id", "astronaut"):
             # Mirror of pin: icon-sized, outboard of Next on screen-right.
             id_half = side_half * 0.42
@@ -824,11 +849,14 @@ def curved_footer_hit(x: int, y: int, kinds: list[str]) -> str | None:
     r_inner = r - theme.s(28)
     r_outer = min(theme.VISIBLE_RADIUS + theme.s(6), r + theme.s(28))
     for kind, mid, half in curved_footer_segments(kinds):
+        # The live view's short pills are mostly rounded ends, so those count too.
+        short = kind in ("audio", "feed", "live", "worldmap", "radar") and half * r < theme.s(12)
+        ends = theme.s(11) / float(max(1, r)) if short else 0.0
         if arc_ui.arc_band_hit(
             x, y,
             cx=theme.CENTER_X, cy=theme.CENTER_Y,
             r_inner=r_inner, r_outer=r_outer,
-            mid=mid, half_span=half + slack,
+            mid=mid, half_span=half + slack + ends,
         ):
             return kind
     return None
@@ -886,12 +914,33 @@ def _fallback_radar_glyph(size: int, glyph_color) -> pygame.Surface:
     return icon
 
 
+def _on_theme_color(color) -> tuple[int, int, int]:
+    """Dark or light ink, whichever reads on a pill filled with ``color``."""
+    red, green, blue = color[:3]
+    bright = 0.299 * red + 0.587 * green + 0.114 * blue
+    return (28, 30, 34) if bright >= 120 else (240, 242, 245)
+
+
+def _fitted_arc_items(text: str, color, span: float, r: int) -> list[pygame.Surface]:
+    """Letters for a curved pill label, shrunk until they fit ``span`` radians."""
+    items: list[pygame.Surface] = []
+    for size in (12, 11, 10, 9, 8):
+        font = draw.load_font(theme.s(size), bold=True)
+        items = [font.render(ch, True, color) for ch in text]
+        if arc_ui.arc_span([item.get_width() for item in items], r) <= span:
+            break
+    return items
+
+
 def draw_curved_footer(
     surface: pygame.Surface,
     kinds: list[str],
     *,
     pin_active: bool = False,
     crew_open: bool = False,
+    live_active: bool = False,
+    audio_muted: bool = False,
+    feed_label: str = "",
 ) -> None:
     """Curved footer: frosted Prev/Next pills + bare oversized radar art."""
     if not kinds:
@@ -907,12 +956,18 @@ def draw_curved_footer(
         tuple(fill_rgba),
         bool(pin_active),
         bool(crew_open),
+        bool(live_active),
+        bool(audio_muted),
+        feed_label,
+        tuple(theme.SWEEP),
         active_catalog().effective_language,
     )
     surf_pos = _overlay_cached(
         _footer_cache, key,
         lambda tmp: _draw_curved_footer_uncached(
-            tmp, kinds, pin_active=pin_active, crew_open=crew_open
+            tmp, kinds, pin_active=pin_active, crew_open=crew_open,
+            live_active=live_active, audio_muted=audio_muted,
+            feed_label=feed_label,
         ),
     )
     if surf_pos and surf_pos[0] is not None:
@@ -925,6 +980,9 @@ def _draw_curved_footer_uncached(
     *,
     pin_active: bool = False,
     crew_open: bool = False,
+    live_active: bool = False,
+    audio_muted: bool = False,
+    feed_label: str = "",
 ) -> None:
     from display.round_touch import radar_hud
 
@@ -935,6 +993,9 @@ def _draw_curved_footer_uncached(
     for kind, mid, half in curved_footer_segments(kinds):
         if kind == "radar":
             size = theme.s(RADAR_FOOTER_ICON_PX)
+            if _is_live_view(kinds):
+                # As tall as the pills beside it, but bare as on other screens.
+                size = band
             icon = buttons.load_button_surface("radar", size, size)
             if icon is None:
                 icon = _fallback_radar_glyph(size, glyph_color)
@@ -943,8 +1004,11 @@ def _draw_curved_footer_uncached(
             surface.blit(icon, icon.get_rect(center=(px, py)))
             continue
         # Single frosted pill — same material as the radar HUD (no outline halo).
+        # LIVE fills with the Radar Theme colour while the video is on.
+        lit = kind == "live" and live_active
         radar_hud._draw_curved_white_pill(
-            surface, cx, cy, r, mid, band, fill_rgba,
+            surface, cx, cy, r, mid, band,
+            (*theme.SWEEP[:3], 255) if lit else fill_rgba,
             arc_a0=mid - half, arc_a1=mid + half,
         )
         if kind == "pin":
@@ -964,6 +1028,37 @@ def _draw_curved_footer_uncached(
                     theme.SWEEP if pin_active else glyph_color,
                     (px, py), max(3, size // 4),
                 )
+            continue
+        if kind == "live":
+            ink = _on_theme_color(theme.SWEEP) if lit else glyph_color
+            try:
+                # A short pill lets the word run into its rounded ends.
+                room = max(half * 2, theme.s(37) / float(r))
+                items = _fitted_arc_items(tr("iss.live"), ink, room, r)
+            except Exception:
+                continue  # label-less pills still work if fonts are unavailable
+            arc_ui.blit_arc_items(
+                surface, items, r=r, mid=mid, bottom=True, cx=cx, cy=cy
+            )
+            continue
+        if kind == "audio":
+            px = cx + int(round(r * math.cos(mid)))
+            py = cy + int(round(r * math.sin(mid)))
+            radar_hud._blit_icon(
+                surface, "mute" if audio_muted else "volume", (px, py), theme.s(18),
+                light=radar_hud.settings.radar_hud_dark(),
+            )
+            continue
+        if kind == "feed":
+            try:
+                items = _fitted_arc_items(
+                    feed_label, glyph_color, half * 2 + theme.s(16) / float(r), r
+                )
+            except Exception:
+                continue
+            arc_ui.blit_arc_items(
+                surface, items, r=r, mid=mid, bottom=True, cx=cx, cy=cy
+            )
             continue
         if kind == "board_id":
             px = cx + int(round(r * math.cos(mid)))

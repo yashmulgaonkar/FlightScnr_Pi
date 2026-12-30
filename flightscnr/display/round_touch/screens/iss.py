@@ -55,18 +55,29 @@ _radar_icon_key: tuple | None = None
 _WORLD_LAT = 66.5
 _LIGHT_STYLES = ("light", "voyager", "vfr", "toner", "satellite", "streets", "seamap")
 
-FOOTER_BUTTONS = ("pin", "radar", "astronaut")
+FOOTER_BUTTONS = ("pin", "live", "radar", "astronaut")
+# The map, sound and camera buttons only show with the live video.
+LIVE_FOOTER_BUTTONS = ("pin", "worldmap", "live", "radar", "audio", "feed", "astronaut")
 
 _pinned = False
 _show_crew = False
+# NASA's live station video fills the dial instead of the map (utilities.iss_live).
+_show_live = False
+_live_surface: tuple[int, pygame.Surface] | None = None
+# The video could not be reached: the screen may time out again.
+_live_failed = False
+_live_hud_cache: dict = {}
 _over_marquee: dict | None = None
 _over_animating = False
 
 
 def _reset_for_tests() -> None:
-    global _pinned, _show_crew, _over_marquee, _over_animating
+    global _pinned, _show_crew, _over_marquee, _over_animating, _show_live, _live_surface, _live_failed
     _pinned = False
     _show_crew = False
+    _show_live = False
+    _live_surface = None
+    _live_failed = False
     _over_marquee = None
     _over_animating = False
     iss_feed.reset_for_tests()
@@ -118,9 +129,66 @@ def show_crew() -> bool:
 
 
 def toggle_crew() -> bool:
-    global _show_crew
+    global _show_crew, _show_live
     _show_crew = not _show_crew
+    if _show_crew:
+        _show_live = False
     return _show_crew
+
+
+def show_live() -> bool:
+    return _show_live
+
+
+def set_live(on: bool) -> bool:
+    """Show NASA's live video (True) or the tracker map (False)."""
+    global _show_live, _show_crew, _live_surface, _live_failed
+    _show_live = bool(on)
+    _live_failed = False
+    if _show_live:
+        _show_crew = False
+    else:
+        _live_surface = None
+    return _show_live
+
+
+def toggle_live() -> bool:
+    return set_live(not _show_live)
+
+
+def toggle_feed() -> None:
+    """Switch the live video to NASA's other station camera."""
+    global _live_surface, _live_failed
+    from utilities import iss_live
+
+    _live_surface = None
+    _live_failed = False
+    iss_live.toggle_feed()
+
+
+def note_live_state(state: str) -> bool:
+    """Record the stream's state. True when it has just become unavailable."""
+    global _live_failed
+    from utilities import iss_live
+
+    failed = _show_live and state == iss_live.UNAVAILABLE
+    changed = failed and not _live_failed
+    _live_failed = failed
+    return changed
+
+
+def stays_open() -> bool:
+    """True while the screen must not time out: pinned, or video being watched."""
+    return _pinned or (_show_live and not _live_failed)
+
+
+def footer_buttons() -> list[str]:
+    return list(LIVE_FOOTER_BUTTONS if _show_live else FOOTER_BUTTONS)
+
+
+def live_size() -> int:
+    """Width of the live video: the round viewport's diameter."""
+    return int(theme.VISIBLE_RADIUS * 2)
 
 
 def _world_bounds() -> tuple[float, float, float, float]:
@@ -776,12 +844,14 @@ def _draw_over_value(
     font: pygame.font.Font,
     color: tuple[int, int, int],
     now: float,
+    max_w: int | None = None,
 ) -> None:
-    """Draw the place name, scrolling it when the chord is too narrow."""
+    """Draw the place name, scrolling it when wider than the chord or ``max_w``."""
     global _over_marquee, _over_animating
     height = font.get_height()
-    half = _chord_half(y + height // 2)
-    max_w = max(theme.s(40), half * 2 - theme.s(8))
+    if max_w is None:
+        half = _chord_half(y + height // 2)
+        max_w = max(theme.s(40), half * 2 - theme.s(8))
     text_w = font.size(text)[0]
     clip_left = theme.CENTER_X - max_w // 2
     if text_w <= max_w:
@@ -1318,24 +1388,125 @@ def draw_iss(
 ) -> int:
     """Paint the tracker. Returns the crew list's max scroll, or 0 on the map."""
     surface.fill((0, 0, 0))
-    if _show_crew:
+    if _show_live:
+        _draw_live(surface)
+        _draw_live_hud(surface, time.time() if now is None else now)
+        max_scroll = 0
+    elif _show_crew:
         max_scroll = _draw_crew(
             surface, scroll_offset, time.time() if now is None else now
         )
     else:
         _draw_map(surface, time.time() if now is None else now)
         max_scroll = 0
+    from utilities import iss_live
+
     nav.draw_curved_footer(
-        surface, list(FOOTER_BUTTONS), pin_active=_pinned, crew_open=_show_crew
+        surface, footer_buttons(), pin_active=_pinned, crew_open=_show_crew,
+        live_active=_show_live, audio_muted=iss_live.muted(),
+        feed_label=iss_live.FEED_LABELS[iss_live.feed()],
     )
     return max_scroll
 
 
+def _draw_live(surface: pygame.Surface) -> None:
+    """Newest live frame, centred (the round bezel trims the corners)."""
+    global _live_surface
+    from utilities import iss_live
+
+    state = iss_live.state()
+    if state == iss_live.UNAVAILABLE:
+        # Do not leave the last picture up as if it were live.
+        _live_surface = None
+        _draw_live_message(surface, tr("iss.live_unavailable"))
+        return
+    seq, frame, (w, h) = iss_live.latest_frame()
+    if frame and w and h and len(frame) == w * h * 3:
+        if _live_surface is None or _live_surface[0] != seq:
+            try:
+                img = pygame.image.frombuffer(frame, (w, h), "RGB")
+            except (ValueError, pygame.error):
+                img = None
+            if img is not None:
+                _live_surface = (seq, img)
+    if _live_surface is not None:
+        img = _live_surface[1]
+        surface.blit(img, img.get_rect(center=(theme.CENTER_X, theme.CENTER_Y)))
+        return
+    _draw_live_message(surface, tr("iss.live_connecting"))
+
+
+def _draw_live_message(surface: pygame.Surface, message: str) -> None:
+    """Status text, with the chosen camera's name under it."""
+    from utilities import iss_live
+
+    font = draw.load_font(theme.s(14), bold=True)
+    text = font.render(message, True, theme.HINT)
+    rect = text.get_rect(center=(theme.CENTER_X, theme.CENTER_Y))
+    surface.blit(text, rect)
+    label = draw.load_font(theme.s(12)).render(
+        tr(f"iss.live_feed.{iss_live.feed()}"), True, LABEL_MUTED
+    )
+    surface.blit(label, label.get_rect(midtop=(theme.CENTER_X, rect.bottom + theme.s(4))))
+
+
+def _live_strip() -> tuple[int, int]:
+    """Top and bottom of the black strip between the bezel and the video."""
+    from utilities import iss_live
+
+    height = iss_live.frame_dims(live_size())[1]
+    return theme.CENTER_Y - theme.VISIBLE_RADIUS, theme.CENTER_Y - height // 2
+
+
+def _draw_live_hud(surface: pygame.Surface, now: float) -> None:
+    """Clock pill and the place under the station, in the strip over the video."""
+    from display.round_touch import radar_hud
+
+    place, color = _over_copy(iss_feed.snapshot(now))
+    glyph_color, fill = radar_hud._hud_chrome()
+    key = (
+        theme.SIZE, glyph_color, fill, radar_hud._time_strings(),
+        radar_hud.settings.alarm_enabled(),
+    )
+
+    top, bottom = _live_strip()
+    band = theme.s(26)
+    pill_y = top + theme.s(3) + band // 2
+
+    def render(tmp: pygame.Surface) -> None:
+        radius = theme.CENTER_Y - pill_y
+        width = radar_hud._clock_bits(glyph_color)[0]
+        half = max(0.0, (width + theme.s(20) - band) / 2.0 / radius)
+        middle = -math.pi / 2
+        radar_hud._draw_curved_white_pill(
+            tmp, theme.CENTER_X, theme.CENTER_Y, radius, middle, band, fill,
+            arc_a0=middle - half, arc_a1=middle + half,
+        )
+        radar_hud._draw_clock_cluster(tmp, (theme.CENTER_X, pill_y), glyph_color)
+
+    layer = nav._overlay_cached(_live_hud_cache, key, render)
+    if layer and layer[0] is not None:
+        surface.blit(layer[0], layer[1])
+    font = draw.load_font(theme.s(12), bold=True)
+    place_y = (pill_y + band // 2 + bottom) // 2 + theme.s(1)
+    place_top = place_y - font.get_height() // 2
+    # The strip is narrowest at the top of the letters.
+    room = _chord_half(place_top) * 2 - theme.s(8)
+    _draw_over_value(surface, place_top, place, font, color, now, max_w=room)
+
+
+def live_frame_seq() -> int:
+    """Seq of the newest live frame (0 when none), for redraw pacing."""
+    from utilities import iss_live
+
+    return iss_live.latest_frame()[0]
+
+
 def handle_tap(x: int, y: int) -> str | None:
     """Footer action, or ``toggle`` when the tap hits the dial body."""
-    action = nav.curved_footer_hit(x, y, list(FOOTER_BUTTONS))
+    action = nav.curved_footer_hit(x, y, footer_buttons())
     if action:
         return action
-    if theme.in_visible_circle(x, y):
+    if theme.in_visible_circle(x, y) and not _show_live:
         return "toggle"
     return None

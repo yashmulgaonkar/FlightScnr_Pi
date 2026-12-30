@@ -343,6 +343,7 @@ class RoundTouchDisplay:
         self._flip_board_worker: Thread | None = None
         self._flip_board_results: queue.SimpleQueue = queue.SimpleQueue()
         self._last_clock_draw = 0.0
+        self._iss_live_seq = -1
         self._last_radar_draw = 0
         self._last_static_draw = 0
         self._last_timeout_content_draw = 0.0
@@ -1921,7 +1922,7 @@ class RoundTouchDisplay:
                 return None
             return float(FLIP_BOARD_TIMEOUT_S)
         if self.screen == SCREEN_ISS:
-            if iss_screen.is_pinned():
+            if iss_screen.stays_open():
                 return None
             return float(FLIP_BOARD_TIMEOUT_S)
         if self.screen in (SCREEN_TRACKED, SCREEN_LIVE) and tracked.is_pinned():
@@ -6139,6 +6140,24 @@ class RoundTouchDisplay:
                 iss_screen.toggle_pinned()
                 self._note_activity()
                 self._safe_draw()
+            elif action in ("live", "worldmap"):
+                # The map button only shows with the video, so both leave it.
+                iss_screen.toggle_live()
+                self._sync_iss_live()
+                self._scroll.reset()
+                self._scroll_momentum_v = 0.0
+                self._note_activity()
+                self._safe_draw()
+            elif action == "audio":
+                from utilities import iss_live
+
+                iss_live.toggle_muted()
+                self._note_activity()
+                self._safe_draw()
+            elif action == "feed":
+                iss_screen.toggle_feed()
+                self._note_activity()
+                self._safe_draw()
             elif action in ("toggle", "astronaut"):
                 iss_screen.toggle_crew()
                 self._scroll.reset()
@@ -6311,7 +6330,7 @@ class RoundTouchDisplay:
             return
         # Same trap as the board: a pinned ISS screen reports no timeout,
         # and must not fall through to the clock-family substitute.
-        if self.screen == SCREEN_ISS and iss_screen.is_pinned():
+        if self.screen == SCREEN_ISS and iss_screen.stays_open():
             return
 
         timeout_s = self._timeout_duration_s()
@@ -6329,9 +6348,46 @@ class RoundTouchDisplay:
             self._return_to_radar()
             self._safe_draw()
 
+    def _sync_iss_live(self) -> None:
+        """Run the live ISS video only while it is switched on and the ISS screen shows.
+
+        Called every loop pass, so any way of leaving the screen (timeout, swipe,
+        Home, an alert) stops the stream and hands the speaker back to ATC.
+        """
+        if iss_screen.show_live() and self.screen != SCREEN_ISS:
+            iss_screen.set_live(False)
+        want = iss_screen.show_live()
+        try:
+            from utilities import atc_audio, iss_live
+
+            if want and not iss_live.active():
+                atc_audio.suspend("iss_live")
+                iss_live.start(iss_screen.live_size())
+            elif not want and iss_live.active():
+                iss_live.stop(wait=False)
+                atc_audio.resume("iss_live")
+            if iss_screen.note_live_state(iss_live.state()):
+                # Leave the message up for a full timeout, not just an instant.
+                self._note_activity()
+        except Exception:
+            logger.exception("ISS live video toggle failed")
+
     def _tick_iss(self) -> None:
         """Refresh the map for the age readout, a scrolling OVER line, and tiles."""
         now = time.time()
+        if iss_screen.show_live():
+            # Draw each new video frame (the stream runs at iss_live.FPS), which
+            # also paces a scrolling place name. With no frames coming, redraw
+            # for the name if it scrolls, else once a second for the text.
+            iss_screen.tick_over_marquee(now)
+            seq = iss_screen.live_frame_seq()
+            idle_s = 0.1 if iss_screen.over_marquee_animating() else 1.0
+            if seq != self._iss_live_seq or (now - self._last_clock_draw) >= idle_s:
+                self._iss_live_seq = seq
+                self._last_clock_draw = now
+                self._last_static_draw = now
+                self._safe_draw()
+            return
         iss_screen.tick_over_marquee(now)
         refresh_s = theme.SWEEP_FRAME_MS / 1000.0 if iss_screen.over_marquee_animating() else 1.0
         if (now - self._last_clock_draw) >= refresh_s or route_map.basemap_needs_redraw():
@@ -7944,6 +8000,7 @@ class RoundTouchDisplay:
                     self._tick_wifi_setup()
                 self._tick_wifi_enter_request()
                 self._tick_map_refetch_request()
+                self._sync_iss_live()
 
                 if self._fatal_error:
                     # Don't freeze forever during Wi-Fi setup if a draw glitch set fatal
@@ -8191,6 +8248,14 @@ class RoundTouchDisplay:
             logger.exception("Display loop crashed")
             raise
         finally:
+            try:
+                from utilities import atc_audio, iss_live
+
+                if iss_live.active():
+                    iss_live.stop()
+                    atc_audio.resume("iss_live")
+            except Exception:
+                logger.exception("Could not stop the ISS live video")
             try:
                 from utilities import iss as iss_feed
 
