@@ -31,7 +31,7 @@ import pygame  # noqa: E402
 pygame.init()
 pygame.display.set_mode((1, 1))
 
-from display.round_touch import nav, theme  # noqa: E402
+from display.round_touch import nav, radar_hud, settings, theme  # noqa: E402
 from display.round_touch.screens import iss as iss_screen  # noqa: E402
 from utilities import atc_audio, iss_live  # noqa: E402
 
@@ -71,21 +71,94 @@ class TestPickEntry(unittest.TestCase):
 
 
 class TestPickFormat(unittest.TestCase):
-    def test_highest_muxed_h264_at_or_below_480(self):
+    def test_muxed_h264_from_360_to_720(self):
         info = {"formats": [
+            {"url": "u144", "vcodec": "avc1.42C00B", "acodec": "mp4a.40.5", "height": 144},
             {"url": "u360", "vcodec": "avc1.4D401E", "acodec": "mp4a.40.2", "height": 360},
             {"url": "u480", "vcodec": "avc1.4D401F", "acodec": "mp4a.40.2", "height": 480},
             {"url": "u720", "vcodec": "avc1.4D401F", "acodec": "mp4a.40.2", "height": 720},
             {"url": "vp9", "vcodec": "vp09", "acodec": "opus", "height": 480},
             {"url": "vonly", "vcodec": "avc1", "acodec": "none", "height": 480},
         ]}
-        self.assertEqual(iss_live.pick_format(info), "u480")
+        self.assertEqual(iss_live.pick_formats(info), {360: "u360", 480: "u480", 720: "u720"})
+        only_small = {"formats": info["formats"][:1]}
+        self.assertEqual(iss_live.pick_formats(only_small), {144: "u144"})
 
     def test_none_without_a_usable_rendition(self):
-        self.assertIsNone(iss_live.pick_format({}))
-        self.assertIsNone(iss_live.pick_format({"formats": [
+        self.assertFalse(iss_live.pick_formats({}))
+        self.assertFalse(iss_live.pick_formats({"formats": [
             {"url": "x", "vcodec": "avc1", "acodec": "mp4a", "height": 1080},
         ]}))
+
+
+class TestRoom(unittest.TestCase):
+    def _room(self, *samples):
+        with mock.patch.object(iss_live, "_cpu_times", side_effect=samples):
+            return iss_live.Room()()
+
+    def test_judges_cpu_use_and_temperature(self):
+        for temp, idle, busy in (("50000", True, False), ("75000", False, False)):
+            with mock.patch("builtins.open", mock.mock_open(read_data=temp)):
+                self.assertEqual(self._room((100, 1000), (140, 1100)), idle)  # 40 %
+                self.assertEqual(self._room((100, 1000), (190, 1100)), busy)  # 90 %
+
+    def test_unknown_use_means_no(self):
+        self.assertFalse(self._room(OSError(), (140, 1100)))
+        self.assertFalse(self._room((100, 1000), (100, 1000)))
+
+
+class TestQuality(unittest.TestCase):
+    """Drives the chooser with a frame rate, a 10 second window at a time."""
+
+    def setUp(self):
+        self.now = 100.0
+        self.room = True
+        self.quality = iss_live.Quality([360, 480, 720], has_room=lambda: self.room)
+        self.quality.moved(self.quality.height, self.now)
+
+    def _run(self, fps, seconds):
+        """Play at ``fps``, following each change. Returns the heights moved to."""
+        moves = []
+        for _ in range(int(seconds / 10)):
+            for _ in range(int(fps * 10)):
+                self.quality.frame()
+            self.now += 10.0
+            height = self.quality.check(self.now)
+            if height is not None:
+                moves.append(height)
+                self.quality.moved(height, self.now)
+        return moves
+
+    def test_starts_at_480_or_the_best_below_it(self):
+        self.assertEqual(self.quality.height, 480)
+        self.assertEqual(iss_live.Quality([360, 720]).height, 360)
+        self.assertEqual(iss_live.Quality([720]).height, 720)
+
+    def test_slow_play_steps_down_and_stops_at_the_bottom(self):
+        self.assertEqual(self._run(6, 30), [360])
+
+    def test_a_smooth_minute_steps_up_when_there_is_room(self):
+        self.assertEqual(self._run(15, 50), [])
+        self.assertEqual(self._run(15, 10), [720])
+        self.assertEqual(self._run(15, 300), [])
+
+    def test_no_720_on_a_busy_pi_until_it_calms_down(self):
+        self.room = False
+        self.assertEqual(self._run(15, 300), [])
+        self.room = True
+        self.assertEqual(self._run(15, 10), [720])
+
+    def test_720_gets_one_try(self):
+        self._run(15, 60)
+        self.assertEqual(self._run(6, 10), [480])
+        self.assertEqual(self._run(15, 600), [])
+
+    def test_480_comes_back_once_after_a_network_problem(self):
+        self.room = False
+        self.assertEqual(self._run(6, 10), [360])
+        self.assertEqual(self._run(15, 60), [480])
+        self.assertEqual(self._run(6, 10), [360])
+        self.assertEqual(self._run(15, 600), [])
 
 
 class TestResolve(unittest.TestCase):
@@ -112,7 +185,7 @@ class TestResolve(unittest.TestCase):
     def test_known_stream_is_tried_before_searching(self):
         for feed, vid in iss_live.KNOWN_IDS.items():
             calls: list = []
-            self.assertEqual(iss_live.resolve_stream(self._fake(calls), feed), "media")
+            self.assertEqual(iss_live.resolve_stream(self._fake(calls), feed), {480: "media"})
             self.assertEqual(calls, [(iss_live.WATCH_URL.format(id=vid), False)])
             self.assertEqual(iss_live._read_cached_id(feed), vid)
 
@@ -125,16 +198,16 @@ class TestResolve(unittest.TestCase):
                 return {"live_status": "was_live"}
             return fake(url, flat=flat)
 
-        self.assertEqual(iss_live.resolve_stream(extract), "media")
+        self.assertEqual(iss_live.resolve_stream(extract), {480: "media"})
         self.assertEqual(iss_live._read_cached_id(iss_live.FEED_CREW), "abc")
 
     @mock.patch.object(iss_live, "KNOWN_IDS", {})
     def test_channel_listing_then_cached_id(self):
         calls: list = []
-        self.assertEqual(iss_live.resolve_stream(self._fake(calls)), "media")
+        self.assertEqual(iss_live.resolve_stream(self._fake(calls)), {480: "media"})
         self.assertEqual(calls[0], (iss_live.CHANNEL_STREAMS_URL, True))
         calls.clear()
-        self.assertEqual(iss_live.resolve_stream(self._fake(calls)), "media")
+        self.assertEqual(iss_live.resolve_stream(self._fake(calls)), {480: "media"})
         self.assertEqual(calls, [(iss_live.WATCH_URL.format(id="abc"), False)])
 
     def test_everything_failing_returns_none(self):
@@ -150,6 +223,11 @@ class TestArgv(unittest.TestCase):
         w, h = iss_live.frame_dims(1061)
         self.assertEqual(w % 2, 0)
         self.assertEqual(h % 2, 0)
+
+    def test_full_screen_is_a_square_crop(self):
+        self.assertEqual(iss_live.frame_dims(708, True), (708, 708))
+        vf = iss_live.ffmpeg_argv("url", 708, True)
+        self.assertIn(f"fps={iss_live.FPS},crop=ih:ih,scale=708:708:flags=bilinear", vf)
 
     def test_ffmpeg_writes_raw_rgb_with_marker(self):
         argv = iss_live.ffmpeg_argv("http://x/m3u8", 708)
@@ -226,8 +304,8 @@ def _wait(cond, timeout=3.0):
 class TestLiveSession(unittest.TestCase):
     SIZE = 32
 
-    def _session(self, frames, *, hold=True, resolve=lambda: "url", speaker=True):
-        w, h = iss_live.frame_dims(self.SIZE)
+    def _session(self, frames, *, hold=True, resolve=lambda: {480: "url"}, speaker=True):
+        w, h = iss_live.frame_dims(self.SIZE, iss_live.fill())
         spawned: list = []
 
         def popen(argv, **kw):
@@ -249,8 +327,8 @@ class TestLiveSession(unittest.TestCase):
             s.start()
             self.assertTrue(_wait(lambda: s.latest_frame()[0] >= 3))
         self.assertEqual(s.state(), iss_live.LIVE)
-        seq, frame = s.latest_frame()
-        w, h = iss_live.frame_dims(self.SIZE)
+        _seq, frame, (w, h) = s.latest_frame()
+        self.assertEqual((w, h), (self.SIZE, self.SIZE))
         self.assertEqual(len(frame), w * h * 3)
         self.assertEqual(frame[0], 2)  # newest frame kept
         self.assertEqual([name for name, _ in spawned], ["ffmpeg", "mpv"])
@@ -258,17 +336,97 @@ class TestLiveSession(unittest.TestCase):
         self.assertEqual(s.state(), iss_live.IDLE)
         self.assertTrue(all(p.returncode is not None for _, p in spawned))
 
+    def _switching_session(self, streams, second_frames=2):
+        """A session on real pipes, whose first ffmpeg never stops sending."""
+        opened: list = []
+
+        def popen(argv, **kw):
+            url = argv[argv.index("-i") + 1]
+            fill = "crop=ih:ih" in argv[argv.index("-vf") + 1]
+            w, h = iss_live.frame_dims(self.SIZE, fill)
+            read_fd, write_fd = os.pipe()
+            proc = _FakeProc(os.fdopen(read_fd, "rb", buffering=0))
+            frames = second_frames if opened else 10**6
+
+            def feed():
+                with os.fdopen(write_fd, "wb", buffering=0) as out:
+                    try:
+                        for _ in range(frames):
+                            if proc.returncode is not None:
+                                return
+                            out.write(bytes([len(opened)]) * (w * h * 3))
+                            time.sleep(0.005)
+                        while proc.returncode is None and second_frames:
+                            time.sleep(0.01)
+                    except OSError:
+                        pass
+
+            opened.append((url, fill, proc))
+            threading.Thread(target=feed, daemon=True).start()
+            return proc
+
+        s = iss_live.LiveSession(
+            self.SIZE, popen=popen, resolve=lambda: streams, audio=False
+        )
+        self.addCleanup(s.stop)
+        return s, opened
+
+    def test_changing_shape_swaps_players_without_a_gap(self):
+        self.addCleanup(setattr, iss_live, "_fill", True)
+        s, opened = self._switching_session({480: "url"})
+        s.start()
+        self.assertTrue(_wait(lambda: s.latest_frame()[0] >= 2))
+        self.assertFalse(iss_live.toggle_fill())
+        want = iss_live.frame_dims(self.SIZE)
+        self.assertTrue(_wait(lambda: s.latest_frame()[2] == want))
+        self.assertEqual(s.state(), iss_live.LIVE)
+        self.assertEqual([fill for _u, fill, _p in opened], [True, False])
+        self.assertTrue(_wait(lambda: opened[0][2].returncode is not None))
+        self.assertIsNone(opened[1][2].returncode)
+
+    def test_slow_video_moves_to_a_lighter_rendition(self):
+        s, opened = self._switching_session({360: "low", 480: "mid"})
+        with mock.patch.object(iss_live, "WINDOW_S", 0.1), \
+                mock.patch.object(iss_live, "SLOW_FPS", 10**6):
+            s.start()
+            self.assertTrue(_wait(lambda: len(opened) == 2))
+            self.assertTrue(_wait(lambda: opened[0][2].returncode is not None))
+        self.assertEqual([url for url, _f, _p in opened], ["mid", "low"])
+
+    def test_a_second_player_that_dies_leaves_the_first_running(self):
+        self.addCleanup(setattr, iss_live, "_fill", True)
+        s, opened = self._switching_session({480: "url"}, second_frames=0)
+        s.start()
+        self.assertTrue(_wait(lambda: s.latest_frame()[0] >= 2))
+        iss_live.toggle_fill()
+        self.assertTrue(_wait(lambda: len(opened) == 2))
+        seq = s.latest_frame()[0]
+        self.assertTrue(_wait(lambda: s.latest_frame()[0] > seq + 20))
+        # It is not started over and over.
+        self.assertEqual(len(opened), 2)
+        self.assertIsNone(opened[0][2].returncode)
+
+    def test_sound_uses_the_light_rendition(self):
+        s, _spawned = self._session(1, resolve=lambda: {360: "low", 480: "mid", 720: "top"})
+        with mock.patch.object(iss_live, "mpv_argv", return_value=["mpv"]) as argv:
+            s.start()
+            self.assertTrue(_wait(lambda: s.latest_frame()[0] >= 1))
+        self.assertEqual(argv.call_args.args[0], "low")
+        s.stop()
+
     def test_mute_goes_to_the_running_player(self):
         self.addCleanup(setattr, iss_live, "_muted", False)
         s, spawned = self._session(1)
         with mock.patch.object(iss_live, "mpv_argv", return_value=["mpv", "url"]), \
-                mock.patch.object(iss_live, "_send_mute", return_value=True) as send:
+                mock.patch.object(iss_live, "_set_property", return_value=True) as send:
             s.start()
             self.assertTrue(_wait(lambda: s.latest_frame()[0] >= 1))
             for want in (True, False):
                 iss_live._muted = want
-                s.apply_mute()
-                send.assert_called_with(want, s.ipc_path)
+                s.apply_sound()
+                send.assert_any_call("mute", want, s.ipc_path)
+            self.assertTrue(s.apply_volume())
+            self.assertEqual(send.call_args.args[0], "volume")
         s.stop()
         self.assertEqual([name for name, _ in spawned], ["ffmpeg", "mpv"])
 
@@ -280,14 +438,14 @@ class TestLiveSession(unittest.TestCase):
             self.assertTrue(_wait(lambda: s.latest_frame()[0] >= 1))
             s._speaker_ready = lambda: True
             iss_live._muted = True
-            s.apply_mute()
+            s.apply_sound()
             self.assertEqual([name for name, _ in spawned], ["ffmpeg"])
             iss_live._muted = False
-            s.apply_mute()
+            s.apply_sound()
             self.assertEqual([name for name, _ in spawned], ["ffmpeg", "mpv"])
             s.stop()
             # Nothing can start once the video is off.
-            s.apply_mute()
+            s.apply_sound()
         self.assertEqual(len(spawned), 2)
         self.assertTrue(all(p.returncode is not None for _, p in spawned))
 
@@ -304,7 +462,7 @@ class TestLiveSession(unittest.TestCase):
         def resolve():
             looking.set()
             release.wait(5.0)
-            return "url"
+            return {480: "url"}
 
         s, spawned = self._session(1, resolve=resolve)
         s.start()
@@ -461,7 +619,7 @@ class TestIssScreenLive(unittest.TestCase):
         self.assertGreater(point[0], theme.CENTER_X)
         self.assertNotEqual(iss_screen.handle_tap(*point), "audio")
         iss_screen.set_live(True)
-        self.assertEqual(iss_screen.handle_tap(*point), "audio")
+        self.assertEqual(iss_screen.handle_tap(*point), "volume")
 
         def footer(muted):
             surface = pygame.Surface((theme.SIZE, theme.SIZE))
@@ -559,6 +717,74 @@ class TestIssScreenLive(unittest.TestCase):
         self.assertFalse(iss_screen.show_live())
         self.assertFalse(iss_screen.show_crew())
 
+    def test_tapping_the_picture_changes_its_shape_at_once(self):
+        self.addCleanup(setattr, iss_live, "_fill", True)
+        surface = pygame.Surface((theme.SIZE, theme.SIZE))
+        iss_screen.set_live(True)
+        centre = (theme.CENTER_X, theme.CENTER_Y)
+        self.assertIsNone(iss_screen.handle_tap(*centre))
+        size = iss_screen.live_size()
+        # A frame of either shape is drawn in the chosen one.
+        for sent in (True, False):
+            dims = iss_live.frame_dims(size, sent)
+            frame = bytes([200, 10, 10]) * (dims[0] * dims[1])
+            for shown in (True, False):
+                iss_live._fill = shown
+                with mock.patch.object(
+                    iss_live, "latest_frame", return_value=(1, frame, dims)
+                ), mock.patch.object(iss_screen, "_draw_live_hud"):
+                    iss_screen._live_surface = None
+                    iss_screen.draw_iss(surface, 0)
+                above = (theme.CENTER_X, iss_screen._live_strip()[0] + 20)
+                # Scaling may round a colour by a step or two.
+                self.assertAlmostEqual(surface.get_at(centre)[0], 200, delta=3)
+                self.assertAlmostEqual(surface.get_at(above)[0], 200 if shown else 0, delta=3)
+        self.assertEqual(iss_screen.handle_tap(*centre), "shape")
+
+    def _open_slider(self):
+        import math
+
+        iss_screen.set_live(True)
+        mid = next(
+            m for k, m, _ in nav.curved_footer_segments(iss_screen.footer_buttons())
+            if k == "audio"
+        )
+        r = nav.CURVED_FOOTER_RADIUS
+        button = (
+            int(theme.CENTER_X + r * math.cos(mid)), int(theme.CENTER_Y + r * math.sin(mid))
+        )
+        self.assertEqual(iss_screen.handle_tap(*button), "volume")
+        surface = pygame.Surface((theme.SIZE, theme.SIZE))
+        iss_screen.draw_iss(surface, 0)
+        return button
+
+    def test_sound_button_opens_the_volume_slider(self):
+        button = self._open_slider()
+        self.assertEqual(radar_hud.volume_popover_channel(), "iss_live")
+        box = radar_hud._popover_rect
+        for kind in iss_screen.LIVE_FOOTER_BUTTONS:
+            self.assertNotEqual(nav.curved_footer_hit(*box.center, [kind]), kind)
+        self.assertEqual(iss_screen.handle_tap(*radar_hud._slider_track.center), "slider")
+        self.assertEqual(iss_screen.handle_tap(box.left + 4, box.top + 4), "volume")
+        self.assertTrue(radar_hud.volume_popover_open())
+        # The button closes it again, as on the radar.
+        self.assertEqual(iss_screen.handle_tap(*button), "volume")
+        self.assertFalse(radar_hud.volume_popover_open())
+
+    def test_leaving_the_video_closes_the_slider(self):
+        self._open_slider()
+        iss_screen.set_live(False)
+        self.assertFalse(radar_hud.volume_popover_open())
+
+    def test_live_volume_starts_at_the_atc_volume_then_is_its_own(self):
+        with mock.patch.dict(settings._state, {"atc_volume": 40, "iss_live_volume": None}), \
+                mock.patch.object(settings, "_rmw_save") as save:
+            self.assertEqual(settings.hud_channel_volume("iss_live"), 40)
+            settings.set_hud_channel_volume("iss_live", 70)
+            save.assert_called_once_with({"iss_live_volume": 70})
+            self.assertEqual(settings.hud_channel_volume("iss_live"), 70)
+            self.assertEqual(settings.atc_volume(), 40)
+
     def test_live_and_crew_are_exclusive(self):
         iss_screen.toggle_crew()
         self.assertTrue(iss_screen.toggle_live())
@@ -575,7 +801,7 @@ class TestIssScreenLive(unittest.TestCase):
         surface = pygame.Surface((theme.SIZE, theme.SIZE))
         iss_screen.set_live(True)
         self.assertEqual(iss_screen.draw_iss(surface, 0), 0)
-        w, h = iss_live.frame_dims(iss_screen.live_size())
+        w, h = iss_live.frame_dims(iss_screen.live_size(), True)
         frame = bytes([200, 10, 10]) * (w * h)
         with mock.patch.object(iss_live, "latest_frame", return_value=(5, frame, (w, h))):
             iss_screen.draw_iss(surface, 0)
@@ -585,6 +811,64 @@ class TestIssScreenLive(unittest.TestCase):
 
 
 class TestAppWiring(unittest.TestCase):
+    def _hold(self, *, seconds, travel=0.0):
+        """Press the sound button for ``seconds``. Returns the app and the cue mock."""
+        from display.round_touch import app
+
+        self.addCleanup(iss_screen._reset_for_tests)
+        self.addCleanup(setattr, iss_live, "_muted", False)
+        iss_screen.set_live(True)
+        fake = mock.Mock(screen=app.SCREEN_ISS, _suppress_next_radar_tap=False)
+        fake._radar_modal_active.return_value = False
+        fake.input.is_dragging.return_value = True
+        fake.input.max_travel.return_value = travel
+        cls = app.RoundTouchDisplay
+        fake._clear_hud_mute_hold = lambda: cls._clear_hud_mute_hold(fake)
+        with mock.patch.object(iss_screen, "hold_channel", return_value="iss_live"):
+            self.assertTrue(cls._begin_hud_mute_hold(fake, 1, 1))
+        fake._hud_mute_down_at -= seconds
+        with mock.patch.object(app.ui_sounds, "mute_changed") as cue:
+            fired = cls._tick_hud_mute_hold(fake)
+            self.assertFalse(cls._tick_hud_mute_hold(fake), "one hold, one toggle")
+        return fake, cue, fired
+
+    def test_holding_the_sound_button_mutes_with_a_chime(self):
+        fake, cue, fired = self._hold(seconds=0.6)
+        self.assertTrue(fired)
+        self.assertTrue(iss_live.muted())
+        cue.assert_called_once_with(False)
+        # Lifting the finger must not open the slider, nor eat a radar tap later.
+        fake.input.suppress_finish_result.assert_called_once()
+        fake.input.is_dragging.return_value = False
+        from display.round_touch import app
+
+        app.RoundTouchDisplay._tick_hud_mute_hold(fake)
+        self.assertFalse(fake._suppress_next_radar_tap)
+        self.assertIsNone(fake._hud_mute_channel)
+        fake.input.suppress_finish_result.assert_called_once()
+        # A second hold brings the sound back, with the other chime.
+        _fake, cue, fired = self._hold(seconds=0.6)
+        self.assertTrue(fired)
+        self.assertFalse(iss_live.muted())
+        cue.assert_called_once_with(True)
+
+    def test_a_short_press_or_a_moving_finger_does_not_mute(self):
+        for press in ({"seconds": 0.1}, {"seconds": 0.6, "travel": 500.0}):
+            _fake, cue, fired = self._hold(**press)
+            self.assertFalse(fired)
+            cue.assert_not_called()
+            self.assertFalse(iss_live.muted())
+
+    def test_slider_only_works_on_its_own_screen(self):
+        from display.round_touch import app
+
+        showing = app.RoundTouchDisplay._volume_popover_showing
+        self.addCleanup(radar_hud.close_volume_popover)
+        for channel, screen in (("iss_live", app.SCREEN_ISS), ("atc", app.SCREEN_RADAR)):
+            radar_hud.open_volume_popover(channel)
+            for where in (app.SCREEN_ISS, app.SCREEN_RADAR):
+                self.assertEqual(showing(mock.Mock(screen=where)), where == screen)
+
     def test_app_syncs_live_with_the_screen(self):
         from display.round_touch import app
 

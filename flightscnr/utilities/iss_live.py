@@ -12,15 +12,15 @@
 NASA publishes the station feed only on YouTube now, so the stream is found
 with ``yt_dlp`` (kept current in the app venv), then:
 
-- ``ffmpeg`` decodes the 480p H.264 rendition, crops it to 4:3, scales it to
-  the round viewport's width and writes raw RGB frames to a pipe; a reader thread
-  keeps only the newest frame for the display.
-- ``mpv --no-video`` plays the same rendition's audio on the ATC speaker,
+- ``ffmpeg`` decodes an H.264 rendition, crops it to a square or to 4:3, scales
+  it to the round viewport and writes raw RGB frames to a pipe; a reader thread
+  keeps only the newest frame for the display. ``Quality`` picks the rendition.
+- ``mpv --no-video`` plays a light rendition's audio on the ATC speaker,
   with ATC's volume and filter chain. ATC itself is suspended meanwhile
   (``atc_audio.suspend``) so only one voice stream plays.
 
-Software decode is used on purpose: at 480p it costs ~0.7 of a Pi 4 core at
-15 fps, less than the V4L2 M2M wrapper's frame copies.
+Software decode is used on purpose. On a Pi 4 at 15 fps, 480p costs about 0.3
+of a core and 720p 0.6; the V4L2 M2M wrapper took 1.3 at 720p.
 
 State: ``idle`` -> ``connecting`` -> ``live`` | ``unavailable``.
 """
@@ -31,6 +31,7 @@ import itertools
 import json
 import logging
 import os
+import select
 import socket
 import subprocess
 import threading
@@ -60,7 +61,24 @@ STATION_TITLE = "international space station"
 HD_TITLE = "high-definition"
 
 FPS = 15
-MAX_HEIGHT = 480
+# Renditions used, by height. Play starts at START_HEIGHT and moves with how
+# well the Pi and the network keep up (see ``Quality``).
+MIN_HEIGHT, START_HEIGHT, MAX_HEIGHT = 360, 480, 720
+# The sound player downloads a rendition of its own; this one is enough.
+AUDIO_HEIGHT = 360
+# Frames per second below which the video counts as struggling.
+SLOW_FPS = 12.0
+WINDOW_S = 10.0
+SMOOTH_S = 60.0
+# Room needed before trying 720p: share of the CPU in use, and temperature.
+# Not the load average: it reads about 6 here with the CPU more than half idle.
+ROOM_BUSY = 0.65
+ROOM_TEMP_C = 70.0
+# Give up on a second ffmpeg that shows nothing for this long.
+OPEN_LIMIT_S = 20.0
+REOPEN_WAIT_S = 5.0
+# Look the stream up again after this long without a picture.
+SILENT_LIMIT_S = 30
 # Our processes carry this marker so orphans can be found and ATC's
 # duplicate-stream guard (matched on its own IPC path) leaves them alone.
 MARKER = "flightscnr-isslive"
@@ -91,20 +109,19 @@ def pick_entry(entries: list[dict], feed: str = FEED_CREW) -> str | None:
     return None
 
 
-def pick_format(info: dict) -> str | None:
-    """URL of the best H.264+audio rendition at or below MAX_HEIGHT."""
-    best = None
+def pick_formats(info: dict) -> dict[int, str]:
+    """``{height: URL}`` of the H.264 renditions with sound that we can use."""
+    found: dict[int, str] = {}
     for f in (info or {}).get("formats") or []:
         vcodec = str(f.get("vcodec") or "")
         acodec = str(f.get("acodec") or "")
         height = f.get("height") or 0
         if not f.get("url") or not vcodec.startswith("avc1") or acodec in ("", "none"):
             continue
-        if not height or height > MAX_HEIGHT:
-            continue
-        if best is None or height > (best.get("height") or 0):
-            best = f
-    return str(best["url"]) if best else None
+        if 0 < height <= MAX_HEIGHT:
+            found[int(height)] = str(f["url"])
+    # Below 360p is only worth it when there is nothing else.
+    return {h: u for h, u in found.items() if h >= MIN_HEIGHT} or found
 
 
 def _read_cache() -> dict:
@@ -155,17 +172,17 @@ def _extract(url: str, *, flat: bool = False) -> dict:
 
 def resolve_stream(
     extract: Callable[..., dict] = _extract, feed: str = FEED_CREW
-) -> str | None:
-    """Media URL of NASA's live ``feed`` stream, or None."""
+) -> dict[int, str] | None:
+    """``{height: media URL}`` of NASA's live ``feed`` stream, or None."""
     cached = _read_cached_id(feed)
     for vid in dict.fromkeys(v for v in (cached, KNOWN_IDS.get(feed)) if v):
         try:
             info = extract(WATCH_URL.format(id=vid))
-            url = pick_format(info) if info.get("live_status") == "is_live" else None
-            if url:
+            urls = pick_formats(info) if info.get("live_status") == "is_live" else None
+            if urls:
                 if vid != cached:
                     _write_cached_id(feed, vid)
-                return url
+                return urls
         except Exception as exc:
             logger.info("[ISS live] known stream %s failed: %s", vid, exc)
     _write_cached_id(feed, None)
@@ -183,27 +200,30 @@ def resolve_stream(
         except Exception as exc:
             logger.info("[ISS live] stream %s failed: %s", vid, exc)
             continue
-        url = pick_format(info)
-        if url:
+        urls = pick_formats(info)
+        if urls:
             _write_cached_id(feed, vid)
-            return url
+            return urls
     return None
 
 
 # --- processes ------------------------------------------------------------
 
-def frame_dims(size: int) -> tuple[int, int]:
-    """Frame width/height for a ``size`` px circle: 4:3 across its width.
+def frame_dims(size: int, fill: bool = False) -> tuple[int, int]:
+    """Frame width/height for a ``size`` px circle.
 
-    A square crop cut NASA's captions and slates; 4:3 keeps most of the 16:9
-    picture while still filling the circle's width.
+    ``fill`` covers the whole circle with a square. Otherwise it is 4:3 across
+    the width, which keeps more of the 16:9 picture and NASA's captions.
     """
     w = max(16, int(size)) // 2 * 2
+    if fill:
+        return w, w
     return w, max(12, w * 3 // 4) // 2 * 2
 
 
-def ffmpeg_argv(url: str, size: int) -> list[str]:
-    w, h = frame_dims(size)
+def ffmpeg_argv(url: str, size: int, fill: bool = False) -> list[str]:
+    w, h = frame_dims(size, fill)
+    crop = "ih:ih" if fill else "ih*4/3:ih"
     return [
         "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
         "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
@@ -212,22 +232,31 @@ def ffmpeg_argv(url: str, size: int) -> list[str]:
         "-re",
         "-i", url,
         "-map", "0:v:0", "-an",
-        "-vf", f"crop=ih*4/3:ih,scale={w}:{h}:flags=bilinear,fps={FPS}",
+        # Drop frames first: scaling all 60 per second of the 720p rendition
+        # doubled its cost.
+        "-vf", f"fps={FPS},crop={crop},scale={w}:{h}:flags=bilinear",
         "-metadata", f"comment={MARKER}",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
     ]
 
 
-def mpv_argv(url: str, muted: bool = False, ipc_path: str = "") -> list[str]:
+def _softvol() -> float:
+    """mpv volume for the live video's own level, under the master level."""
     from utilities import atc_audio
 
     try:
         from display.round_touch import settings
 
-        volume = atc_audio._effective_atc_ui_volume(settings.atc_volume())
+        volume = atc_audio._effective_atc_ui_volume(settings.iss_live_volume())
     except Exception:
         volume = 60
-    softvol = atc_audio._mpv_softvol(volume)
+    return atc_audio._mpv_softvol(volume)
+
+
+def mpv_argv(url: str, muted: bool = False, ipc_path: str = "") -> list[str]:
+    from utilities import atc_audio
+
+    softvol = _softvol()
     af = atc_audio._atc_audio_filter()
     return [
         "mpv", "--no-video", "--really-quiet", "--ytdl=no",
@@ -241,12 +270,12 @@ def mpv_argv(url: str, muted: bool = False, ipc_path: str = "") -> list[str]:
     ]
 
 
-def _send_mute(muted: bool, ipc_path: str) -> bool:
-    """Mute or unmute the running mpv. False when it cannot be reached."""
-    command = json.dumps({"command": ["set_property", "mute", bool(muted)]}) + "\n"
+def _set_property(name: str, value: Any, ipc_path: str, timeout: float = 1.0) -> bool:
+    """Set a property of the running mpv. False when it cannot be reached."""
+    command = json.dumps({"command": ["set_property", name, value]}) + "\n"
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(1.0)
+            sock.settimeout(timeout)
             sock.connect(ipc_path)
             sock.sendall(command.encode())
             return bool(sock.recv(256))
@@ -288,6 +317,129 @@ def _kill(proc) -> None:
         pass
 
 
+def _readable(pipes: list, timeout: float) -> list:
+    """The pipes with data or at their end, after at most ``timeout`` seconds."""
+    try:
+        return select.select(pipes, [], [], timeout)[0]
+    except (OSError, ValueError, TypeError):
+        # Closed by stop(), or not a real pipe: let the read find out.
+        return pipes
+
+
+class _Decoder:
+    """One running ffmpeg and the frame being read from it."""
+
+    def __init__(self, proc, height: int, fill: bool, dims: tuple[int, int]):
+        self.proc = proc
+        self.height = height
+        self.fill = fill
+        self.dims = dims
+        self.buf = bytearray(dims[0] * dims[1] * 3)
+
+    def read_frame(self) -> bool:
+        """Read one whole frame into ``buf``. False at the end of the stream."""
+        view = memoryview(self.buf)
+        got = 0
+        while got < len(view):
+            n = self.proc.stdout.readinto(view[got:])
+            if not n:
+                return False
+            got += n
+        return True
+
+
+def _cpu_times() -> tuple[int, int]:
+    """CPU time since boot, all cores: (busy, total)."""
+    with open("/proc/stat", encoding="ascii") as fh:
+        # user nice system idle iowait irq softirq steal
+        times = [int(v) for v in fh.readline().split()[1:9]]
+    return sum(times) - times[3] - times[4], sum(times)
+
+
+class Room:
+    """Call it: is the Pi idle and cool enough to try the best rendition?
+
+    Judges the CPU use since the previous call, or since it was made.
+    """
+
+    def __init__(self):
+        self._last = self._sample()
+
+    @staticmethod
+    def _sample() -> tuple[int, int] | None:
+        try:
+            return _cpu_times()
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def __call__(self) -> bool:
+        last, self._last = self._last, self._sample()
+        if last is None or self._last is None or self._last[1] <= last[1]:
+            return False
+        busy = (self._last[0] - last[0]) / (self._last[1] - last[1])
+        try:
+            with open("/sys/class/thermal/thermal_zone0/temp", encoding="ascii") as fh:
+                return busy <= ROOM_BUSY and int(fh.read()) / 1000.0 < ROOM_TEMP_C
+        except (OSError, ValueError):
+            return False
+
+
+class Quality:
+    """Chooses the rendition from how many frames really arrive.
+
+    A slow network and a busy Pi both show up as missing frames. Slow play
+    steps down; a smooth minute steps up. A rendition that keeps failing is
+    left alone for the rest of the stream, so the picture does not flip-flop.
+    """
+
+    def __init__(self, heights, has_room: Callable[[], bool] | None = None):
+        self._ladder = sorted(heights)
+        usable = [h for h in self._ladder if h <= START_HEIGHT]
+        self.height = usable[-1] if usable else self._ladder[0]
+        self._has_room = has_room or Room()
+        self._failures: dict[int, int] = {}
+        self._window_at: float | None = None
+        self._smooth_at = 0.0
+        self._frames = 0
+
+    def moved(self, height: int, now: float) -> None:
+        """``height`` is on screen from ``now``."""
+        if height != self.height or self._window_at is None:
+            self._smooth_at = now
+        self.height = height
+        self._window_at = now
+        self._frames = 0
+
+    def failed(self, height: int, now: float) -> None:
+        """``height`` could not be shown, or not smoothly."""
+        self._failures[height] = self._failures.get(height, 0) + 1
+        self._smooth_at = self._window_at = now
+        self._frames = 0
+
+    def frame(self) -> None:
+        self._frames += 1
+
+    def check(self, now: float) -> int | None:
+        """The height to change to, or None to stay."""
+        if self._window_at is None or now - self._window_at < WINDOW_S:
+            return None
+        slow = self._frames / (now - self._window_at) < SLOW_FPS
+        self._window_at = now
+        self._frames = 0
+        place = self._ladder.index(self.height)
+        if slow:
+            self.failed(self.height, now)
+            return self._ladder[place - 1] if place else None
+        if now - self._smooth_at < SMOOTH_S or place + 1 >= len(self._ladder):
+            return None
+        better = self._ladder[place + 1]
+        extra = better > START_HEIGHT
+        # One try at 720p; a passing network problem may cost the rest two.
+        if self._failures.get(better, 0) >= (1 if extra else 2):
+            return None
+        return better if not extra or self._has_room() else None
+
+
 _session_ids = itertools.count(1)
 
 
@@ -300,7 +452,7 @@ class LiveSession:
         *,
         popen: Callable[..., Any] = subprocess.Popen,
         feed: str = FEED_CREW,
-        resolve: Callable[[], str | None] | None = None,
+        resolve: Callable[[], dict[int, str] | None] | None = None,
         speaker_ready: Callable[[], bool] = _speaker_ready,
         audio: bool = True,
     ):
@@ -314,10 +466,10 @@ class LiveSession:
         self._audio = audio
         self._lock = threading.Lock()
         self._state = CONNECTING
-        self._frame: bytes | None = None
-        self._seq = 0
+        # Newest frame: number, RGB bytes, (width, height).
+        self._latest: tuple[int, bytes | None, tuple[int, int]] = (0, None, (0, 0))
         self._stop = threading.Event()
-        self._video = None
+        self._videos: list = []
         self._mpv = None
         self._url: str | None = None
         # One thread at a time starts mpv or changes its mute state.
@@ -337,25 +489,25 @@ class LiveSession:
         """
         self._stop.set()
         with self._lock:
-            video, mpv = self._video, self._mpv
-            self._video = self._mpv = None
+            procs = [*self._videos, self._mpv]
+            self._videos, self._mpv = [], None
             self._state = IDLE
-        for proc in (video, mpv):
+        for proc in procs:
             if proc is not None and proc.poll() is None:
                 try:
                     proc.terminate()
                 except OSError:
                     pass
         if wait:
-            self._finish_stop(video, mpv)
+            self._finish_stop(procs)
         else:
             threading.Thread(
-                target=self._finish_stop, args=(video, mpv), name="iss-live-stop", daemon=True
+                target=self._finish_stop, args=(procs,), name="iss-live-stop", daemon=True
             ).start()
 
-    def _finish_stop(self, video, mpv) -> None:
-        _kill(video)
-        _kill(mpv)
+    def _finish_stop(self, procs: list) -> None:
+        for proc in procs:
+            _kill(proc)
         if self._thread.is_alive() and threading.current_thread() is not self._thread:
             self._thread.join(timeout=3.0)
         try:
@@ -367,12 +519,22 @@ class LiveSession:
         with self._lock:
             return self._state
 
-    def latest_frame(self) -> tuple[int, bytes | None]:
+    def latest_frame(self) -> tuple[int, bytes | None, tuple[int, int]]:
         with self._lock:
-            return self._seq, self._frame
+            return self._latest
 
-    def apply_mute(self) -> None:
-        """Bring the sound in line with ``muted()``. Blocks; call off the UI thread.
+    def apply_volume(self) -> bool:
+        """Send the volume to a running player. Quick enough for a slider drag."""
+        with self._lock:
+            mpv = self._mpv
+        return mpv is not None and _set_property(
+            "volume", _softvol(), self.ipc_path, timeout=0.1
+        )
+
+    def apply_sound(self) -> None:
+        """Bring the sound in line with the mute state and volume.
+
+        Blocks while a new player starts up; call it off the UI thread.
 
         Unmuting also starts the sound if it is not running, for a speaker
         that connected after the video started.
@@ -383,9 +545,12 @@ class LiveSession:
             if mpv is not None and mpv.poll() is None:
                 # A player that has just started may not be listening yet.
                 for _ in range(20):
-                    if _send_mute(muted(), self.ipc_path) or self._stop.wait(0.25):
+                    if _set_property("mute", muted(), self.ipc_path):
+                        _set_property("volume", _softvol(), self.ipc_path)
                         return
-                logger.info("[ISS live] could not change the mute state")
+                    if self._stop.wait(0.25):
+                        return
+                logger.info("[ISS live] could not reach the sound player")
             elif url and not muted():
                 self._start_audio(url)
 
@@ -417,18 +582,18 @@ class LiveSession:
     def _run(self) -> None:
         failures = 0
         while not self._stop.is_set() and failures <= RETRY_LIMIT:
-            url = None
+            streams = None
             try:
-                url = self._resolve()
+                streams = self._resolve()
             except Exception:
                 logger.warning("[ISS live] resolve failed", exc_info=True)
             if self._stop.is_set():
                 return
-            if not url:
+            if not streams:
                 failures += 1
                 self._stop.wait(3.0)
                 continue
-            if self._play(url):
+            if self._play(streams):
                 failures = 0          # played for a while; a later drop retries
             else:
                 failures += 1
@@ -437,61 +602,121 @@ class LiveSession:
             logger.info("[ISS live] unavailable")
             self._set_state(UNAVAILABLE)
 
-    def _play(self, url: str) -> bool:
-        """Run one stream until it ends; True if frames were flowing."""
-        w, h = frame_dims(self.size)
-        frame_bytes = w * h * 3
+    def _open(self, url: str, height: int, fill: bool) -> "_Decoder | None":
+        """Start ffmpeg on one rendition, or None if it cannot start."""
         try:
-            video = self._popen(
-                ffmpeg_argv(url, self.size), stdout=subprocess.PIPE,
+            proc = self._popen(
+                ffmpeg_argv(url, self.size, fill), stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                bufsize=frame_bytes, close_fds=True,
+                bufsize=0, close_fds=True,
             )
         except OSError as exc:
             logger.warning("[ISS live] ffmpeg start failed: %s", exc)
-            return False
+            return None
         with self._lock:
-            stopped = self._stop.is_set()
-            if not stopped:
-                self._video, self._url = video, url
-        if stopped:
-            _kill(video)
+            if not self._stop.is_set():
+                self._videos.append(proc)
+                return _Decoder(proc, height, fill, frame_dims(self.size, fill))
+        _kill(proc)
+        return None
+
+    def _close(self, decoder: "_Decoder") -> None:
+        """End one ffmpeg without holding up the frames of another."""
+        with self._lock:
+            if decoder.proc in self._videos:
+                self._videos.remove(decoder.proc)
+        threading.Thread(
+            target=_kill, args=(decoder.proc,), name="iss-live-close", daemon=True
+        ).start()
+
+    def _publish(self, decoder: "_Decoder") -> None:
+        with self._lock:
+            if self._stop.is_set():
+                return
+            self._latest = (self._latest[0] + 1, bytes(decoder.buf), decoder.dims)
+            self._state = LIVE
+
+    def _play(self, streams: dict[int, str]) -> bool:
+        """Run a stream until it ends; True if frames were flowing.
+
+        A change of quality or shape starts a second ffmpeg. The first keeps
+        the picture going until the second has a frame ready.
+        """
+        quality = Quality(streams)
+        current = self._open(streams[quality.height], quality.height, _fill)
+        if current is None:
             return False
+        audio_url = streams[min(streams, key=lambda h: (abs(h - AUDIO_HEIGHT), h))]
+        with self._lock:
+            self._url = audio_url
         with self._audio_lock:
             with self._lock:
                 running = self._mpv is not None
             if not running:
-                self._start_audio(url)
+                self._start_audio(audio_url)
         frames = 0
-        buf = bytearray(frame_bytes)
-        view = memoryview(buf)
-        stream = video.stdout
+        following: _Decoder | None = None
+        heard = opened = time.monotonic()
+        reopen_at = 0.0
         try:
             while not self._stop.is_set():
-                got = 0
-                while got < frame_bytes:
-                    n = stream.readinto(view[got:])
-                    if not n:
+                now = time.monotonic()
+                if following is not None and (
+                    following.fill != _fill or now - opened > OPEN_LIMIT_S
+                ):
+                    if now - opened > OPEN_LIMIT_S:
+                        quality.failed(following.height, now)
+                        reopen_at = now + REOPEN_WAIT_S
+                    self._close(following)
+                    following = None
+                if following is None and frames and now >= reopen_at:
+                    height = quality.check(now) or current.height
+                    if (height, _fill) != (current.height, current.fill):
+                        following = self._open(streams[height], height, _fill)
+                        opened = now
+                        if following is None:
+                            reopen_at = now + REOPEN_WAIT_S
+                pipes = [d.proc.stdout for d in (current, following) if d is not None]
+                ready = _readable(pipes, 0.5)
+                if following is not None and following.proc.stdout in ready:
+                    if following.read_frame():
+                        if following.height != current.height:
+                            logger.info(
+                                "[ISS live] %dp -> %dp", current.height, following.height
+                            )
+                        self._close(current)
+                        current, following = following, None
+                        heard = time.monotonic()
+                        quality.moved(current.height, heard)
+                        frames += 1
+                        self._publish(current)
+                    else:
+                        quality.failed(following.height, now)
+                        reopen_at = now + REOPEN_WAIT_S
+                        self._close(following)
+                        following = None
+                    continue
+                if current.proc.stdout in ready:
+                    if not current.read_frame():
                         break
-                    got += n
-                if got < frame_bytes:
+                    heard = time.monotonic()
+                    if not frames:
+                        quality.moved(current.height, heard)
+                    frames += 1
+                    quality.frame()
+                    self._publish(current)
+                elif now - heard > SILENT_LIMIT_S:
+                    logger.info("[ISS live] no picture for %ds", SILENT_LIMIT_S)
                     break
-                frames += 1
-                with self._lock:
-                    self._frame = bytes(buf)
-                    self._seq += 1
-                    if self._state != LIVE and not self._stop.is_set():
-                        self._state = LIVE
         except (OSError, ValueError):
             pass
         finally:
             with self._lock:
-                if self._video is video:
-                    self._video = None
+                videos, self._videos = self._videos, []
                 self._url = None
                 mpv, self._mpv = self._mpv, None
-            _kill(video)
-            _kill(mpv)
+            for proc in (*videos, mpv):
+                _kill(proc)
         if not self._stop.is_set():
             logger.info("[ISS live] stream ended after %d frames", frames)
             self._set_state(CONNECTING)
@@ -505,6 +730,19 @@ _session_lock = threading.Lock()
 # Kept from one viewing to the next, until the app restarts.
 _muted = False
 _feed = FEED_CREW
+_fill = True
+
+
+def fill() -> bool:
+    """True when the picture covers the whole dial, not just its width."""
+    return _fill
+
+
+def toggle_fill() -> bool:
+    """Switch the shape. A running session picks it up at its next frame."""
+    global _fill
+    _fill = not _fill
+    return _fill
 
 
 def feed() -> str:
@@ -529,12 +767,24 @@ def toggle_muted() -> bool:
     """Mute or unmute the live video's sound. Returns the new muted state."""
     global _muted
     _muted = not _muted
+    _apply_sound_soon()
+    return _muted
+
+
+def _apply_sound_soon() -> None:
     session = _session
     if session is not None:
         threading.Thread(
-            target=session.apply_mute, name="iss-live-mute", daemon=True
+            target=session.apply_sound, name="iss-live-sound", daemon=True
         ).start()
-    return _muted
+
+
+def apply_volume(*, final: bool = True) -> None:
+    """Use the saved volume now. ``final=False`` marks a slider still moving."""
+    session = _session
+    if session is not None and not session.apply_volume() and final:
+        # The player may be starting: try again in the background.
+        _apply_sound_soon()
 
 
 def _under_pytest() -> bool:
@@ -579,5 +829,4 @@ def latest_frame() -> tuple[int, bytes | None, tuple[int, int]]:
     s = _session
     if s is None:
         return 0, None, (0, 0)
-    seq, frame = s.latest_frame()
-    return seq, frame, frame_dims(s.size)
+    return s.latest_frame()

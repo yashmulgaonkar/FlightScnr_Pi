@@ -3183,10 +3183,22 @@ class RoundTouchDisplay:
                     atc_audio.reassert_output_levels()
             except Exception:
                 pass
+        elif channel == "iss_live":
+            from utilities import iss_live
+
+            iss_live.apply_volume(final=persist)
         return True
 
+    def _volume_popover_showing(self) -> bool:
+        """The volume popover is open on the screen it belongs to."""
+        channel = radar_hud.volume_popover_channel()
+        if channel is None:
+            return False
+        on_iss = channel == iss_screen.LIVE_CHANNEL
+        return self.screen == (SCREEN_ISS if on_iss else SCREEN_RADAR)
+
     def _update_radar_hud_volume_drag(self) -> bool:
-        if self.screen != SCREEN_RADAR or not radar_hud.volume_popover_open():
+        if not self._volume_popover_showing():
             self._radar_hud_volume_drag = False
             return False
         if not self.input.is_dragging():
@@ -3925,6 +3937,11 @@ class RoundTouchDisplay:
 
     def _begin_hud_mute_hold(self, x: int, y: int) -> bool:
         """Start a long-press mute candidate when the finger is on a HUD icon."""
+        if self.screen == SCREEN_ISS:
+            self._hud_mute_channel = iss_screen.hold_channel(x, y)
+            self._hud_mute_down_at = time.time()
+            self._hud_mute_fired = False
+            return self._hud_mute_channel is not None
         if (
             self.screen != SCREEN_RADAR
             or self._radar_modal_active()
@@ -3949,12 +3966,13 @@ class RoundTouchDisplay:
         """Fire mute after a still 500 ms hold on a HUD icon. Returns True if redraw."""
         if self._hud_mute_channel is None or self._hud_mute_down_at is None:
             return False
+        on_iss = self._hud_mute_channel == iss_screen.LIVE_CHANNEL
         if (
-            self.screen != SCREEN_RADAR
+            self.screen != (SCREEN_ISS if on_iss else SCREEN_RADAR)
             or self._radar_modal_active()
             or not self.input.is_dragging()
         ):
-            if self._hud_mute_fired:
+            if self._hud_mute_fired and not on_iss:
                 self._suppress_next_radar_tap = True
                 self.input.suppress_finish_result()
             self._clear_hud_mute_hold()
@@ -5614,6 +5632,13 @@ class RoundTouchDisplay:
         ):
             return
 
+        if (
+            self.screen == SCREEN_ISS
+            and swipe != input_handler.SWIPE_NONE
+            and self._volume_popover_showing()
+        ):
+            return
+
         # Live ← Tracked ← Radar → Flip board → ISS: swipe right moves
         # leftward; swipe left from radar opens the arrivals board.
         # Short flicks still pick aircraft / fires like a tap.
@@ -6148,10 +6173,16 @@ class RoundTouchDisplay:
                 self._scroll_momentum_v = 0.0
                 self._note_activity()
                 self._safe_draw()
-            elif action == "audio":
+            elif action == "shape":
                 from utilities import iss_live
 
-                iss_live.toggle_muted()
+                iss_live.toggle_fill()
+                self._note_activity()
+                self._safe_draw()
+            elif action in ("slider", "volume"):
+                # The volume slider opened, closed or was tapped.
+                if action == "slider":
+                    self._apply_radar_hud_volume(tap[0], persist=True)
                 self._note_activity()
                 self._safe_draw()
             elif action == "feed":
@@ -7754,6 +7785,13 @@ class RoundTouchDisplay:
                         ):
                             pos = self.input.drag_pos()
                             if pos is not None:
+                                self._begin_hud_mute_hold(*pos)
+                        elif self.screen == SCREEN_ISS and (
+                            event.type == pygame.FINGERDOWN
+                            or gesture_handler.RadarGestureHandler.is_pointer_down(event)
+                        ):
+                            pos = self.input.drag_pos()
+                            if pos is not None and self._hud_mute_channel is None:
                                 self._begin_hud_mute_hold(*pos)
                         if (
                             self.screen == SCREEN_RADAR

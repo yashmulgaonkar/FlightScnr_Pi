@@ -56,6 +56,8 @@ _WORLD_LAT = 66.5
 _LIGHT_STYLES = ("light", "voyager", "vfr", "toner", "satellite", "streets", "seamap")
 
 FOOTER_BUTTONS = ("pin", "live", "radar", "astronaut")
+# Volume channel of the live video, for the radar HUD's slider.
+LIVE_CHANNEL = "iss_live"
 # The map, sound and camera buttons only show with the live video.
 LIVE_FOOTER_BUTTONS = ("pin", "worldmap", "live", "radar", "audio", "feed", "astronaut")
 
@@ -63,7 +65,7 @@ _pinned = False
 _show_crew = False
 # NASA's live station video fills the dial instead of the map (utilities.iss_live).
 _show_live = False
-_live_surface: tuple[int, pygame.Surface] | None = None
+_live_surface: tuple[tuple[int, bool], pygame.Surface] | None = None
 # The video could not be reached: the screen may time out again.
 _live_failed = False
 _live_hud_cache: dict = {}
@@ -145,6 +147,7 @@ def set_live(on: bool) -> bool:
     global _show_live, _show_crew, _live_surface, _live_failed
     _show_live = bool(on)
     _live_failed = False
+    _close_volume()
     if _show_live:
         _show_crew = False
     else:
@@ -184,6 +187,26 @@ def stays_open() -> bool:
 
 def footer_buttons() -> list[str]:
     return list(LIVE_FOOTER_BUTTONS if _show_live else FOOTER_BUTTONS)
+
+
+def _volume_open() -> bool:
+    from display.round_touch import radar_hud
+
+    return radar_hud.volume_popover_channel() == LIVE_CHANNEL
+
+
+def _close_volume() -> None:
+    from display.round_touch import radar_hud
+
+    if _volume_open():
+        radar_hud.close_volume_popover()
+
+
+def hold_channel(x: int, y: int) -> str | None:
+    """Volume channel that a press and hold at ``(x, y)`` mutes, or None."""
+    if _show_live and nav.curved_footer_hit(x, y, footer_buttons()) == "audio":
+        return LIVE_CHANNEL
+    return None
 
 
 def live_size() -> int:
@@ -1406,6 +1429,12 @@ def draw_iss(
         live_active=_show_live, audio_muted=iss_live.muted(),
         feed_label=iss_live.FEED_LABELS[iss_live.feed()],
     )
+    if _show_live and _volume_open():
+        from display.round_touch import radar_hud
+
+        radar_hud.draw_volume_popover(
+            surface, (theme.CENTER_X, theme.CENTER_Y + int(theme.VISIBLE_RADIUS * 0.5))
+        )
     return max_scroll
 
 
@@ -1422,18 +1451,36 @@ def _draw_live(surface: pygame.Surface) -> None:
         return
     seq, frame, (w, h) = iss_live.latest_frame()
     if frame and w and h and len(frame) == w * h * 3:
-        if _live_surface is None or _live_surface[0] != seq:
+        fill = iss_live.fill()
+        if _live_surface is None or _live_surface[0] != (seq, fill):
             try:
                 img = pygame.image.frombuffer(frame, (w, h), "RGB")
             except (ValueError, pygame.error):
                 img = None
             if img is not None:
-                _live_surface = (seq, img)
+                _live_surface = ((seq, fill), _live_shape(img, fill))
     if _live_surface is not None:
         img = _live_surface[1]
         surface.blit(img, img.get_rect(center=(theme.CENTER_X, theme.CENTER_Y)))
         return
     _draw_live_message(surface, tr("iss.live_connecting"))
+
+
+def _live_shape(img: pygame.Surface, fill: bool) -> pygame.Surface:
+    """The frame in the chosen shape.
+
+    After a tap, frames keep the old shape for a few seconds until the stream
+    has restarted, so they are cropped or shrunk here meanwhile.
+    """
+    from utilities import iss_live
+
+    want = iss_live.frame_dims(live_size(), fill)
+    width, height = img.get_size()
+    if (width, height) == want or width < height:
+        return img
+    if fill:
+        img = img.subsurface(((width - height) // 2, 0, height, height))
+    return pygame.transform.smoothscale(img, (want[1], want[1]))
 
 
 def _draw_live_message(surface: pygame.Surface, message: str) -> None:
@@ -1459,7 +1506,13 @@ def _live_strip() -> tuple[int, int]:
 
 
 def _draw_live_hud(surface: pygame.Surface, now: float) -> None:
-    """Clock pill and the place under the station, in the strip over the video."""
+    """Clock pill and the place under the station.
+
+    They sit in the black strip over a 4:3 picture. A picture that fills the
+    dial has no strip, so the place gets a see-through pill as well.
+    """
+    from utilities import iss_live
+
     from display.round_touch import radar_hud
 
     place, color = _over_copy(iss_feed.snapshot(now))
@@ -1492,6 +1545,14 @@ def _draw_live_hud(surface: pygame.Surface, now: float) -> None:
     place_top = place_y - font.get_height() // 2
     # The strip is narrowest at the top of the letters.
     room = _chord_half(place_top) * 2 - theme.s(8)
+    if iss_live.fill() and _live_surface is not None:
+        pad = theme.s(8)
+        room -= pad * 2
+        box = pygame.Rect(0, 0, min(font.size(place)[0], room) + pad * 2, font.get_height())
+        box.center = (theme.CENTER_X, place_top + font.get_height() // 2)
+        back = pygame.Surface(box.size, pygame.SRCALPHA)
+        aa_draw.rect(back, (28, 30, 34, fill[3]), back.get_rect(), border_radius=box.height // 2)
+        surface.blit(back, box)
     _draw_over_value(surface, place_top, place, font, color, now, max_w=room)
 
 
@@ -1505,8 +1566,26 @@ def live_frame_seq() -> int:
 def handle_tap(x: int, y: int) -> str | None:
     """Footer action, or ``toggle`` when the tap hits the dial body."""
     action = nav.curved_footer_hit(x, y, footer_buttons())
+    if _show_live:
+        from display.round_touch import radar_hud
+
+        if _volume_open():
+            if radar_hud.hit_volume_slider(x, y):
+                return "slider"
+            if radar_hud.hit_volume_popover(x, y):
+                return "volume"
+            # A tap elsewhere closes it; other buttons still do their job.
+            _close_volume()
+            if action in (None, "audio"):
+                return "volume"
+        elif action == "audio":
+            radar_hud.open_volume_popover(LIVE_CHANNEL)
+            return "volume"
     if action:
         return action
-    if theme.in_visible_circle(x, y) and not _show_live:
-        return "toggle"
+    if theme.in_visible_circle(x, y):
+        if not _show_live:
+            return "toggle"
+        if _live_surface is not None:
+            return "shape"
     return None
