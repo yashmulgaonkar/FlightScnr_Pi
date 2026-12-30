@@ -170,6 +170,29 @@ install_apt_packages() {
     log_ok "System packages ready"
 }
 
+# Updates skip install_apt_packages, so devices set up before the ISS live video
+# have no ffmpeg. Add it once. Never fails the update: only the video needs it.
+ensure_ffmpeg() {
+    command -v ffmpeg >/dev/null 2>&1 && return 0
+    log_step "Installing ffmpeg (ISS live video)"
+    local apt=(apt-get -qq -o DPkg::Lock::Timeout=60 -o Acquire::Retries=2)
+    local pkg=(install -y --no-remove --no-install-recommends)
+    # Old package lists point at files the mirror has dropped, so refresh them.
+    run_with_timeout 15 180 "${apt[@]}" update </dev/null \
+        || log_warn "apt-get update failed (trying with the current lists)"
+    # Download first, so that a slow network never stops dpkg halfway.
+    if run_with_timeout 15 600 "${apt[@]}" "${pkg[@]}" --download-only ffmpeg </dev/null \
+        && DEBIAN_FRONTEND=noninteractive run_with_timeout 60 900 \
+            "${apt[@]}" "${pkg[@]}" --no-download ffmpeg </dev/null \
+        && command -v ffmpeg >/dev/null 2>&1
+    then
+        log_ok "ffmpeg installed"
+    else
+        log_warn "ffmpeg install failed (no ISS live video; try: sudo apt install ffmpeg)"
+    fi
+    return 0
+}
+
 ensure_bluetooth_ready() {
     # Fresh Bookworm images often soft-block Bluetooth (rfkill) and/or leave
     # bluetoothd inactive until the desktop tray toggles it. FlightScnr pairs
@@ -2014,6 +2037,10 @@ cmd_install() {
     install_systemd_service
     install_update_sudoers
     fix_repo_permissions
+    # Last of the sync steps: a slow download must not hold up the others.
+    if [ "$skip_apt" -eq 1 ]; then
+        ensure_ffmpeg
+    fi
     write_install_stamp
 
     if [ "$no_start" -eq 0 ]; then
