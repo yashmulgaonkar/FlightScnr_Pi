@@ -44,6 +44,15 @@ jobs:
           else
             echo "::warning::Tag ${TAG} is not annotated; release has no notes of its own."
           fi
+          # GitHub's generated PR list would repeat a "What's Changed"
+          # section the tag already has (dev-release.sh --notes), and the
+          # device update screen would show both. Only generate it when the
+          # tag message has no list of its own.
+          if printf '%s\n' "$USER_MSG" | grep -qiE "^##[[:space:]]+What.s Changed"; then
+            echo "generate=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "generate=true" >> "$GITHUB_OUTPUT"
+          fi
           DELIM="NOTES_$(openssl rand -hex 8)"
           {
             echo "body<<${DELIM}"
@@ -59,6 +68,6 @@ jobs:
         with:
           name: FlightScnr Pi ${{ github.ref_name }}
           body: ${{ steps.notes.outputs.body }}
-          generate_release_notes: true
+          generate_release_notes: ${{ steps.notes.outputs.generate == 'true' }}
           draft: false
           prerelease: false
