@@ -10,9 +10,11 @@
 """
 Fetch vessel photos from Wikimedia Commons (free, attribution required).
 
-Looks up by vessel name (and optional IMO). Results are sparse for obscure
-ships — famous / named vessels work best. Misses are cached so we don't
-hammer the API.
+Ships are matched by ID, never by a name search: names are shared by places,
+older ships and much else. Wikidata finds the ship by IMO number, or by MMSI
+when its name agrees too. The photo is the one Wikidata gives, or else one from
+the ship's own Commons category. No match means no photo; the detail screen
+then shows the ship type icon.
 """
 
 from __future__ import annotations
@@ -25,13 +27,13 @@ import re
 import threading
 import time
 from typing import Any
-from urllib.parse import urlencode
 
 import requests
 
 logger = logging.getLogger(__name__)
 
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 USER_AGENT = (
     "FlightScnrPi/1.0 (https://github.com/yashmulgaonkar/FlightScnr_Pi; "
     "hobby AIS radar; vessel photo enrichment)"
@@ -40,6 +42,9 @@ SEARCH_TIMEOUT_S = 12
 DOWNLOAD_TIMEOUT_S = 20
 META_TTL_S = 7 * 24 * 3600  # remember hits/misses for a week
 THUMB_WIDTH = 480
+# How long to leave Wikimedia alone after it refuses or fails a request.
+HOLD_MIN_S = 60.0
+HOLD_MAX_S = 3600.0
 
 _DATA_DIR = os.environ.get("FLIGHTSCNR_DATA_DIR", "/var/lib/flightscnr")
 _CACHE_DIR = os.path.join(_DATA_DIR, "vessel_photos")
@@ -47,7 +52,11 @@ _META_PATH = os.path.join(_CACHE_DIR, "index.json")
 
 _lock = threading.RLock()
 _meta: dict[str, Any] | None = None
-_inflight: set[str] = set()
+_hold_until = 0.0
+
+
+class LookupUnavailable(RuntimeError):
+    """Offline, or Wikimedia is busy: says nothing about the ship, so try later."""
 
 
 def _ensure_cache_dir() -> None:
@@ -78,7 +87,9 @@ def _prune_meta_locked() -> None:
     expired = [
         k
         for k, v in _meta.items()
-        if not isinstance(v, dict) or now - float(v.get("ts") or 0) >= META_TTL_S
+        if not isinstance(v, dict)
+        or now - float(v.get("ts") or 0) >= META_TTL_S
+        or int(v.get("filter_version") or 0) != FILTER_VERSION
     ]
     for key in expired:
         entry = _meta.pop(key)
@@ -124,319 +135,208 @@ _VESSEL_PINNED: dict[str, str] = {
     "SEA RELIANCE": "Crowley tug-barge pair, Oakland, California.jpg",
 }
 
-# Bump when match rules change so stale wrong hits (e.g. animal/people photos) are dropped.
-FILTER_VERSION = 8
+# Bump when match rules change, to drop photos and misses saved under older ones.
+FILTER_VERSION = 9
 
-_MARITIME_TOKENS = (
-    "ship", "vessel", "boat", "ferry", "tanker", "cargo", "container",
-    "cruise", "yacht", "tug", "barge", "freighter", "bulk", "ro-ro",
-    "roro", "lng", "lpg", "trawler", "cutter", "warship", "frigate",
-    "destroyer", "carrier", "submarine", "dredger", "harbour",
-    "harbor", "port of", "imo ", "imo-", "mmsi", "bulk carrier",
-    "general cargo", "ro ro", "motor vessel", "sailing vessel",
-    "schooner", "brigantine", "sloop", "sailboat", "tall ship",
-)
-
-# Strong maritime cues that must appear in the *title* for short/person-like names.
-# Matched as whole words so "shipbuilder" does not count as "ship".
-_TITLE_MARITIME_TOKENS = (
-    "ship", "vessel", "boat", "ferry", "tanker", "cargo", "container",
-    "cruise", "yacht", "tug", "barge", "freighter", "trawler", "warship",
-    "frigate", "destroyer", "submarine", "dredger", "imo",
-    "schooner", "brigantine", "sloop", "sailboat", "tallship", "tall ship",
-)
-
-_SKIP_TOKENS = (
-    "logo", "flag of", "coat of", "map of", "icon", "diagram", "schematic",
-    "drawing", "painting", "sculpture", "statue", "flower", "horse", "dog",
-    "cat", "bird", "animal", "plant", "tree", "portrait", "person", "people",
-    "building", "church", "castle", "mountain", "landscape", "stamp",
-    "coin", "medal", "poster", "advert", "cartoon", "clipart", "svg",
-    # People / biography — "Dr. Ray", "Capt. …", "Matthew Turner" collide
-    "headshot", "selfie", "biography", "obituary", "memorial", "funeral",
-    "wedding", "graduation", "interview", "speaker", "professor", "doctor",
-    "physician", "surgeon", "dentist", "nurse", "teacher", "pastor",
-    "reverend", "minister", "congressman", "senator", "mayor", "celebrity",
-    "actor", "actress", "musician", "singer", "author", "writer",
-    "man ", "woman ", "men ", "women ", "boy ", "girl ", "child", "children",
-    "crowd", "audience", "family of", "born ", "died ",
-    "shipbuilder", "boatbuilder", "shipwright", "naval architect",
-    "painter", "photographer", "inventor", "explorer", "chess",
-    "tank", "army tank", "armored", "armoured", "howitzer", "artillery",
-    "humvee", "bradley", "abrams", "military vehicle",
-    # Wildlife / nature — single-word ship names often collide (RACOON, EAGLE, …)
-    "raccoon", "racoon", "fox", "bear", "wolf", "deer", "rabbit", "hare",
-    "squirrel", "otter", "seal ", "penguin", "dolphin", "whale", "shark",
-    "tiger", "lion", "leopard", "panda", "monkey", "ape", "elephant",
-    "giraffe", "zebra", "kangaroo", "koala", "owl", "eagle", "hawk",
-    "falcon", "parrot", "crow", "raven", "duck", "goose", "swan",
-    "wildlife", "zoology", "mammal", "rodent", "insect", "butterfly",
-    "spider", "snake", "lizard", "frog", "toad", "aquarium", "zoo ",
-)
-
-# Honorific / person-like leading tokens — treat as ambiguous without IMO.
-_PERSON_PREFIXES = frozenset({
-    "DR", "DOCTOR", "CAPT", "CAPTAIN", "PROF", "PROFESSOR", "REV", "REVEREND",
-    "SIR", "LADY", "LORD", "HON", "HONORABLE", "MS", "MRS", "MR",
+# Prefixes and fillers that AIS and Wikidata do not agree on.
+_NAME_FILLERS = frozenset({
+    "THE", "MV", "MS", "MT", "SS", "HMS", "RMS", "PV", "FV", "SV", "MY", "RV",
+    "USS", "USNS", "USCGC", "CGC",
 })
-
-# Names too generic for Commons search — skip photo lookup entirely.
-_GENERIC_NAMES = frozenset({
-    "SHIP", "VESSEL", "BOAT", "FERRY", "TUG", "BARGE", "YACHT", "UNKNOWN",
-    "N/A", "NA", "TEST", "DEMO",
-})
-
-# Single-token names that are common animals/objects — never search without IMO.
-_AMBIGUOUS_SINGLE_NAMES = frozenset({
-    "RACOON", "RACCOON", "EAGLE", "HAWK", "FALCON", "DOLPHIN", "WHALE",
-    "SHARK", "TIGER", "LION", "BEAR", "WOLF", "FOX", "DEER", "OTTER",
-    "SEAL", "PENGUIN", "OWL", "RAVEN", "CROW", "SWAN", "DUCK", "GOOSE",
-    "ROSE", "STAR", "SUN", "MOON", "ORION", "PHOENIX", "DRAGON", "SPIRIT",
-    "ANGEL", "QUEEN", "KING", "PRINCE", "PRINCESS", "VIKING", "WARRIOR",
-    "HUNTER", "RANGER", "SCOUT", "PIONEER", "VOYAGER", "DISCOVERY",
-    "FREEDOM", "LIBERTY", "INDEPENDENCE", "ENTERPRISE", "CHALLENGER",
+# Parts, models and drawings, when a category also has photos of the ship.
+_DETAIL_WORDS = frozenset({
+    "deck", "cabin", "interior", "engine", "restaurant", "lounge", "lobby",
+    "theatre", "theater", "pool", "funnel", "anchor", "propeller", "bell",
+    "model", "plan", "map", "logo", "drawing", "diagram", "crew", "captain",
+    "menu", "ticket", "stamp", "plaque", "lifeboat", "construction", "wreck",
 })
 
 
-# Compound / glued maritime cues in the vessel name itself (FIREBOAT, LIFEBOAT).
-_MARITIME_NAME_STEMS = (
-    "boat", "ship", "ferry", "tug", "barge", "yacht", "cutter",
-    "trawler", "tanker", "freighter", "schooner", "dredger",
-)
-# Stems above also appear inside people/trade words — strip those first.
-_FALSE_MARITIME_COMPOUNDS = (
-    "shipbuilder", "boatbuilder", "shipwright", "boatwright",
-    "shipmate", "shipman", "boatman", "boating",
-)
+def valid_imo(imo: int | str) -> str:
+    """The IMO number as text if its check digit is right, else ""."""
+    text = str(imo or "").strip()
+    if not re.fullmatch(r"[0-9]{7}", text) or text == "0000000":
+        return ""
+    total = sum(int(d) * (7 - i) for i, d in enumerate(text[:6]))
+    return text if total % 10 == int(text[6]) else ""
 
 
-def _text_has_maritime_stem(text: str) -> bool:
-    """True when text contains boat/ship/… outside known non-vessel compounds."""
-    compact = re.sub(r"[^a-z0-9]", "", (text or "").lower())
-    for bad in _FALSE_MARITIME_COMPOUNDS:
-        compact = compact.replace(bad, "")
-    return any(stem in compact for stem in _MARITIME_NAME_STEMS)
+def valid_mmsi(mmsi: int | str) -> str:
+    """The MMSI as text if it is a ship's (not a buoy's or shore station's), else ""."""
+    text = str(mmsi or "").strip()
+    return text if re.fullmatch(r"[2-7][0-9]{8}", text) else ""
 
 
-def _name_tokens(name: str) -> list[str]:
-    """Significant tokens from a vessel name (drop tiny filler words)."""
-    stop = {
-        "THE", "OF", "AND", "A", "AN", "MV", "MS", "MT", "SS", "HMS", "RMS",
-        "PV", "FV", "SV", "MY", "RV", "USS", "USNS", "USCGC", "CGC",
-    }
-    tokens = []
-    for tok in re.findall(r"[A-Z0-9]+", _normalize_name(name)):
-        if tok in stop:
-            continue
-        # Keep hull numbers ("FIREBOAT 3") — only drop single-letter filler ("JEFFREY M").
-        if len(tok) < 2 and not tok.isdigit():
-            continue
-        tokens.append(tok)
-    return tokens
+def _name_words(name: str) -> tuple[str, ...]:
+    # Wikidata labels can end in "(ship, 2018)".
+    plain = re.sub(r"\([^)]*\)", " ", _normalize_name(name))
+    return tuple(w for w in re.findall(r"[^\W_]+", plain) if w not in _NAME_FILLERS)
 
 
-def _name_has_maritime_stem(name: str) -> bool:
-    """True when the vessel name itself contains boat/ship/ferry/…"""
-    return _text_has_maritime_stem(name)
-
-
-def _has_imo(imo: str = "") -> bool:
-    return bool(imo and str(imo).isdigit() and len(str(imo)) >= 7)
-
-
-def _has_person_honorific(name: str) -> bool:
-    """True for Dr./Capt./Prof. style names that almost always hit people photos."""
-    tokens = _name_tokens(name)
-    if not tokens:
+def _cache_entry_still_valid(entry: dict, *, name: str = "") -> bool:
+    """Reject rows saved under other match rules, or before a pin was set."""
+    if int(entry.get("filter_version") or 0) != FILTER_VERSION:
         return False
-    return tokens[0] in _PERSON_PREFIXES and len(tokens) <= 3
-
-
-def _looks_like_person_name(name: str) -> bool:
-    """True for honorific names or First Last patterns (Matthew Turner)."""
-    tokens = _name_tokens(name)
-    if not tokens:
-        return False
-    if _has_person_honorific(name):
-        return True
-    # "MATTHEW TURNER", "JOHN SMITH" — two alphabetic name tokens.
-    # Still searchable, but title must have a real ship cue (not "shipbuilder").
-    if len(tokens) == 2 and all(t.isalpha() and len(t) >= 3 for t in tokens):
-        return True
-    return False
-
-
-def _word_in_text(token: str, text: str) -> bool:
-    """Whole-word / phrase match so 'ship' does not hit 'shipbuilder'."""
-    tok = (token or "").strip().lower()
-    if not tok:
-        return False
-    return bool(re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", text))
-
-
-def _requires_title_maritime(name: str, *, imo: str = "") -> bool:
-    """Short / person-like names need a ship cue in the *title* unless IMO pins it."""
-    if _has_imo(imo):
-        return False
-    tokens = _name_tokens(name)
-    if len(tokens) <= 2:
-        return True
-    if _looks_like_person_name(name):
-        return True
-    return False
-
-
-def _name_is_searchable(name: str, *, imo: str = "") -> bool:
-    clean = _normalize_name(name)
-    if not clean or clean in _GENERIC_NAMES:
-        return False
-    tokens = _name_tokens(clean)
-    if not tokens:
-        return False
-    if len(clean) < 4:
-        return False
-    # Single short token ("STAR", "ROSE") is too ambiguous
-    if len(tokens) == 1 and len(tokens[0]) < 5:
-        return False
-    # Single-word animal/common names: only searchable when IMO pins the vessel.
-    if len(tokens) == 1 and tokens[0] in _AMBIGUOUS_SINGLE_NAMES and not _has_imo(imo):
-        return False
-    # Any other single-token name without IMO is too easy to confuse with
-    # wildlife / landmarks / logos — unless the name itself is maritime (FIREBOAT).
-    if len(tokens) == 1 and not _has_imo(imo) and not _name_has_maritime_stem(clean):
-        return False
-    # "Dr. Ray" / "Capt. Smith" without IMO → people photos dominate Commons.
-    # First+Last names (Matthew Turner) stay searchable but need a title ship cue.
-    if _has_person_honorific(clean) and not _has_imo(imo):
-        return False
-    return True
-
-
-def _search_queries(name: str, imo: str = "") -> list[str]:
-    clean = _normalize_name(name)
-    queries: list[str] = []
-    has_imo = bool(imo and str(imo).isdigit() and len(str(imo)) >= 7)
-    if has_imo:
-        # Exact Commons category (Category:IMO 1234567) — no fuzzy matching.
-        queries.append(f'incategory:"IMO {imo}"')
-        queries.append(f"filetype:bitmap IMO {imo}")
-        queries.append(f"filetype:bitmap IMO{imo}")
-    if _name_is_searchable(clean, imo=str(imo or "")):
-        # Always require a maritime qualifier — never bare name search.
-        queries.append(f'filetype:bitmap "{clean}" ship')
-        queries.append(f'filetype:bitmap "{clean}" vessel')
-        if has_imo:
-            queries.append(f'filetype:bitmap "{clean}" IMO {imo}')
-        if len(clean) >= 8 and len(_name_tokens(clean)) >= 2:
-            queries.append(f"filetype:bitmap {clean} ship")
-    # Dedupe while preserving order
-    seen: set[str] = set()
-    out: list[str] = []
-    for q in queries:
-        if q not in seen:
-            seen.add(q)
-            out.append(q)
-    return out
-
-
-def _haystack_for_page(page: dict, info: dict) -> str:
-    ext = info.get("extmetadata") or {}
-    parts = [
-        page.get("title") or "",
-        _ext_text(ext, "ObjectName"),
-        _ext_text(ext, "ImageDescription"),
-        _ext_text(ext, "Credit"),
-    ]
-    return _strip_html(" ".join(parts)).lower()
-
-
-def _name_matches_haystack(name: str, haystack: str) -> bool:
-    """Require vessel name tokens to appear in title/description."""
-    tokens = _name_tokens(name)
-    if not tokens:
-        return False
-    alpha = [t for t in tokens if not t.isdigit()]
-    digits = [t for t in tokens if t.isdigit()]
-    check = alpha or tokens
-    # The name words must appear together, in order ("pacific patriot"), not
-    # scattered through a caption about another ship ("USS Patriot ... Pacific").
-    flat = " " + re.sub(r"[^a-z0-9]+", " ", haystack.lower()).strip() + " "
-    phrase = " ".join(t.lower() for t in check)
-    if f" {phrase} " not in flat:
-        return False
-    # Multi-word named ships keep hull numbers ("QUEEN MARY 2").
-    # Single stem + number ("FIREBOAT 3") may omit the digit on Commons.
-    if digits and len(alpha) >= 2:
-        return any(d in haystack for d in digits)
-    return True
-
-
-def _has_maritime_context(haystack: str, imo: str = "") -> bool:
-    if imo and str(imo).isdigit() and str(imo) in haystack.replace(" ", ""):
-        return True
-    if any(_word_in_text(tok, haystack) for tok in _MARITIME_TOKENS):
-        return True
-    # Compound words ("fireboat", "lifeboat") have no free-standing "boat" token.
-    return _text_has_maritime_stem(haystack)
-
-
-def _title_has_maritime_cue(title: str) -> bool:
-    t = (title or "").lower()
-    # Strip "File:" prefix noise
-    if t.startswith("file:"):
-        t = t[5:]
-    if any(_word_in_text(tok, t) for tok in _TITLE_MARITIME_TOKENS):
-        return True
-    return _text_has_maritime_stem(t)
-
-
-def _looks_like_non_vessel(haystack: str, *, name: str = "") -> bool:
-    """True if metadata looks like wildlife/people/art rather than a vessel photo."""
-    name_tokens = {t.lower() for t in _name_tokens(name)}
-    # Spelling variants so a ship named RACOON isn't blocked by "raccoon" in SKIP.
-    variants = set(name_tokens)
-    if "racoon" in variants:
-        variants.add("raccoon")
-    if "raccoon" in variants:
-        variants.add("racoon")
-
-    for tok in _SKIP_TOKENS:
-        tok_key = tok.strip().lower()
-        if not tok_key:
-            continue
-        if tok_key in variants:
-            continue
-        # Word-boundary match — avoid "otter" inside "Rotterdam".
-        if not re.search(rf"(?<![a-z0-9]){re.escape(tok_key)}(?![a-z0-9])", haystack):
-            continue
-        return True
-    return False
-
-
-# Back-compat alias used by older tests / call sites.
-_looks_like_wildlife = _looks_like_non_vessel
-
-
-def _cache_entry_still_valid(entry: dict, *, name: str = "", imo: str = "") -> bool:
-    """Reject stale cache rows from looser filter versions / wildlife hits."""
-    if int(entry.get("filter_version") or 0) < FILTER_VERSION:
-        return False
-    clean = _normalize_name(name)
-    pinned = _VESSEL_PINNED.get(clean)
+    pinned = _VESSEL_PINNED.get(_normalize_name(name))
     if pinned:
-        title = (entry.get("title") or "").replace("File:", "").strip()
-        return title == pinned.strip()
-    title = (entry.get("title") or "").lower()
-    if title and _looks_like_non_vessel(title, name=name):
-        return False
-    if title and not _has_maritime_context(title, imo) and not (
-        imo and str(imo) in title.replace(" ", "")
-    ):
-        return False
-    if _requires_title_maritime(name, imo=imo) and title and not _title_has_maritime_cue(title):
-        if not (imo and str(imo) in title.replace(" ", "")):
-            return False
+        return (entry.get("title") or "").replace("File:", "").strip() == pinned.strip()
     return True
+
+
+def _hold(seconds: float) -> None:
+    global _hold_until
+    _hold_until = time.monotonic() + max(HOLD_MIN_S, min(HOLD_MAX_S, seconds))
+
+
+def _api(url: str, **params) -> dict:
+    """One Wikimedia API answer. Raises LookupUnavailable for anything but an answer."""
+    if time.monotonic() < _hold_until:
+        raise LookupUnavailable("waiting before asking Wikimedia again")
+    try:
+        resp = requests.get(
+            url, params={"format": "json", **params},
+            headers={"User-Agent": USER_AGENT}, timeout=SEARCH_TIMEOUT_S,
+        )
+        if resp.status_code != 200:
+            wait = str(resp.headers.get("Retry-After") or "")
+            _hold(float(wait) if wait.isdigit() else 0.0)
+            raise LookupUnavailable(f"HTTP {resp.status_code}")
+        data = resp.json()
+    except (requests.RequestException, ValueError) as exc:
+        _hold(0.0)
+        raise LookupUnavailable(str(exc)) from exc
+    # A busy search answers 200 with an error inside.
+    if not isinstance(data, dict) or "error" in data:
+        _hold(0.0)
+        raise LookupUnavailable(str(data)[:120])
+    return data
+
+
+def _claims(entity: dict, prop: str) -> list[str]:
+    """Current values of a Wikidata property, preferred ones first."""
+    rows = [
+        c for c in (entity.get("claims") or {}).get(prop) or []
+        # P582 is an end date: an MMSI or category the ship no longer has.
+        if c.get("rank") != "deprecated" and "P582" not in (c.get("qualifiers") or {})
+    ]
+    rows.sort(key=lambda c: c.get("rank") != "preferred")
+    values = [((c.get("mainsnak") or {}).get("datavalue") or {}).get("value") for c in rows]
+    return [v for v in values if isinstance(v, str)]
+
+
+def _entity_names(entity: dict) -> set[tuple[str, ...]]:
+    names = [v.get("value") or "" for v in (entity.get("labels") or {}).values()]
+    for group in (entity.get("aliases") or {}).values():
+        names += [v.get("value") or "" for v in group]
+    return {_name_words(n) for n in names} - {()}
+
+
+def _find_ship(imo: str, mmsi: str, name: str) -> dict | None:
+    """The one Wikidata ship with this IMO, or with this MMSI and name."""
+    for prop, value in (("P458", imo), ("P587", mmsi)):
+        if not value:
+            continue
+        data = _api(
+            WIKIDATA_API, action="query", list="search", srnamespace=0, srlimit=5,
+            srsearch=f"haswbstatement:{prop}={value}",
+        )
+        ids = [hit["title"] for hit in (data.get("query") or {}).get("search") or []]
+        if not ids:
+            continue
+        data = _api(
+            WIKIDATA_API, action="wbgetentities", ids="|".join(ids),
+            props="claims|labels|aliases",
+        )
+        ships = [
+            e for e in (data.get("entities") or {}).values() if value in _claims(e, prop)
+        ]
+        if prop == "P587":
+            # An MMSI can pass to another ship, and Wikidata may lag behind.
+            words = _name_words(name)
+            ships = [
+                e for e in ships
+                if words and words in _entity_names(e)
+                and not (imo and _claims(e, "P458") and imo not in _claims(e, "P458"))
+            ]
+        if len(ships) == 1:
+            return ships[0]
+    return None
+
+
+def _usable(info: dict) -> bool:
+    mime = (info.get("mime") or "").lower()
+    return (
+        mime.startswith("image/") and mime not in ("image/svg+xml", "image/gif")
+        and int(info.get("width") or 0) >= 320 and int(info.get("height") or 0) >= 180
+    )
+
+
+def _category_photo(category: str, *, imo: str = "", name: str = "") -> dict | None:
+    """The best photo in a ship's Commons category.
+
+    "IMO 1234567" categories hold one category per name the ship has had, and
+    the photos are in those. The current name is tried first.
+    """
+    title = "Category:" + category.removeprefix("Category:")
+    data = _api(
+        COMMONS_API, action="query", list="categorymembers", cmtitle=title,
+        cmtype="subcat", cmlimit=50,
+    )
+    words = _name_words(name)
+    subcats = [m["title"] for m in (data.get("query") or {}).get("categorymembers") or []]
+    # Below any other category lie places and events, not just the ship.
+    if not re.fullmatch(r"Category:IMO [0-9]{7}", title):
+        subcats = []
+    subcats.sort(key=lambda t: _name_words(t.removeprefix("Category:")) != words)
+    for place in [title, *subcats[:3]]:
+        data = _api(
+            COMMONS_API, action="query", generator="categorymembers", gcmtitle=place,
+            gcmtype="file", gcmlimit=50, prop="imageinfo",
+            iiprop="url|size|mime|extmetadata", iiurlwidth=THUMB_WIDTH,
+            iiextmetadatafilter="LicenseShortName|Artist",
+        )
+        best: tuple[int, dict] | None = None
+        for page in ((data.get("query") or {}).get("pages") or {}).values():
+            info = (page.get("imageinfo") or [{}])[0]
+            if not _usable(info):
+                continue
+            file_words = set(re.findall(r"[^\W_]+", (page.get("title") or "").lower()))
+            score = 0
+            if imo and imo in file_words:
+                score += 3
+            if words and {w.lower() for w in words} <= file_words:
+                score += 3
+            if info["width"] >= info["height"]:
+                score += 2
+            # The ship's own name may hold such a word.
+            if (file_words & _DETAIL_WORDS) - {w.lower() for w in words}:
+                score -= 6
+            if best is None or score > best[0]:
+                best = (score, {"page": page, "info": info})
+        if best is not None and best[0] >= 0:
+            return best[1]
+    return None
+
+
+def _find_photo(imo: str, mmsi: str, name: str) -> tuple[dict, str] | None:
+    """A photo of exactly this ship, and how it was matched."""
+    ship = _find_ship(imo, mmsi, name)
+    by_mmsi = not imo or (ship is not None and imo not in _claims(ship, "P458"))
+    how = f"MMSI {mmsi}" if by_mmsi else f"IMO {imo}"
+    if ship is not None:
+        for title in _claims(ship, "P18")[:2]:
+            hit = _fetch_commons_file(title)
+            if hit and _usable(hit["info"]):
+                return hit, how
+        imo = imo or next(filter(None, map(valid_imo, _claims(ship, "P458"))), "")
+    categories = [f"IMO {imo}"] if imo else []
+    if ship is not None:
+        categories += [c for c in _claims(ship, "P373")[:1] if c not in categories]
+    for category in categories:
+        hit = _category_photo(category, imo=imo, name=name)
+        if hit:
+            return hit, how
+    return None
 
 
 def _commons_file_title(name: str) -> str:
@@ -447,22 +347,12 @@ def _commons_file_title(name: str) -> str:
 
 
 def _fetch_commons_file(file_title: str) -> dict | None:
-    """Load a specific Commons File: page (for vessel pins)."""
-    title = _commons_file_title(file_title)
-    params = {
-        "action": "query",
-        "format": "json",
-        "titles": title,
-        "prop": "imageinfo",
-        "iiprop": "url|size|mime|extmetadata",
-        "iiurlwidth": THUMB_WIDTH,
-        "iiextmetadatafilter": "LicenseShortName|Artist|Credit|ImageDescription|ObjectName",
-    }
-    headers = {"User-Agent": USER_AGENT}
-    url = f"{COMMONS_API}?{urlencode(params)}"
-    resp = requests.get(url, headers=headers, timeout=SEARCH_TIMEOUT_S)
-    resp.raise_for_status()
-    data = resp.json()
+    """Load a specific Commons File: page."""
+    data = _api(
+        COMMONS_API, action="query", titles=_commons_file_title(file_title),
+        prop="imageinfo", iiprop="url|size|mime|extmetadata", iiurlwidth=THUMB_WIDTH,
+        iiextmetadatafilter="LicenseShortName|Artist",
+    )
     pages = (data.get("query") or {}).get("pages") or {}
     for page in pages.values():
         if page.get("missing") is not None:
@@ -472,83 +362,6 @@ def _fetch_commons_file(file_title: str) -> dict | None:
             continue
         return {"page": page, "info": infos[0]}
     return None
-
-
-def _pick_best_page(pages: dict, *, name: str = "", imo: str = "") -> dict | None:
-    """Accept only photos that match the vessel name and look maritime."""
-    candidates: list[tuple[float, dict, dict]] = []
-    need_title_cue = _requires_title_maritime(name, imo=imo)
-    for page in (pages or {}).values():
-        infos = page.get("imageinfo") or []
-        if not infos:
-            continue
-        info = infos[0]
-        mime = (info.get("mime") or "").lower()
-        if not mime.startswith("image/"):
-            continue
-        if mime in ("image/svg+xml", "image/gif"):
-            continue
-        title = (page.get("title") or "")
-        haystack = _haystack_for_page(page, info)
-        if _looks_like_non_vessel(haystack, name=name):
-            continue
-        w = int(info.get("width") or 0)
-        h = int(info.get("height") or 0)
-        if w < 320 or h < 180:
-            continue
-
-        # Hard filters: name match + maritime context (unless IMO is in metadata)
-        imo_hit = bool(imo) and str(imo) in haystack.replace(" ", "")
-        if name and not imo_hit and not _name_matches_haystack(name, haystack):
-            continue
-        if not _has_maritime_context(haystack, imo):
-            continue
-        # Short / person-like names: demand a maritime cue in the *title* so a
-        # portrait that merely mentions "harbor" in a caption cannot win.
-        if need_title_cue and not imo_hit and not _title_has_maritime_cue(title):
-            continue
-
-        score = float(min(w, 2000))
-        if w >= h:
-            score += 200
-        if any(_word_in_text(tok, haystack) for tok in ("ship", "vessel", "boat", "ferry", "tanker", "cargo", "schooner")):
-            score += 200
-        if _title_has_maritime_cue(title):
-            score += 250
-        if imo_hit:
-            score += 500
-        # Prefer title that contains the full normalized name
-        clean = _normalize_name(name).lower()
-        if clean and clean in haystack:
-            score += 300
-        candidates.append((score, page, info))
-    if not candidates:
-        return None
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    page, info = candidates[0][1], candidates[0][2]
-    return {"page": page, "info": info}
-
-
-def _search_commons(query: str, *, name: str = "", imo: str = "") -> dict | None:
-    params = {
-        "action": "query",
-        "format": "json",
-        "generator": "search",
-        "gsrnamespace": 6,
-        "gsrlimit": 12,
-        "gsrsearch": query,
-        "prop": "imageinfo",
-        "iiprop": "url|size|mime|extmetadata",
-        "iiurlwidth": THUMB_WIDTH,
-        "iiextmetadatafilter": "LicenseShortName|Artist|Credit|ImageDescription|ObjectName",
-    }
-    headers = {"User-Agent": USER_AGENT}
-    url = f"{COMMONS_API}?{urlencode(params)}"
-    resp = requests.get(url, headers=headers, timeout=SEARCH_TIMEOUT_S)
-    resp.raise_for_status()
-    data = resp.json()
-    pages = (data.get("query") or {}).get("pages") or {}
-    return _pick_best_page(pages, name=name, imo=imo)
 
 
 def _ext_text(meta: dict, key: str) -> str:
@@ -583,19 +396,15 @@ def lookup_vessel_photo(
     force: bool = False,
 ) -> dict | None:
     """
-    Return photo metadata + local path, or None on miss.
+    Return photo metadata + local path, or None when the ship has no photo.
+    Raises LookupUnavailable when that could not be found out.
 
     Keys: path, thumb_url, page_url, title, license, artist, source, cached
     """
     clean = _normalize_name(name)
-    if not clean and not imo:
-        return None
     pinned = _VESSEL_PINNED.get(clean) if clean else None
-    # Pinned vessels bypass the ambiguous-name skip.
-    if not pinned and clean and not _name_is_searchable(clean, imo=str(imo or "")) and not (
-        imo and str(imo).isdigit() and len(str(imo)) >= 7
-    ):
-        logger.info("[commons] skip ambiguous name %r", clean)
+    good_imo, good_mmsi = valid_imo(imo), valid_mmsi(mmsi)
+    if not (pinned or good_imo or good_mmsi):
         return None
 
     key = _cache_key(clean, imo, mmsi)
@@ -605,62 +414,44 @@ def lookup_vessel_photo(
     with _lock:
         entry = meta.get(key)
         if entry and not force:
-            if now - float(entry.get("ts") or 0) < META_TTL_S:
+            fresh = now - float(entry.get("ts") or 0) < META_TTL_S
+            if fresh and _cache_entry_still_valid(entry, name=clean):
                 if entry.get("miss"):
                     return None
                 path = entry.get("path") or ""
                 if path and os.path.isfile(path):
-                    if _cache_entry_still_valid(entry, name=clean, imo=str(imo or "")):
-                        out = dict(entry)
-                        out["cached"] = True
-                        return out
-                    logger.info(
-                        "[commons] dropping stale/weak cache for %r (%s)",
-                        clean,
-                        entry.get("title") or path,
-                    )
-                # File missing or invalid — fall through to re-fetch
+                    out = dict(entry)
+                    out["cached"] = True
+                    return out
+                # Photo file is gone: fetch it again.
 
     chosen = None
-    used_query = ""
+    matched_by = ""
     if pinned:
-        try:
-            logger.info("[commons] vessel pin %r → %s", clean, pinned)
-            chosen = _fetch_commons_file(pinned)
-            used_query = f"pin:{pinned}"
-        except requests.RequestException as exc:
-            logger.warning("[commons] pin fetch failed: %s", exc)
-            chosen = None
-
-    if not chosen:
-        queries = _search_queries(clean, imo)
-        if not queries and not pinned:
-            logger.info("[commons] skip ambiguous name %r (no safe queries)", clean)
-            return None
-        for query in queries:
-            try:
-                logger.info("[commons] search %r", query)
-                hit = _search_commons(query, name=clean, imo=str(imo or ""))
-            except requests.RequestException as exc:
-                logger.warning("[commons] search failed: %s", exc)
-                continue
-            if hit:
-                chosen = hit
-                used_query = query
-                break
+        chosen = _fetch_commons_file(pinned)
+        matched_by = "pin"
+    if not chosen and (good_imo or good_mmsi):
+        found = _find_photo(good_imo, good_mmsi, clean)
+        if found:
+            chosen, matched_by = found
 
     if not chosen:
         with _lock:
-            meta[key] = {"miss": True, "ts": now, "name": clean, "imo": imo}
+            meta[key] = {
+                "miss": True, "ts": now, "name": clean, "imo": imo,
+                "filter_version": FILTER_VERSION,
+            }
             _save_meta()
-        logger.info("[commons] no photo for %r (imo=%s)", clean, imo or "-")
+        logger.info("[commons] no photo for %r (imo=%s mmsi=%s)", clean, imo or "-", mmsi or "-")
         return None
     info = chosen["info"]
     page = chosen["page"]
     thumb = info.get("thumburl") or info.get("url")
     if not thumb:
         with _lock:
-            meta[key] = {"miss": True, "ts": now, "name": clean}
+            meta[key] = {
+                "miss": True, "ts": now, "name": clean, "filter_version": FILTER_VERSION,
+            }
             _save_meta()
         return None
 
@@ -681,11 +472,10 @@ def lookup_vessel_photo(
 
     try:
         ok = _download_thumb(thumb, dest)
-    except requests.RequestException as exc:
-        logger.warning("[commons] download failed: %s", exc)
-        ok = False
+    except (requests.RequestException, OSError) as exc:
+        raise LookupUnavailable(f"download failed: {exc}") from exc
     if not ok:
-        return None
+        raise LookupUnavailable("download was empty")
 
     result = {
         "miss": False,
@@ -699,7 +489,7 @@ def lookup_vessel_photo(
         "title": title,
         "license": license_name,
         "artist": artist,
-        "query": used_query,
+        "matched_by": matched_by,
         "source": "wikimedia_commons",
         "filter_version": FILTER_VERSION,
         "cached": False,
@@ -708,8 +498,9 @@ def lookup_vessel_photo(
         meta[key] = {k: v for k, v in result.items() if k != "cached"}
         _save_meta()
     logger.info(
-        "[commons] photo for %r → %s (%s)",
+        "[commons] photo for %r by %s → %s (%s)",
         clean,
+        matched_by,
         title[:60],
         license_name,
     )
@@ -747,7 +538,7 @@ def get_cached_vessel_photo(name: str = "", imo: str = "", mmsi: int | str = "")
         entry = meta.get(key)
         if not entry or entry.get("miss"):
             return None
-        if not _cache_entry_still_valid(entry, name=name, imo=str(imo or "")):
+        if not _cache_entry_still_valid(entry, name=name):
             return None
         path = entry.get("path") or ""
         if path and os.path.isfile(path):
