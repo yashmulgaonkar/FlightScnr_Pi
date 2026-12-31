@@ -402,6 +402,8 @@ class RoundTouchDisplay:
         self._vessel_photos: dict[str, dict] = {}
         self._vessel_photo_inflight: set[str] = set()
         self._vessel_photo_miss: set[str] = set()
+        # Lookups that failed (offline, server busy), with when to try again.
+        self._vessel_photo_retry: dict[str, float] = {}
         self._vessel_photo_redraw = False
         self._last_settings_reload = 0.0
         self._off_hours_wake_until = 0.0
@@ -4569,6 +4571,7 @@ class RoundTouchDisplay:
 
     def _maybe_fetch_vessel_photo(self, vessel: dict) -> None:
         from utilities.vessel_photo import (
+            LookupUnavailable,
             fetch_vessel_photo_for,
             get_cached_vessel_photo,
             vessel_photo_cache_key,
@@ -4578,6 +4581,8 @@ class RoundTouchDisplay:
         if not key or key in self._vessel_photos or key in self._vessel_photo_miss:
             return
         if key in self._vessel_photo_inflight:
+            return
+        if time.monotonic() < self._vessel_photo_retry.get(key, 0.0):
             return
 
         cached = get_cached_vessel_photo(
@@ -4608,6 +4613,10 @@ class RoundTouchDisplay:
                 else:
                     self._bound(self._vessel_photo_miss)
                     self._vessel_photo_miss.add(key)
+            except LookupUnavailable as exc:
+                logger.info("[commons] ship photo lookup put off: %s", exc)
+                self._bound(self._vessel_photo_retry)
+                self._vessel_photo_retry[key] = time.monotonic() + 90.0
             finally:
                 self._vessel_photo_inflight.discard(key)
 
