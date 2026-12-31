@@ -236,7 +236,7 @@ def collect_device_info(
     if include_footprint:
         data_path = Path(root)
         footprint: dict[str, Any] = {}
-        for name in ("logs", "maps", "aircraft_photos", "vessel_photos"):
+        for name in ("logs", "maps", "aircraft_photos", "vessel_photos", "crew_photos"):
             size = _dir_size_bytes(data_path / name)
             if size is not None:
                 footprint[name + "_bytes"] = size

@@ -122,6 +122,9 @@ class CrewMember:
     days_in_space: int | None = None
     # Unix time of this flight's launch. Used when the career total is missing.
     launched: int | None = None
+    # Links from the feed, for utilities.crew_photo.
+    image_url: str = ""
+    wiki_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -820,6 +823,8 @@ def parse_crew(payload: object) -> CrewSnapshot:
         flag = person.get("flag_code")
         days = person.get("days_in_space")
         launched = person.get("launched")
+        image = person.get("image")
+        wiki = person.get("url")
         members.append(
             CrewMember(
                 name=name.strip(),
@@ -828,6 +833,8 @@ def parse_crew(payload: object) -> CrewSnapshot:
                 flag_code=flag.strip().lower() if isinstance(flag, str) else "",
                 days_in_space=_optional_int(days),
                 launched=_optional_int(launched),
+                image_url=image.strip() if isinstance(image, str) else "",
+                wiki_url=wiki.strip() if isinstance(wiki, str) else "",
             )
         )
     count = payload.get("number", len(members))
