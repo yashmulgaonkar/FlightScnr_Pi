@@ -880,7 +880,7 @@ class TestDraw(unittest.TestCase):
                 + theme.s(2)
                 + draw.load_font(theme.s(10), bold=True).size("d")[0]
             )
-            budget = right - left - theme.s(24) - theme.s(8) - (days_w + theme.s(8))
+            budget = right - iss_screen._name_left(left) - (days_w + theme.s(8))
             for name in ("Sergey Teteryatnikov", "Jessica Watkins", "Lai Ka-ying"):
                 text, font = iss_screen._fit_name(name, budget)
                 self.assertEqual(text, name, f"{name!r} was shortened at {theme.SIZE}")
@@ -937,6 +937,91 @@ class TestDraw(unittest.TestCase):
 
         for side in (720, 1080):
             self._with_side(side, check)
+
+    def test_tapping_a_person_opens_and_closes_their_card(self):
+        self._ten_crew()
+        iss_screen.toggle_crew()
+        surface = self._surface()
+        max_scroll = iss_screen.draw_iss(surface, now=1_700_000_000.0, scroll_offset=60)
+        plain = pygame.image.tostring(surface, "RGB")
+        row, name = iss_screen._crew_hits[1]
+        self.assertEqual(iss_screen.handle_tap(*row.center), "person")
+        self.assertEqual(iss_screen._card, name)
+        self.assertFalse(iss_screen.crew_scrolls())
+        # The list keeps its place under the card.
+        self.assertEqual(iss_screen.draw_iss(surface, now=1_700_000_000.0), max_scroll)
+        self.assertNotEqual(pygame.image.tostring(surface, "RGB"), plain)
+        self.assertEqual(iss_screen.handle_tap(theme.CENTER_X, theme.CENTER_Y), "card")
+        self.assertTrue(iss_screen.crew_scrolls())
+        iss_screen.draw_iss(surface, now=1_700_000_000.0, scroll_offset=60)
+        self.assertEqual(pygame.image.tostring(surface, "RGB"), plain)
+        # Beside the list, a tap still goes back to the map.
+        self.assertEqual(iss_screen.handle_tap(theme.s(20), theme.CENTER_Y), "toggle")
+
+    def test_card_closes_with_the_list_the_video_and_a_landing(self):
+        self._ten_crew()
+        for leave in (iss_screen.toggle_crew, lambda: iss_screen.set_live(True)):
+            iss_screen.set_live(False)
+            if not iss_screen.show_crew():
+                iss_screen.toggle_crew()
+            iss_screen._card = "Anna Kikina"
+            leave()
+            self.assertIsNone(iss_screen._card)
+        iss_screen.set_live(False)
+        iss_screen.toggle_crew()
+        iss_screen._card = "Someone Landed"
+        iss_screen.draw_iss(self._surface(), now=1_700_000_000.0)
+        self.assertIsNone(iss_screen._card)
+
+    def test_photo_shows_on_the_row_and_the_card(self):
+        from utilities import crew_photo
+
+        def check():
+            iss_screen._reset_for_tests()
+            self._ten_crew()
+            iss_screen.toggle_crew()
+            surface = self._surface()
+            iss_screen.draw_iss(surface, now=1_700_000_000.0)
+            row, name = iss_screen._crew_hits[0]
+            face = (row.left + iss_screen._face_size() // 2, row.centery)
+            self.assertEqual(surface.get_at(face)[:3], (10, 200, 10))
+            iss_screen.handle_tap(*row.center)
+            surface = self._surface()
+            iss_screen.draw_iss(surface, now=1_700_000_000.0)
+            self.assertEqual(surface.get_at((theme.CENTER_X, theme.CENTER_Y))[:3], (10, 200, 10))
+            for kind in ("pin", "astronaut", "live", "radar"):
+                pill = iss_screen._pill_rect(kind)
+                green = [
+                    (x, y) for x in range(pill.left, pill.right, 2)
+                    for y in range(max(0, pill.top), min(theme.SIZE, pill.bottom), 2)
+                    if surface.get_at((x, y))[:3] == (10, 200, 10)
+                ]
+                self.assertEqual(green, [], kind)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a.png")
+            image = pygame.Surface((60, 80))
+            image.fill((10, 200, 10))
+            pygame.image.save(image, path)
+            found = {"path": path, "ts": 1.0, "artist": "中国 Jane", "license": "CC BY 4.0"}
+            with mock.patch.object(crew_photo, "photo", return_value=found):
+                for side in (720, 1080):
+                    self._with_side(side, check)
+
+    def test_credit_never_shows_missing_letters(self):
+        from display.round_touch import draw
+
+        font = draw.load_font(theme.s(10))
+        credit = iss_screen._credit
+        self.assertEqual(credit({"artist": "NASA", "license": "Public domain"}, font), "NASA · Public domain")
+        self.assertEqual(credit({}, font), "Wikimedia Commons")
+        self.assertEqual(credit({"artist": "中国新闻社", "license": "CC BY 4.0"}, font),
+                         "Wikimedia Commons · CC BY 4.0")
+        self.assertEqual(credit({"artist": "CCTV中文"}, font), "CCTV")
+        long = credit({"artist": "Jane " * 40, "license": "CC BY 4.0"}, font, theme.s(100))
+        self.assertTrue(long.endswith("CC BY 4.0"))
+        self.assertLess(font.size(long)[0], theme.s(170))
+        self.assertEqual(credit({"artist": "José Nuñez"}, font), "José Nuñez")
 
     def test_crew_header_counts_people_singular_and_plural(self):
         one = CrewMember("Ada Lovelace", "ISS", flag_code="us", days_in_space=1, launched=0)

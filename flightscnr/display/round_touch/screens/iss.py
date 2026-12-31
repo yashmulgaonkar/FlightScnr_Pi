@@ -13,7 +13,8 @@ A still world map in the same tile style as the tracked-flight route map,
 with the station's ground track (a soft glow under a solid line) and the
 station icon. The HUD is white values on muted labels with one accent colour
 that follows the user's Radar Theme colour (``theme.SWEEP``).
-The astronaut pill, or a tap, swaps the map for the crew list. Tiles arrive
+The astronaut pill, or a tap, swaps the map for the crew list, and a tap on a
+person there opens a card with their photo. Tiles and photos arrive
 in the background; the track and HUD are drawn on every refresh.
 """
 
@@ -27,12 +28,15 @@ import pygame
 
 from display.round_touch import draw, flags, nav, route_map, settings, theme
 from i18n import tr
+from utilities import crew_photo
 from utilities import iss as iss_feed
 from display.round_touch import aa_draw
 
 VALUE_WHITE = (255, 255, 255)
 LABEL_MUTED = (132, 146, 160)
 RULE_DIM = (70, 80, 92)
+RING_GREY = (96, 108, 122)
+PHOTO_EMPTY = (26, 30, 36)
 AGE_AMBER = (247, 220, 84)
 
 
@@ -63,6 +67,12 @@ LIVE_FOOTER_BUTTONS = ("pin", "worldmap", "live", "radar", "audio", "feed", "ast
 
 _pinned = False
 _show_crew = False
+# Name of the person whose photo card covers the crew list.
+_card: str | None = None
+# Where each person was last drawn, for taps.
+_crew_hits: list[tuple[pygame.Rect, str]] = []
+_crew_max_scroll = 0
+_photo_cache: dict[tuple, pygame.Surface | None] = {}
 # NASA's live station video fills the dial instead of the map (utilities.iss_live).
 _show_live = False
 _live_surface: tuple[tuple[int, bool], pygame.Surface] | None = None
@@ -75,6 +85,9 @@ _over_animating = False
 
 def _reset_for_tests() -> None:
     global _pinned, _show_crew, _over_marquee, _over_animating, _show_live, _live_surface, _live_failed
+    close_card()
+    _crew_hits.clear()
+    _photo_cache.clear()
     _pinned = False
     _show_crew = False
     _show_live = False
@@ -133,9 +146,21 @@ def show_crew() -> bool:
 def toggle_crew() -> bool:
     global _show_crew, _show_live
     _show_crew = not _show_crew
+    close_card()
     if _show_crew:
         _show_live = False
     return _show_crew
+
+
+def close_card() -> None:
+    """Close the photo card, back to the crew list."""
+    global _card
+    _card = None
+
+
+def crew_scrolls() -> bool:
+    """True while a drag scrolls the crew list (not under a photo card)."""
+    return _show_crew and _card is None
 
 
 def show_live() -> bool:
@@ -147,6 +172,7 @@ def set_live(on: bool) -> bool:
     global _show_live, _show_crew, _live_surface, _live_failed
     _show_live = bool(on)
     _live_failed = False
+    close_card()
     _close_volume()
     if _show_live:
         _show_crew = False
@@ -1276,6 +1302,66 @@ def _fit_name(name: str, budget: int) -> tuple[str, pygame.font.Font]:
     return draw.fit_text(name, font, max(1, budget)), font
 
 
+def _rounded(image: pygame.Surface, radius: int) -> pygame.Surface:
+    """``image`` with smooth rounded corners; half its size makes a circle."""
+    width, height = image.get_size()
+    big = pygame.Surface((width * 4, height * 4), pygame.SRCALPHA)
+    pygame.draw.rect(big, (255, 255, 255, 255), big.get_rect(), border_radius=radius * 4)
+    out = image.convert_alpha()
+    out.blit(
+        pygame.transform.smoothscale(big, (width, height)), (0, 0),
+        special_flags=pygame.BLEND_RGBA_MULT,
+    )
+    return out
+
+
+def _portrait(name: str, box: tuple[int, int], *, face: bool) -> pygame.Surface | None:
+    """Someone's photo: a round ``face``, or all of it fitted to ``box``."""
+    found = crew_photo.photo(name)
+    if found is None:
+        return None
+    key = (found["path"], found["ts"], box, face)
+    if key in _photo_cache:
+        return _photo_cache[key]
+    try:
+        image = pygame.image.load(found["path"])
+        width, height = image.get_size()
+        if face:
+            # Upright portraits: the face is in the upper part, near the middle.
+            side = max(1, min(width, int(height * 0.6)))
+            top = min(int(width * 0.03), height - side)
+            image = image.subsurface(((width - side) // 2, top, side, side))
+            size, radius = box, box[0] // 2
+        else:
+            fit_w = max(1, min(box[0], width * box[1] // max(1, height)))
+            # Too wide for the box: cut from the bottom, never the head.
+            image = image.subsurface((0, 0, width, max(1, min(height, width * box[1] // fit_w))))
+            size = (fit_w, max(1, min(box[1], image.get_height() * fit_w // width)))
+            radius = theme.s(12)
+        surface = _rounded(pygame.transform.smoothscale(image.convert_alpha(), size), radius)
+    except (pygame.error, OSError, ValueError):
+        surface = None
+    if len(_photo_cache) >= 48:
+        _photo_cache.clear()
+    _photo_cache[key] = surface
+    return surface
+
+
+def _draw_no_photo(surface: pygame.Surface, center: tuple[int, int], size: int) -> None:
+    """The footer's astronaut, for someone whose photo has not arrived."""
+    glyph = nav._silhouette_glyph(nav._ASTRONAUT_PATH, size, VALUE_WHITE)
+    if glyph is not None:
+        surface.blit(glyph, glyph.get_rect(center=center))
+
+
+def _face_size() -> int:
+    return theme.s(35)
+
+
+def _name_left(left: int) -> int:
+    return left + _face_size() + theme.s(11)
+
+
 def _draw_member_row(
     surface: pygame.Surface,
     y: int,
@@ -1284,16 +1370,28 @@ def _draw_member_row(
     right: int,
     now: float,
 ) -> int:
-    """One person: rectangular flag, name, and days in space on the right."""
-    row_h = theme.s(27)
+    """One person: photo with a flag on it, name, and days in space on the right."""
+    row_h = theme.s(40)
+    row = pygame.Rect(left, y, right - left, row_h).clip(surface.get_clip())
+    if row.height <= 0:
+        return y + row_h
+    _crew_hits.append((row, member.name))
     mid = y + row_h // 2
-    flag_h = theme.s(16)
-    flag_w = theme.s(24)
     gap = theme.s(8)
+    size = _face_size()
+    center = (left + size // 2, mid)
+    face = _portrait(member.name, (size, size), face=True)
+    if face is not None:
+        surface.blit(face, face.get_rect(center=center))
+    else:
+        aa_draw.circle(surface, PHOTO_EMPTY, center, size // 2)
+        _draw_no_photo(surface, center, size * 6 // 10)
+    # Studio portraits on black would lose their round edge without it.
+    aa_draw.circle(surface, RING_GREY, center, size // 2, max(1, theme.s(1)))
     if member.flag_code:
-        _paint_flag(
-            surface, member.flag_code, pygame.Rect(left, mid - flag_h // 2, flag_w, flag_h)
-        )
+        flag = pygame.Rect(0, 0, theme.s(17), theme.s(11))
+        flag.bottomright = (left + size + theme.s(4), mid + size // 2)
+        _paint_flag(surface, member.flag_code, flag)
     days = iss_feed.space_days(member, now)
     days_font = draw.load_font(theme.s(15), bold=True)
     unit_font = draw.load_font(theme.s(10), bold=True)
@@ -1305,11 +1403,93 @@ def _draw_member_row(
         x = right - days_w
         surface.blit(number, number.get_rect(midleft=(x, mid)))
         surface.blit(unit, unit.get_rect(midleft=(x + number.get_width() + theme.s(2), mid + theme.s(2))))
-    name_left = left + flag_w + gap
+    name_left = _name_left(left)
     budget = right - name_left - (days_w + gap if days_w else 0)
     text, font = _fit_name(member.name, budget)
     _blit_outlined(surface, font, text, (name_left + font.size(text)[0] // 2, mid), VALUE_WHITE)
     return y + row_h
+
+
+def _has_letter(font: pygame.font.Font, ch: str) -> bool:
+    """False when ``font`` draws ``ch`` as its missing-letter box."""
+
+    def shape(text: str) -> tuple:
+        image = font.render(text, True, VALUE_WHITE)
+        return image.get_size(), pygame.image.tostring(image, "RGBA")
+
+    try:
+        # A private-use code that no text font fills.
+        return shape(ch) != shape("\ue0f7")
+    except (pygame.error, ValueError, UnicodeError):
+        return False
+
+
+def _credit(found: dict, font: pygame.font.Font, name_w: int = 10_000) -> str:
+    """Photographer and license. Letters the font lacks would show as boxes."""
+    artist = "".join(
+        ch for ch in found.get("artist") or "" if ch == " " or _has_letter(font, ch)
+    ).strip(" -–/,;()")
+    parts = [draw.fit_text(artist or "Wikimedia Commons", font, max(1, name_w)), found.get("license") or ""]
+    return " · ".join(part for part in parts if part)
+
+
+def _draw_card(surface: pygame.Surface, member: iss_feed.CrewMember, now: float) -> None:
+    """One person's photo, name, spacecraft, days in space and photo credit."""
+    left, right = _crew_column()
+    room = right - left
+    # The credit line is wide: keep it above the LIVE pill's upper edge.
+    bottom = _crew_viewport()[1] - theme.s(8)
+    lines: list[pygame.Surface] = []
+    flag_w, flag_h = theme.s(26), theme.s(17)
+    name_room = room - (flag_w + theme.s(8) if member.flag_code else 0)
+    for size in (20, 18, 16, 14):
+        font = draw.load_font(theme.s(size), bold=True)
+        if font.size(member.name)[0] <= name_room:
+            break
+    name = font.render(draw.fit_text(member.name, font, name_room), True, VALUE_WHITE)
+    if member.flag_code:
+        line = pygame.Surface(
+            (flag_w + theme.s(8) + name.get_width(), max(flag_h, name.get_height())), pygame.SRCALPHA
+        )
+        _paint_flag(
+            line, member.flag_code,
+            pygame.Rect(0, (line.get_height() - flag_h) // 2, flag_w, flag_h),
+        )
+        line.blit(name, name.get_rect(midright=(line.get_width(), line.get_height() // 2)))
+        name = line
+    lines.append(name)
+    font = draw.load_font(theme.s(14))
+    lines.append(font.render(draw.fit_text(member.craft, font, room), True, _accent()))
+    days = iss_feed.space_days(member, now)
+    if days is not None:
+        font = draw.load_font(theme.s(13))
+        text = tr("iss.crew.card_day" if days == 1 else "iss.crew.card_days", count=days)
+        lines.append(font.render(draw.fit_text(text, font, room), True, VALUE_WHITE))
+    found = crew_photo.photo(member.name)
+    if found is not None:
+        font = draw.load_font(theme.s(10))
+        # A long name is cut, not the license after it.
+        rest = tr("iss.crew.photo_credit", credit=_credit({**found, "artist": "-"}, font))
+        name_w = room - font.size(rest.replace("Wikimedia Commons", ""))[0]
+        credit = _credit(found, font, name_w)
+        text = tr("iss.crew.photo_credit", credit=credit)
+        lines.append(font.render(draw.fit_text(text, font, room), True, LABEL_MUTED))
+    gap = theme.s(2)
+    y = bottom - sum(line.get_height() + gap for line in lines)
+    top = theme.CENTER_Y - int(theme.VISIBLE_RADIUS * 0.88)
+    # The top corners sit where the dial is narrowest.
+    box = (
+        max(1, draw.circle_half_width_at_row(top, theme.s(4)) * 2 - theme.s(4)),
+        max(1, y - theme.s(8) - top),
+    )
+    portrait = _portrait(member.name, box, face=False)
+    if portrait is not None:
+        surface.blit(portrait, portrait.get_rect(midtop=(theme.CENTER_X, top)))
+    else:
+        _draw_no_photo(surface, (theme.CENTER_X, top + box[1] // 2), box[1] // 2)
+    for line in lines:
+        surface.blit(line, line.get_rect(midtop=(theme.CENTER_X, y)))
+        y += line.get_height() + gap
 
 
 def _draw_crew_header(surface: pygame.Surface, y: int, count: int) -> int:
@@ -1366,6 +1546,18 @@ def _fade_edge(surface: pygame.Surface, edge: int, height: int, *, top: bool) ->
 
 def _draw_crew(surface: pygame.Surface, scroll_offset: int, now: float) -> int:
     """Crew grouped by spacecraft. Returns how far the list can still scroll."""
+    global _crew_max_scroll
+    crew = iss_feed.crew_snapshot()
+    if crew is not None:
+        crew_photo.request(crew.members)
+        if _card is not None:
+            for member in crew.members:
+                if member.name == _card:
+                    _draw_card(surface, member, now)
+                    # The list keeps its place under the card.
+                    return _crew_max_scroll
+            close_card()
+    _crew_hits.clear()
     top, bottom = _crew_viewport()
     viewport = max(1, bottom - top)
     left, right = _crew_column()
@@ -1401,6 +1593,7 @@ def _draw_crew(surface: pygame.Surface, scroll_offset: int, now: float) -> int:
     if max_scroll > 0:
         _fade_edge(surface, bottom, theme.s(26), top=False)
         nav.draw_curved_scroll_arc(surface, offset, max_scroll, viewport_h=viewport)
+    _crew_max_scroll = max_scroll
     return max_scroll
 
 
@@ -1564,7 +1757,9 @@ def live_frame_seq() -> int:
 
 
 def handle_tap(x: int, y: int) -> str | None:
-    """Footer action, or ``toggle`` when the tap hits the dial body."""
+    """Footer action, ``person`` or ``card`` when a photo card opened or closed,
+    or ``toggle`` when the tap hits the rest of the dial."""
+    global _card
     action = nav.curved_footer_hit(x, y, footer_buttons())
     if _show_live:
         from display.round_touch import radar_hud
@@ -1584,6 +1779,14 @@ def handle_tap(x: int, y: int) -> str | None:
     if action:
         return action
     if theme.in_visible_circle(x, y):
+        if _show_crew:
+            if _card is not None:
+                close_card()
+                return "card"
+            for row, name in _crew_hits:
+                if row.collidepoint(x, y):
+                    _card = name
+                    return "person"
         if not _show_live:
             return "toggle"
         if _live_surface is not None:

@@ -4676,7 +4676,7 @@ class RoundTouchDisplay:
             and not self._overscroll_v
         ):
             return
-        on_iss_crew = self.screen == SCREEN_ISS and iss_screen.show_crew()
+        on_iss_crew = self.screen == SCREEN_ISS and iss_screen.crew_scrolls()
         if (self.screen != SCREEN_SETTINGS and not on_iss_crew) or self.input.is_dragging():
             # A fresh grab owns the list; the spring restarts from the
             # finger's release state, not a stale velocity.
@@ -4815,7 +4815,7 @@ class RoundTouchDisplay:
         self._safe_draw()
 
     def _handle_scroll_drag(self):
-        if self.screen == SCREEN_ISS and iss_screen.show_crew():
+        if self.screen == SCREEN_ISS and iss_screen.crew_scrolls():
             self._follow_finger_scroll()
             return
         if self.screen == SCREEN_SETTINGS and self._atc_picker:
@@ -6189,6 +6189,11 @@ class RoundTouchDisplay:
                 iss_screen.toggle_feed()
                 self._note_activity()
                 self._safe_draw()
+            elif action in ("person", "card"):
+                # A photo card opened or closed; the list keeps its place.
+                self._scroll_momentum_v = 0.0
+                self._note_activity()
+                self._safe_draw()
             elif action in ("toggle", "astronaut"):
                 iss_screen.toggle_crew()
                 self._scroll.reset()
@@ -6385,8 +6390,10 @@ class RoundTouchDisplay:
         Called every loop pass, so any way of leaving the screen (timeout, swipe,
         Home, an alert) stops the stream and hands the speaker back to ATC.
         """
-        if iss_screen.show_live() and self.screen != SCREEN_ISS:
-            iss_screen.set_live(False)
+        if self.screen != SCREEN_ISS:
+            iss_screen.close_card()
+            if iss_screen.show_live():
+                iss_screen.set_live(False)
         want = iss_screen.show_live()
         try:
             from utilities import atc_audio, iss_live
