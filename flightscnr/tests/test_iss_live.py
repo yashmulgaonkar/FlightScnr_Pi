@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import inspect
-import io
 import os
 import sys
 import tempfile
@@ -248,28 +247,22 @@ class TestArgv(unittest.TestCase):
         self.assertFalse(any(atc_audio._atc_mpv_marker() in a for a in argv))
 
 
-class _FakePipe(io.RawIOBase):
-    """Serves ``frames`` frames, then blocks until closed (or EOF)."""
+def _fake_pipe(frame_bytes, frames, hold=True):
+    """The reading end of a pipe with ``frames`` numbered frames in it.
 
-    def __init__(self, frame_bytes, frames, hold=True):
-        self._data = bytearray()
+    With ``hold`` it then stays open, as for a stream that has paused.
+    """
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(write_fd if not hold else os.dup(write_fd), "wb") as out:
         for i in range(frames):
-            self._data += bytes([i % 256]) * frame_bytes
-        self._hold = hold
-        self._closed = threading.Event()
+            out.write(bytes([i % 256]) * frame_bytes)
+    pipe = os.fdopen(read_fd, "rb", buffering=0)
+    pipe_ends[pipe] = write_fd if hold else None
+    return pipe
 
-    def readable(self):
-        return True
 
-    def readinto(self, b):
-        if self._data:
-            n = min(len(b), len(self._data))
-            b[:n] = self._data[:n]
-            del self._data[:n]
-            return n
-        if self._hold:
-            self._closed.wait(5.0)
-        return 0
+# Writing ends kept open by ``_fake_pipe``.
+pipe_ends: dict = {}
 
 
 class _FakeProc:
@@ -282,8 +275,9 @@ class _FakeProc:
 
     def terminate(self):
         self.returncode = -15
-        if isinstance(self.stdout, _FakePipe):
-            self.stdout._closed.set()
+        end = pipe_ends.pop(self.stdout, None)
+        if end is not None:
+            os.close(end)
 
     def kill(self):
         self.terminate()
@@ -301,8 +295,124 @@ def _wait(cond, timeout=3.0):
     return False
 
 
+class _Clocked:
+    """A decoder fed by hand on a pretend clock."""
+
+    def __init__(self, dims=(4, 4)):
+        self.dims, self.now, self.sent, self.shown = dims, 100.0, 0, []
+        self.d = iss_live._Decoder(mock.Mock(), 480, True, dims)
+
+        def readinto(view):
+            view[:] = bytes([self.sent % 256]) * len(view)
+            self.sent += 1
+            return len(view)
+
+        self.d.proc.stdout.readinto = readinto
+
+    def run(self, seconds, rate=iss_live.FPS):
+        """Frames arrive at ``rate`` and are shown when due."""
+        due = 0.0
+        for _ in range(round(seconds * 200)):
+            due += rate / 200
+            with mock.patch.object(iss_live.time, "monotonic", return_value=self.now):
+                while due >= 1 and self.d.wants_frames():
+                    due -= 1
+                    self.d.read()
+            if self.d.next_frame(self.now) is not None:
+                self.shown.append(self.now)
+            self.now += 0.005
+
+    def gaps(self):
+        return [b - a for a, b in zip(self.shown, self.shown[1:])]
+
+
+class TestReserve(unittest.TestCase):
+    def test_pauses_between_pieces_of_the_stream_do_not_show(self):
+        c = _Clocked()
+        c.run(0.1, rate=iss_live.BURST_S * iss_live.FPS * 10)
+        for _ in range(12):
+            c.run(4.5)
+            c.run(0.5, rate=0)
+            c.run(0.1, rate=90)  # ffmpeg catches up
+        self.assertLess(max(c.gaps()), 0.09)
+        self.assertAlmostEqual(len(c.shown) / (c.now - 100.0), iss_live.FPS, delta=1.0)
+
+    def test_nothing_shows_until_the_reserve_is_filled(self):
+        c = _Clocked()
+        c.run(iss_live.HOLD_S - 0.2)
+        self.assertEqual(c.shown, [])
+        c.run(0.4)
+        self.assertGreater(len(c.shown), 0)
+
+    def test_a_thin_stream_starts_anyway(self):
+        c = _Clocked()
+        c.run(iss_live.FILL_LIMIT_S + 0.6, rate=4)
+        self.assertGreater(len(c.shown), 0)
+
+    def test_running_dry_refills_before_going_on(self):
+        c = _Clocked()
+        c.run(3.0)
+        c.run(3.0, rate=0)
+        before = len(c.shown)
+        c.run(iss_live.REFILL_S - 0.1)
+        self.assertEqual(len(c.shown), before)
+        c.run(3.0)
+        after = c.shown[before:]
+        self.assertGreater(len(after), 30)
+        self.assertLess(max(b - a for a, b in zip(after, after[1:])), 0.09)
+
+    def test_falling_behind_is_made_up(self):
+        c = _Clocked()
+        c.run(0.5, rate=200)
+        full = len(c.d._held)
+        c.run(20.0)
+        self.assertLess(len(c.d._held), full)
+        self.assertLess(max(c.gaps()), 0.09)
+
+    def test_memory_is_bounded(self):
+        for dims in ((708, 708), (1062, 1062)):
+            d = _Clocked(dims).d
+            self.assertLessEqual(d._cap * dims[0] * dims[1] * 3, iss_live.RESERVE_BYTES)
+            # Still well over the half second the stream pauses for.
+            self.assertGreaterEqual(d._hold / iss_live.FPS, 0.9)
+        c = _Clocked()
+        with mock.patch.object(c.d, "next_frame", return_value=None):
+            c.run(20.0)
+        self.assertEqual(len(c.d._held), c.d._cap)
+
+    def test_last_frames_are_shown_when_the_stream_ends(self):
+        c = _Clocked()
+        c.run(0.4)
+        c.d.proc.stdout.readinto = lambda _view: 0
+        c.d.read()
+        self.assertFalse(c.d.finished())
+        c.run(1.0)
+        self.assertEqual(len(c.shown), c.sent)
+        self.assertTrue(c.d.finished())
+
+    def test_old_ffmpeg_is_not_given_an_option_it_lacks(self):
+        self.addCleanup(iss_live._can_burst.cache_clear)
+        for text, want in ((b"-readrate_initial_burst <s>", True), (b"-re", False)):
+            iss_live._can_burst.cache_clear()
+            with mock.patch.object(iss_live.subprocess, "run", return_value=mock.Mock(stdout=text)):
+                argv = iss_live.ffmpeg_argv("url", 708)
+            self.assertEqual("-readrate_initial_burst" in argv, want)
+            self.assertEqual("-re" in argv, not want)
+            self.assertLess(argv.index("-readrate" if want else "-re"), argv.index("-i"))
+        iss_live._can_burst.cache_clear()
+        with mock.patch.object(iss_live.subprocess, "run", side_effect=OSError):
+            self.assertFalse(iss_live._can_burst())
+
+
 class TestLiveSession(unittest.TestCase):
     SIZE = 32
+
+    def setUp(self):
+        # A few frames are enough to start on here.
+        for name, value in (("FILL_LIMIT_S", 0.05), ("HOLD_S", 0.2), ("REFILL_S", 0.1)):
+            patch = mock.patch.object(iss_live, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def _session(self, frames, *, hold=True, resolve=lambda: {480: "url"}, speaker=True):
         w, h = iss_live.frame_dims(self.SIZE, iss_live.fill())
@@ -310,7 +420,7 @@ class TestLiveSession(unittest.TestCase):
 
         def popen(argv, **kw):
             if argv[0] == "ffmpeg":
-                proc = _FakeProc(_FakePipe(w * h * 3, frames, hold=hold))
+                proc = _FakeProc(_fake_pipe(w * h * 3, frames, hold=hold))
             else:
                 proc = _FakeProc()
             spawned.append((argv[0], proc))
@@ -383,6 +493,17 @@ class TestLiveSession(unittest.TestCase):
         self.assertEqual([fill for _u, fill, _p in opened], [True, False])
         self.assertTrue(_wait(lambda: opened[0][2].returncode is not None))
         self.assertIsNone(opened[1][2].returncode)
+
+    def test_the_old_picture_plays_until_the_new_reserve_is_filled(self):
+        self.addCleanup(setattr, iss_live, "_fill", True)
+        s, opened = self._switching_session({480: "url"})
+        with mock.patch.object(iss_live, "FILL_LIMIT_S", 0.6):
+            s.start()
+            self.assertTrue(_wait(lambda: s.latest_frame()[0] >= 2))
+            seq, _frame, old = s.latest_frame()
+            iss_live.toggle_fill()  # the second one sends only two frames
+            self.assertTrue(_wait(lambda: s.latest_frame()[2] != old))
+        self.assertGreaterEqual(s.latest_frame()[0], seq + 6)
 
     def test_slow_video_moves_to_a_lighter_rendition(self):
         s, opened = self._switching_session({360: "low", 480: "mid"})

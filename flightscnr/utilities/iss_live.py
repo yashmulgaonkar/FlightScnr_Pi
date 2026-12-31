@@ -27,6 +27,9 @@ State: ``idle`` -> ``connecting`` -> ``live`` | ``unavailable``.
 
 from __future__ import annotations
 
+import collections
+import fcntl
+import functools
 import itertools
 import json
 import logging
@@ -61,6 +64,13 @@ STATION_TITLE = "international space station"
 HD_TITLE = "high-definition"
 
 FPS = 15
+# The stream comes in pieces of about 5 s, and nothing arrives while the next
+# one downloads. Frames held in reserve keep the picture moving meanwhile.
+BURST_S = 2.0
+HOLD_S = 1.5
+REFILL_S = 0.5
+FILL_LIMIT_S = 3.0
+RESERVE_BYTES = 64_000_000
 # Renditions used, by height. Play starts at START_HEIGHT and moves with how
 # well the Pi and the network keep up (see ``Quality``).
 MIN_HEIGHT, START_HEIGHT, MAX_HEIGHT = 360, 480, 720
@@ -221,6 +231,19 @@ def frame_dims(size: int, fill: bool = False) -> tuple[int, int]:
     return w, max(12, w * 3 // 4) // 2 * 2
 
 
+@functools.lru_cache(maxsize=1)
+def _can_burst() -> bool:
+    """True when this ffmpeg can read ahead at the start. Older ones refuse to run."""
+    try:
+        done = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-h", "full"], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return b"-readrate_initial_burst" in done.stdout
+
+
 def ffmpeg_argv(url: str, size: int, fill: bool = False) -> list[str]:
     w, h = frame_dims(size, fill)
     crop = "ih:ih" if fill else "ih*4/3:ih"
@@ -229,7 +252,10 @@ def ffmpeg_argv(url: str, size: int, fill: bool = False) -> list[str]:
         "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
         # Real-time read: without it ffmpeg races through the playlist's
         # buffered segments (~45 fps), fast-forwarding ahead of mpv's audio.
-        "-re",
+        *(
+            ["-readrate", "1", "-readrate_initial_burst", f"{BURST_S:g}"]
+            if _can_burst() else ["-re"]
+        ),
         "-i", url,
         "-map", "0:v:0", "-an",
         # Drop frames first: scaling all 60 per second of the 720p rendition
@@ -327,25 +353,77 @@ def _readable(pipes: list, timeout: float) -> list:
 
 
 class _Decoder:
-    """One running ffmpeg and the frame being read from it."""
+    """One running ffmpeg, and the frames it has ready to be shown."""
 
     def __init__(self, proc, height: int, fill: bool, dims: tuple[int, int]):
         self.proc = proc
         self.height = height
         self.fill = fill
         self.dims = dims
-        self.buf = bytearray(dims[0] * dims[1] * 3)
+        self.ended = False
+        self._size = dims[0] * dims[1] * 3
+        self._buf = bytearray(self._size)
+        self._got = 0
+        self._held: collections.deque[bytes] = collections.deque()
+        self._cap = max(4, min(int(3 * FPS), RESERVE_BYTES // self._size))
+        self._hold = min(int(HOLD_S * FPS), self._cap - max(1, self._cap // 5))
+        # Frames to collect before showing the next one; 0 while playing.
+        self._need = self._hold
+        self._wait_from: float | None = None
+        self._next_at = 0.0
 
-    def read_frame(self) -> bool:
-        """Read one whole frame into ``buf``. False at the end of the stream."""
-        view = memoryview(self.buf)
-        got = 0
-        while got < len(view):
-            n = self.proc.stdout.readinto(view[got:])
-            if not n:
-                return False
-            got += n
+    def wants_frames(self) -> bool:
+        return not self.ended and len(self._held) < self._cap
+
+    def read(self) -> bool:
+        """Take what has arrived, without waiting. True when that completes a frame."""
+        n = self.proc.stdout.readinto(memoryview(self._buf)[self._got:])
+        if not n:
+            self.ended = True
+            return False
+        self._got += n
+        if self._got < self._size:
+            return False
+        self._got = 0
+        self._held.append(bytes(self._buf))
+        if self._wait_from is None:
+            self._wait_from = time.monotonic()
         return True
+
+    def ready(self, now: float) -> bool:
+        """True once enough is held to play on through a pause in the stream."""
+        if not self._held:
+            return False
+        waited = now - (now if self._wait_from is None else self._wait_from)
+        return len(self._held) >= self._need or self.ended or waited >= FILL_LIMIT_S
+
+    def next_frame(self, now: float) -> bytes | None:
+        """The frame to show now, or None while none is due."""
+        if self._need:
+            if not self.ready(now):
+                return None
+            self._need = 0
+            self._next_at = now
+        if now < self._next_at:
+            return None
+        if not self._held:
+            # Ran dry: collect a few again, rather than stutter frame by frame.
+            self._need = min(self._hold, max(1, int(REFILL_S * FPS)))
+            self._wait_from = None
+            return None
+        frame = self._held.popleft()
+        # Behind the stream after a long pause: catch up gently.
+        ahead = len(self._held) + 1 >= min(self._cap, self._hold + 10)
+        period = (0.9 if ahead else 1.0) / FPS
+        self._next_at = max(self._next_at + period, now)
+        return frame
+
+    def wait(self, now: float) -> float:
+        """Seconds until ``next_frame`` should be asked again."""
+        return 0.1 if self._need else min(0.5, max(0.0, self._next_at - now))
+
+    def finished(self) -> bool:
+        return self.ended and not self._held
 
 
 def _cpu_times() -> tuple[int, int]:
@@ -613,6 +691,11 @@ class LiveSession:
         except OSError as exc:
             logger.warning("[ISS live] ffmpeg start failed: %s", exc)
             return None
+        try:
+            # Whole frames in a few reads instead of 64 KB at a time.
+            fcntl.fcntl(proc.stdout, fcntl.F_SETPIPE_SZ, 1 << 20)
+        except (OSError, TypeError, ValueError, AttributeError):
+            pass
         with self._lock:
             if not self._stop.is_set():
                 self._videos.append(proc)
@@ -629,18 +712,19 @@ class LiveSession:
             target=_kill, args=(decoder.proc,), name="iss-live-close", daemon=True
         ).start()
 
-    def _publish(self, decoder: "_Decoder") -> None:
+    def _publish(self, frame: bytes, dims: tuple[int, int]) -> None:
         with self._lock:
             if self._stop.is_set():
                 return
-            self._latest = (self._latest[0] + 1, bytes(decoder.buf), decoder.dims)
+            self._latest = (self._latest[0] + 1, frame, dims)
             self._state = LIVE
 
     def _play(self, streams: dict[int, str]) -> bool:
         """Run a stream until it ends; True if frames were flowing.
 
+        Frames go into a reserve as they arrive and are shown at a steady rate.
         A change of quality or shape starts a second ffmpeg. The first keeps
-        the picture going until the second has a frame ready.
+        the picture going until the second has its reserve filled.
         """
         quality = Quality(streams)
         current = self._open(streams[quality.height], quality.height, _fill)
@@ -676,35 +760,41 @@ class LiveSession:
                         opened = now
                         if following is None:
                             reopen_at = now + REOPEN_WAIT_S
-                pipes = [d.proc.stdout for d in (current, following) if d is not None]
-                ready = _readable(pipes, 0.5)
+                pipes = [
+                    d.proc.stdout for d in (current, following)
+                    if d is not None and d.wants_frames()
+                ]
+                ready = _readable(pipes, current.wait(now))
                 if following is not None and following.proc.stdout in ready:
-                    if following.read_frame():
-                        if following.height != current.height:
-                            logger.info(
-                                "[ISS live] %dp -> %dp", current.height, following.height
-                            )
-                        self._close(current)
-                        current, following = following, None
-                        heard = time.monotonic()
-                        quality.moved(current.height, heard)
-                        frames += 1
-                        self._publish(current)
-                    else:
-                        quality.failed(following.height, now)
-                        reopen_at = now + REOPEN_WAIT_S
-                        self._close(following)
-                        following = None
-                    continue
-                if current.proc.stdout in ready:
-                    if not current.read_frame():
-                        break
+                    following.read()
+                if current.proc.stdout in ready and current.read():
                     heard = time.monotonic()
                     if not frames:
                         quality.moved(current.height, heard)
                     frames += 1
                     quality.frame()
-                    self._publish(current)
+                now = time.monotonic()
+                if following is not None and following.ended:
+                    quality.failed(following.height, now)
+                    reopen_at = now + REOPEN_WAIT_S
+                    self._close(following)
+                    following = None
+                elif following is not None and following.ready(now):
+                    if following.height != current.height:
+                        logger.info(
+                            "[ISS live] %dp -> %dp", current.height, following.height
+                        )
+                    self._close(current)
+                    current, following = following, None
+                    heard = now
+                    quality.moved(current.height, now)
+                frame = current.next_frame(now)
+                if frame is not None:
+                    self._publish(frame, current.dims)
+                elif current.finished():
+                    break
+                if not current.wants_frames():
+                    heard = now
                 elif now - heard > SILENT_LIMIT_S:
                     logger.info("[ISS live] no picture for %ds", SILENT_LIMIT_S)
                     break
