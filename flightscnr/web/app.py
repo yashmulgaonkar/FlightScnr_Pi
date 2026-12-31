@@ -212,8 +212,11 @@ def favicon():
 def _wifi_portal_active() -> bool:
     try:
         from utilities import wifi_setup
-
-        return wifi_setup.setup_mode_active() or wifi_setup.needs_wifi_setup()
+        return (
+            wifi_setup.setup_mode_active()
+            or wifi_setup.needs_wifi_setup()
+            or wifi_setup.ap_radio_active()
+        )
     except Exception:
         return False
 
