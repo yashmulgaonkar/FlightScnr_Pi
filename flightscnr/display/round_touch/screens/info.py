@@ -88,6 +88,7 @@ DISPLAY_ACTIONS = (
     "renderer",
     "rim_style",
     "units",
+    "temperature_units",
     "range",
     "zoom_buttons",
     "zoom_position",
@@ -243,6 +244,7 @@ LIST_PICKER_KINDS = frozenset(
         "location_source",
         "range",
         "units",
+        "temperature_units",
         "rotate",
         "aircraft_tag",
         "aircraft_tag_id",
@@ -285,6 +287,7 @@ _LIST_PICKER_TITLES = {
     "location_source": "location.mode.title",
     "range": "settings.picker.range",
     "units": "settings.picker.units",
+    "temperature_units": "settings.picker.temperature_units",
     "rotate": "settings.picker.rotate",
     "aircraft_tag": "settings.picker.aircraft_tag",
     "aircraft_tag_id": "settings.picker.aircraft_tag_id",
@@ -587,6 +590,14 @@ def _build_settings_picker_items(kind: str) -> list[dict]:
             settings.UNIT_PRESETS,
             settings.unit_preset(),
             lambda key: settings.UNIT_PRESET_LABELS.get(key, str(key)),
+        )
+    if kind == "temperature_units":
+        import weather_prefs
+
+        return _enum_picker_items(
+            ("metric", "imperial"),
+            weather_prefs.temperature_units(),
+            lambda key: tr(f"settings.temperature_units.{key}"),
         )
     if kind == "rotate":
         current = settings.display_rotation()
@@ -3228,6 +3239,15 @@ def _draw_atc_page(surface, scroll_offset: int, display_focus: int, top: int, bo
     )
 
 
+def _temperature_unit_short() -> str:
+    try:
+        import weather_prefs
+
+        return f"°{weather_prefs.unit_symbol()}"
+    except Exception:
+        return "°F"
+
+
 def _display_row_labels() -> list[str]:
     facing = settings.facing_label()
     selection = catalog_for(settings.display_language())
@@ -3262,6 +3282,7 @@ def _display_row_labels() -> list[str]:
         tr("settings.row.renderer", value=settings.renderer_label()),
         tr("settings.row.rim_targets", value=settings.rim_target_style_label()),
         tr("settings.row.units", value=settings.unit_preset_label()),
+        tr("settings.row.temperature_units", value=_temperature_unit_short()),
         tr("settings.row.radar_range", value=settings.scale_label()),
         tr("settings.row.zoom_buttons"),
         tr("settings.row.zoom_position", value=settings.radar_zoom_position().title()),

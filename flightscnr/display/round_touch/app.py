@@ -2523,6 +2523,8 @@ class RoundTouchDisplay:
             return
         elif action == "units":
             self._open_atc_picker("units")
+        elif action == "temperature_units":
+            self._open_atc_picker("temperature_units")
         elif action == "range":
             self._open_atc_picker("range")
         elif action == "rotate":
@@ -2983,6 +2985,14 @@ class RoundTouchDisplay:
             return
         if kind == "units":
             settings.set_unit_preset(choice)
+            return
+        if kind == "temperature_units":
+            import weather_prefs
+
+            # Same file the portal's Weather card writes (#345). update()
+            # requests a settings reload, whose apply refreshes the weather
+            # once; refreshing here too would fetch it twice.
+            weather_prefs.update(temperature_units_value=str(choice))
             return
         if kind == "rotate":
             try:
