@@ -1134,6 +1134,7 @@
   "iss.live": "ÉLŐ",
   "iss.live_connecting": "Csatlakozás a NASA élő adásához…",
   "iss.live_unavailable": "Az élő videó nem érhető el",
+  "iss.live_time": "Helyi idő az ISS-en: {time}",
   "iss.live_feed.crew": "Az űrállomás belseje",
   "iss.live_feed.hd": "HD külső kamera",
   "iss.label.vel": "SEB.",

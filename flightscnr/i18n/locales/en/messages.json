@@ -1134,6 +1134,7 @@
   "iss.live": "LIVE",
   "iss.live_connecting": "Connecting to NASA live…",
   "iss.live_unavailable": "Live video unavailable",
+  "iss.live_time": "Local ISS time: {time}",
   "iss.live_feed.crew": "Inside the station",
   "iss.live_feed.hd": "HD outside camera",
   "iss.label.vel": "VEL",
