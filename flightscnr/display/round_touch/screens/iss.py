@@ -84,7 +84,7 @@ _over_animating = False
 
 
 def _reset_for_tests() -> None:
-    global _pinned, _show_crew, _over_marquee, _over_animating, _show_live, _live_surface, _live_failed
+    global _pinned, _show_crew, _over_marquee, _over_animating, _show_live, _live_surface, _live_failed, _shadow_cache, _track_cache
     close_card()
     _crew_hits.clear()
     _photo_cache.clear()
@@ -95,6 +95,8 @@ def _reset_for_tests() -> None:
     _live_failed = False
     _over_marquee = None
     _over_animating = False
+    _shadow_cache = None
+    _track_cache = None
     iss_feed.reset_for_tests()
 
 
@@ -549,6 +551,143 @@ def _paint_basemap(chart: pygame.Surface) -> None:
             chart.blit(dim, (0, 0))
     else:
         chart.fill((*route_map._PANEL_BG, 255))
+
+
+# Earth's shadow: night side darkened, with a civil-twilight fade at the
+# terminator. It moves 0.25° a minute, so it is rebuilt once a minute.
+_SHADOW_RGB = (0, 6, 24)
+_SHADOW_ALPHA = 160
+_SHADOW_TWILIGHT_DEG = 6.0
+_SHADOW_REFRESH_S = 60.0
+_SHADOW_GRID_STEP = 4
+_shadow_cache: tuple[tuple, pygame.Surface] | None = None
+# The day/night edge (terminator): a warm thin line with a soft glow.
+_TERMINATOR_RGB = (255, 224, 160)
+_TERMINATOR_ALPHA = 190
+_TERMINATOR_GLOW_ALPHA = 45
+# Ground track where the station is sunlit / in Earth's shadow, as on the
+# usual ISS trackers. Fixed colours: they mean day and night in any theme.
+TRACK_SUNLIT = (255, 206, 84)
+TRACK_SHADOW = (96, 146, 255)
+
+
+def _shadow_alpha(
+    lats: "np.ndarray", lons: "np.ndarray", sun_lat: float, sun_lon: float
+) -> "np.ndarray":
+    """0..255 darkness for each (lat, lon): 0 in daylight, full past twilight."""
+    import numpy as np
+
+    phi = np.radians(lats)[:, None]
+    dlon = np.radians(lons[None, :] - sun_lon)
+    dec = math.radians(sun_lat)
+    sin_elev = np.sin(phi) * math.sin(dec) + np.cos(phi) * math.cos(dec) * np.cos(dlon)
+    elev = np.degrees(np.arcsin(np.clip(sin_elev, -1.0, 1.0)))
+    t = np.clip(-elev / _SHADOW_TWILIGHT_DEG, 0.0, 1.0)
+    t = t * t * (3.0 - 2.0 * t)  # smoothstep: no visible band edges
+    return (t * _SHADOW_ALPHA).astype(np.uint8)
+
+
+def _shadow_surface(size: tuple[int, int], now: float) -> pygame.Surface | None:
+    """Night overlay for the chart, on the chart's mercator framing."""
+    global _shadow_cache
+    width, height = size
+    if width < 2 or height < 2:
+        return None
+    key = (width, height, int(now // _SHADOW_REFRESH_S))
+    if _shadow_cache is not None and _shadow_cache[0] == key:
+        return _shadow_cache[1]
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    sun_lat, sun_lon = iss_feed.subsolar_point(now)
+    min_lat, max_lat, min_lon, max_lon = _world_bounds()
+    # A coarse grid, smoothscaled up: the twilight fade hides the steps.
+    gw = max(2, width // _SHADOW_GRID_STEP)
+    gh = max(2, height // _SHADOW_GRID_STEP)
+    lons = np.linspace(min_lon, max_lon, gw)
+    merc = lambda lat: math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))  # noqa: E731
+    m = np.linspace(merc(max_lat), merc(min_lat), gh)
+    lats = np.degrees(2.0 * np.arctan(np.exp(m)) - math.pi / 2)
+    alpha = _shadow_alpha(lats, lons, sun_lat, sun_lon)
+    grid = pygame.Surface((gw, gh), pygame.SRCALPHA)
+    grid.fill((*_SHADOW_RGB, 0))
+    pygame.surfarray.pixels_alpha(grid)[:, :] = alpha.T
+    overlay = pygame.transform.smoothscale(grid, (width, height))
+    _paint_terminator(overlay, sun_lat, sun_lon)
+    _shadow_cache = (key, overlay)
+    return overlay
+
+
+def _chart_point(lat: float, lon: float, width: int, height: int) -> tuple[int, int]:
+    """:func:`map_pixel` for a chart surface of ``width`` x ``height`` at (0, 0)."""
+    min_lat, max_lat, min_lon, max_lon = _world_bounds()
+    return route_map._mercator_to_panel(
+        float(lat), float(lon),
+        min_lat=min_lat, max_lat=max_lat, min_lon=min_lon, max_lon=max_lon,
+        left=0, top=0, width=width, height=height,
+    )
+
+
+def terminator_points(sun_lat: float, sun_lon: float, samples: int = 360) -> list[tuple[float, float]]:
+    """The day/night edge: the great circle 90° from the subsolar point."""
+    lat_r, lon_r = math.radians(sun_lat), math.radians(sun_lon)
+    sun = (
+        math.cos(lat_r) * math.cos(lon_r),
+        math.cos(lat_r) * math.sin(lon_r),
+        math.sin(lat_r),
+    )
+    # u: the edge's point on the equator (east of the Sun); v = sun x u.
+    u = (-math.sin(lon_r), math.cos(lon_r), 0.0)
+    v = (
+        sun[1] * u[2] - sun[2] * u[1],
+        sun[2] * u[0] - sun[0] * u[2],
+        sun[0] * u[1] - sun[1] * u[0],
+    )
+    points: list[tuple[float, float]] = []
+    for i in range(samples + 1):
+        t = 2.0 * math.pi * i / samples
+        c, sn = math.cos(t), math.sin(t)
+        x = c * u[0] + sn * v[0]
+        y = c * u[1] + sn * v[1]
+        z = c * u[2] + sn * v[2]
+        points.append((
+            math.degrees(math.asin(max(-1.0, min(1.0, z)))),
+            math.degrees(math.atan2(y, x)),
+        ))
+    return points
+
+
+def _paint_terminator(overlay: pygame.Surface, sun_lat: float, sun_lon: float) -> None:
+    """Highlight the sunlight/shadow edge on the (cached) shadow overlay."""
+    width, height = overlay.get_size()
+    ss = _TRACK_SS
+    segments = [
+        [
+            (x * ss, y * ss)
+            for x, y in (_chart_point_f(lat, lon, width, height) for lat, lon in part)
+        ]
+        for part in _split_antimeridian(terminator_points(sun_lat, sun_lon, samples=144))
+    ]
+    core_w = max(1, theme.s(1)) * ss
+    # Supersampled like the track. One colour, so a layer filled with that
+    # colour at alpha 0 smoothscales cleanly without premultiplying.
+    big = pygame.Surface((width * ss, height * ss), pygame.SRCALPHA)
+    big.fill((*_TERMINATOR_RGB, 0))
+    for stroke_w, alpha in (
+        (core_w * 6, _TERMINATOR_GLOW_ALPHA // 2),
+        (core_w * 3, _TERMINATOR_GLOW_ALPHA),
+        (core_w, _TERMINATOR_ALPHA),
+    ):
+        for points in segments:
+            _stroke_big(big, (*_TERMINATOR_RGB, alpha), points, stroke_w)
+    overlay.blit(pygame.transform.smoothscale(big, (width, height)), (0, 0))
+
+
+def _paint_shadow(chart: pygame.Surface, now: float) -> None:
+    overlay = _shadow_surface(chart.get_size(), now)
+    if overlay is not None:
+        chart.blit(overlay, (0, 0))
 
 
 def _clip_rounded(chart: pygame.Surface) -> None:
@@ -1017,48 +1156,169 @@ def _draw_tracker_hud(surface: pygame.Surface, fix: iss_feed.ISSFix, now: float)
 
 
 def _draw_track_glow(
-    chart: pygame.Surface,
-    segments: list[list[tuple[int, int]]],
-    color: tuple[int, int, int],
+    big: pygame.Surface,
+    runs: list[tuple[list[list[tuple[float, float]]], tuple[int, int, int]]],
     line_w: int,
 ) -> None:
-    """Soft halo under the flown track: two wide translucent strokes."""
-    if not any(len(points) >= 2 for points in segments):
-        return
-    glow = pygame.Surface(chart.get_size(), pygame.SRCALPHA)
+    """Soft halo under the flown track: two wide translucent strokes.
+
+    Drawn on the supersampled track layer (``line_w`` in its pixels), so
+    plain pygame strokes come out smooth once it is scaled down.
+    ``runs`` pairs segments with their colour; all share one glow layer.
+    """
+    # Drawn first onto the empty layer, in premultiplied colour (see
+    # _track_layer), so overwriting is exactly the blend we want.
     for width, alpha in ((line_w * 6, 26), (line_w * 3, 48)):
-        for points in segments:
-            if len(points) < 2:
-                continue
-            aa_draw.lines(glow, (*color, alpha), False, points, width)
-            # Thick polylines leave notches at the joints; round them off.
-            for point in points:
-                aa_draw.circle(glow, (*color, alpha), point, width // 2)
-    chart.blit(glow, (0, 0))
+        for segments, color in runs:
+            for points in segments:
+                _stroke_big(big, _premul(color, alpha), points, width)
+
+
+def _premul(rgb: tuple[int, int, int], alpha: int) -> tuple[int, int, int, int]:
+    return (rgb[0] * alpha // 255, rgb[1] * alpha // 255, rgb[2] * alpha // 255, alpha)
+
+
+def _stroke_big(
+    big: pygame.Surface, rgba: tuple, points: list[tuple[float, float]], width: int
+) -> None:
+    """Round-jointed polyline for a supersampled layer (pygame overwrite)."""
+    if len(points) < 2:
+        return
+    pygame.draw.lines(big, rgba, False, points, max(1, int(width)))
+    # Thick polylines leave notches at the joints; round them off.
+    r = max(1, int(width)) / 2.0
+    for point in points:
+        pygame.draw.circle(big, rgba, point, r)
+
+
+def _dashes_big(
+    big: pygame.Surface, rgba: tuple, points: list[tuple[float, float]],
+    width: int, dash: float, gap: float,
+) -> None:
+    """Dashed polyline: each dash is one continuous stroke along the curve.
+
+    Dashes built from per-sample pieces (route_map) came out blocky: the
+    track samples sit 2 to 4 px apart, shorter than a dash.
+    """
+    on, left = True, dash
+    current: list[tuple[float, float]] = [points[0]] if points else []
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        length = math.hypot(x1 - x0, y1 - y0)
+        done = 0.0
+        while length - done > 1e-6:
+            step = min(left, length - done)
+            done += step
+            left -= step
+            frac = done / length
+            point = (x0 + (x1 - x0) * frac, y0 + (y1 - y0) * frac)
+            if on:
+                current.append(point)
+            if left <= 1e-6:
+                if on:
+                    _stroke_big(big, rgba, current, width)
+                on = not on
+                left = dash if on else gap
+                current = [point]
+    if on and len(current) >= 2:
+        _stroke_big(big, rgba, current, width)
+
+
+def light_runs(
+    samples: list[tuple[float, float, bool]],
+) -> list[tuple[bool, list[tuple[float, float]]]]:
+    """Split a track into sunlit / shadow runs that share their boundary sample."""
+    runs: list[tuple[bool, list[tuple[float, float]]]] = []
+    for lat, lon, lit in samples:
+        point = (lat, lon)
+        if runs and runs[-1][0] == lit:
+            runs[-1][1].append(point)
+            continue
+        start = [runs[-1][1][-1]] if runs else []
+        runs.append((lit, start + [point]))
+    return [(lit, pts) for lit, pts in runs if len(pts) >= 2]
+
+
+# The track layer is drawn at 3x and smoothscaled: aa_draw's overwrite-style
+# edges stair-stepped on the translucent chart, and dashes came out blocky.
+_TRACK_SS = 3
+_track_cache: tuple[tuple, pygame.Surface | None] | None = None
+
+
+def _chart_point_f(lat: float, lon: float, width: int, height: int) -> tuple[float, float]:
+    """Unrounded :func:`_chart_point`; ``+180`` stays on the right edge."""
+    longitude = float(lon)
+    folded = iss_feed.wrap_lon(longitude)
+    if abs(folded + 180.0) < 1e-6 and longitude > 0.0:
+        folded = 180.0
+    min_lat, max_lat, min_lon, max_lon = _world_bounds()
+    z = 6
+    x0, y0 = route_map._mercator_xy(max_lat, min_lon, z)
+    x1, y1 = route_map._mercator_xy(min_lat, max_lon, z)
+    px, py = route_map._mercator_xy(float(lat), folded, z)
+    return (
+        (px - x0) / max(x1 - x0, 1e-6) * (width - 1),
+        (py - y0) / max(y1 - y0, 1e-6) * (height - 1),
+    )
+
+
+def _track_layer(size: tuple[int, int], now: float) -> pygame.Surface | None:
+    """Premultiplied track overlay for the chart, rebuilt once a second."""
+    global _track_cache
+    width, height = size
+    line_w = max(2, theme.s(2))
+    # New elements (a refresh, or a test's injected fix) redraw at once.
+    key = (width, height, line_w, int(now), id(iss_feed._usable_elements(now)))
+    if _track_cache is not None and _track_cache[0] == key:
+        return _track_cache[1]
+    layer = None
+    track = iss_feed.ground_track_lit(now)
+    if track is not None and width > 1 and height > 1:
+        past, future = track
+        ss = _TRACK_SS
+        big = pygame.Surface((width * ss, height * ss), pygame.SRCALPHA)
+
+        def project(points: list[tuple[float, float]]) -> list[list[tuple[float, float]]]:
+            out = []
+            for part in _split_antimeridian(points):
+                out.append([
+                    (x * ss, y * ss)
+                    for x, y in (_chart_point_f(lat, lon, width, height) for lat, lon in part)
+                ])
+            return out
+
+        def colour(lit: bool) -> tuple[int, int, int]:
+            return TRACK_SUNLIT if lit else TRACK_SHADOW
+
+        # _trail_behind keeps a tail of the past samples; keep their flags.
+        trail = _trail_behind([(lat, lon) for lat, lon, _lit in past])
+        flown = [
+            (project(points), colour(lit))
+            for lit, points in light_runs(past[len(past) - len(trail):])
+        ]
+        _draw_track_glow(big, flown, line_w * ss)
+        for segments, rgb in flown:
+            for points in segments:
+                _stroke_big(big, (*rgb, 255), points, line_w * ss)
+        for lit, points in light_runs(future):
+            for segment in project(points):
+                _dashes_big(big, _premul(colour(lit), 200), segment, line_w * ss, 6 * ss, 4 * ss)
+        # Every stroke overwrites in premultiplied colour, so the layer is
+        # premultiplied already: smoothscale averages it correctly (straight
+        # alpha would darken the edges) and it is blitted premultiplied.
+        layer = pygame.transform.smoothscale(big, (width, height))
+    _track_cache = (key, layer)
+    return layer
 
 
 def _draw_map(surface: pygame.Surface, now: float) -> None:
     rect = map_rect()
     chart = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
     _paint_basemap(chart)
+    _paint_shadow(chart, now)
     fix = iss_feed.snapshot(now)
-    track = iss_feed.ground_track(now)
-    if track is not None:
-        past, future = track
-        line_w = max(2, theme.s(2))
-        accent = _accent()
-
-        def local(segment: list[tuple[int, int]]) -> list[tuple[int, int]]:
-            return [(x - rect.left, y - rect.top) for x, y in segment]
-
-        flown = [local(seg) for seg in _track_segments(_trail_behind(past))]
-        _draw_track_glow(chart, flown, accent, line_w)
-        for points in flown:
-            aa_draw.lines(chart, accent, False, points, line_w)
-        for segment in _track_segments(future):
-            route_map._draw_dashed_polyline(
-                chart, local(segment), (*accent, 200), width=line_w
-            )
+    layer = _track_layer(chart.get_size(), now)
+    if layer is not None:
+        chart.blit(layer, (0, 0), special_flags=pygame.BLEND_PREMULTIPLIED)
     _clip_rounded(chart)
     surface.blit(chart, rect.topleft)
     _draw_chart_border(surface, rect)

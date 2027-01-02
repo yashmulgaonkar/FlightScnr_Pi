@@ -332,6 +332,15 @@ def _sun_position(moment: float) -> tuple[float, float, float]:
     return x * cos_t + y * sin_t, y * cos_t - x * sin_t, z
 
 
+def subsolar_point(moment: float | None = None) -> tuple[float, float]:
+    """``(lat, lon)`` in degrees where the Sun is straight overhead."""
+    x, y, z = _sun_position(time.time() if moment is None else float(moment))
+    return (
+        math.degrees(math.atan2(z, math.hypot(x, y))),
+        math.degrees(math.atan2(y, x)),
+    )
+
+
 def _in_sunlight(
     position: tuple[float, float, float], sun: tuple[float, float, float]
 ) -> bool:
@@ -674,18 +683,30 @@ def ground_track(
     Both lists include the current position, so a solid past line and a
     dashed future line meet at the marker.
     """
+    track = ground_track_lit(now, steps=steps)
+    if track is None:
+        return None
+    past, future = track
+    return [(lat, lon) for lat, lon, _lit in past], [(lat, lon) for lat, lon, _lit in future]
+
+
+def ground_track_lit(
+    now: float | None = None, *, steps: int = 160
+) -> tuple[list[tuple[float, float, bool]], list[tuple[float, float, bool]]] | None:
+    """:func:`ground_track` with a third field: True while the station is sunlit."""
     moment = time.time() if now is None else float(now)
     elements = _usable_elements(moment)
     if elements is None:
         return None
     period = 2.0 * math.pi / elements.satrec.no_kozai * 60.0
-    points: list[tuple[float, float]] = []
+    points: list[tuple[float, float, bool]] = []
     for index in range(-steps, steps + 1):
-        state = _ecef_state(elements, moment + period * index / steps)
+        at = moment + period * index / steps
+        state = _ecef_state(elements, at)
         if state is None:
             return None
         lat, lon, _height = _geodetic(state[0])
-        points.append((lat, lon))
+        points.append((lat, lon, _in_sunlight(state[0], _sun_position(at))))
     return points[: steps + 1], points[steps:]
 
 
