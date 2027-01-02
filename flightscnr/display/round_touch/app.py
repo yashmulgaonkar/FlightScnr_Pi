@@ -49,6 +49,7 @@ from display.round_touch import (
     power_menu,
     radar_hud,
     newyear_overlay,
+    personal_overlay,
     rainviewer_overlay,
     rotation,
     route_map,
@@ -5901,6 +5902,11 @@ class RoundTouchDisplay:
                             radar.invalidate_frame_layer()
                             self._note_activity()
                             self._safe_draw()
+                        elif personal_overlay.handle_tap(tap[0], tap[1]):
+                            # A personal day's banner: play its show again.
+                            radar.invalidate_frame_layer()
+                            self._note_activity()
+                            self._safe_draw()
                         elif (
                             zoom_action := zoom_buttons.hit_button(tap[0], tap[1])
                         ) is not None:
@@ -6714,7 +6720,7 @@ class RoundTouchDisplay:
             return
         if not settings.auto_idle_clock_enabled():
             return
-        if newyear_overlay.active():
+        if newyear_overlay.active() or personal_overlay.active():
             return  # the countdown and fireworks keep the radar up
         if time.time() < self._boot_until:
             return
@@ -7112,6 +7118,33 @@ class RoundTouchDisplay:
             self._return_to_radar()
         radar.invalidate_frame_layer()
 
+    def _maybe_show_personal_day(self) -> None:
+        """Show the radar for a personal day's show: a preview or replay at
+        once, the scheduled show once a day from the clocks and boards only,
+        never in off hours."""
+        from display.round_touch import off_hours
+
+        try:
+            preview = personal_overlay.poll_preview()
+            scheduled = not preview and personal_overlay.wants_radar()
+        except Exception:
+            logger.exception("Personal day overlay check failed")
+            return
+        if not (preview or scheduled):
+            return
+        if scheduled:
+            passive = (
+                SCREEN_CLOCK, SCREEN_ANALOG_CLOCK, SCREEN_ANALOG_NIGHT,
+                SCREEN_FLIEGER_CLOCK, SCREEN_MOON, SCREEN_FLIP_BOARD, SCREEN_ISS,
+            )
+            if self.screen not in passive or off_hours.in_off_hours():
+                return
+        self._auto_idle_clock = False
+        self._note_activity()
+        if self.screen != SCREEN_RADAR:
+            self._return_to_radar()
+        radar.invalidate_frame_layer()
+
     def _maybe_reload_location(self):
         if self.screen == SCREEN_WIFI_SETUP or self._radar_modal_active():
             return
@@ -7427,6 +7460,11 @@ class RoundTouchDisplay:
         if santa_overlay.handle_tap(x, y, alt_x, alt_y):
             # Santa (sleigh, rim pointer or banner) opens his card; a tap on
             # the card closes it. Checked before aircraft: kids tap Santa.
+            radar.invalidate_frame_layer()
+            self._note_activity()
+            return True
+        if personal_overlay.handle_tap(x, y):
+            # A personal day's banner replays the day's show.
             radar.invalidate_frame_layer()
             self._note_activity()
             return True
@@ -7973,10 +8011,12 @@ class RoundTouchDisplay:
                         self._maybe_reload_location()
                         self._maybe_start_santa_preview()
                         self._maybe_show_new_year()
+                        self._maybe_show_personal_day()
                         self._maybe_santa_joke()
                         santa_overlay.poll_sounds()
                         newyear_overlay.poll_melody(showing=self.screen == SCREEN_RADAR)
                         newyear_overlay.poll_show_sound()
+                        personal_overlay.poll_show_sound()
                     self._loop_stage("loop_location", _lt)
                     last_location_check = now
 

@@ -32,7 +32,7 @@ from display.round_touch import (
     wildfire_overlay,
     earthquake_overlay,
 )
-from display.round_touch import airspace_overlay, cyclone_overlay, newyear_overlay, santa_overlay, tfr_overlay
+from display.round_touch import airspace_overlay, cyclone_overlay, newyear_overlay, personal_overlay, santa_overlay, tfr_overlay
 from display.round_touch import alert_prefs, frame_debug, gpu
 from display.round_touch import radar_classic
 from display.round_touch import vessel_declutter
@@ -2009,6 +2009,7 @@ def live_icon_frame(now: float | None = None) -> list:
             earthquake_overlay.live_items()
             + santa_overlay.live_items()
             + newyear_overlay.live_items()
+            + personal_overlay.live_items()
         )
     from display.round_touch import position_smooth
 
@@ -2236,6 +2237,7 @@ def live_icon_frame(now: float | None = None) -> list:
         + out
         + santa_overlay.live_items()
         + newyear_overlay.live_items()
+        + personal_overlay.live_items()
     )
 
 

@@ -1805,6 +1805,10 @@ def radar_json():
             "new_year_fireworks": settings.new_year_fireworks(),
             "new_year_beam": settings.new_year_beam(),
             "new_year_melody": settings.new_year_melody(),
+            "personal_days": settings.personal_days(),
+            "personal_days_enabled": settings.personal_days_enabled(),
+            "personal_days_show_time": settings.personal_days_show_time(),
+            "personal_days_sounds": settings.personal_days_sounds(),
             "show_restricted_airspace": settings.show_restricted_airspace(),
             "show_tfrs": settings.show_tfrs(),
             "show_airport_centerlines": settings.show_airport_centerlines(),
@@ -2093,6 +2097,19 @@ def radar_save():
     for new_year_flag in settings.NEW_YEAR_FLAGS:
         if new_year_flag in data:
             settings.set_new_year_flag(new_year_flag, bool(data.get(new_year_flag)))
+    if "personal_days" in data:
+        try:
+            settings.set_personal_days(data.get("personal_days"))
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": f"{exc}."}), 400
+    if "personal_days_show_time" in data:
+        try:
+            settings.set_personal_days_show_time(data.get("personal_days_show_time"))
+        except ValueError:
+            return jsonify({"ok": False, "message": "Show time must be HH:MM."}), 400
+    for personal_flag in settings.PERSONAL_DAYS_FLAGS:
+        if personal_flag in data:
+            settings.set_personal_days_flag(personal_flag, bool(data.get(personal_flag)))
     for santa_sound in settings.SANTA_SOUNDS:
         if f"santa_{santa_sound}_volume" in data:
             try:
@@ -2208,7 +2225,11 @@ def radar_save():
             data.get("live_tracking_max_radius_km")
         )
     settings.request_reload()
-    return jsonify({"ok": True, "message": "Radar settings saved."})
+    reply = {"ok": True, "message": "Radar settings saved."}
+    if "personal_days" in data:
+        # Cleaned list (bad dates dropped), so the portal shows what was kept.
+        reply["personal_days"] = settings.personal_days()
+    return jsonify(reply)
 
 
 @app.get("/off-hours/json")
@@ -2340,6 +2361,25 @@ def santa_preview():
         return jsonify({"ok": False, "message": f"Could not start the preview: {exc}"}), 500
     seconds = santa_overlay.preview_length_s(speed) + santa_overlay.PREVIEW_PROOF_S
     return jsonify({"ok": True, "seconds": int(round(seconds))})
+
+
+@app.post("/personal-days/preview")
+def personal_days_preview():
+    """Play today's personal-day show now (start) or end it (stop)."""
+    from display.round_touch import personal_overlay
+
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("mode") or "start")
+    if mode == "stop":
+        personal_overlay.clear_preview_request()
+        return jsonify({"ok": True, "seconds": 0})
+    if mode != "start":
+        return jsonify({"ok": False, "message": "mode must be start or stop"}), 400
+    try:
+        personal_overlay.write_preview_request()
+    except OSError as exc:
+        return jsonify({"ok": False, "message": f"Could not start the preview: {exc}"}), 500
+    return jsonify({"ok": True, "seconds": personal_overlay.SHOW_S})
 
 
 @app.post("/new-year/preview")

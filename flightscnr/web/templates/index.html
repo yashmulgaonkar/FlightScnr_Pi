@@ -204,6 +204,10 @@
         .santa-icon-opt:has(input:focus-visible){outline:2px solid #fff;outline-offset:2px;}
         .santa-card>summary .ico{background:#2a1212;border-color:#8a2a2a;font-size:1.05rem}
         .newyear-card>summary .ico{background:#241c08;border-color:#8a6a1a;font-size:1.05rem}
+        .personal-days-list{display:flex;flex-direction:column;gap:.45rem;margin:.35rem 0 .5rem}
+        .personal-row{display:grid;grid-template-columns:1fr 1fr 4.2rem;gap:.35rem;align-items:center;padding:.45rem;border:1px solid var(--fline);border-radius:.6rem}
+        .personal-row .wide{grid-column:1 / -1}
+        .personal-row input,.personal-row select{min-width:0;margin:0}
         .seasonal-card>summary .ico{background:#1c1a2a;border-color:#5a4f8a;font-size:1.05rem}
         .irreversible-card .body{padding-top:.75rem;border-top-color:#5a2020}
         .irreversible-row{display:flex;gap:.75rem;align-items:center;
@@ -601,7 +605,7 @@
     </details>
 
     <details class="card seasonal-card" id="seasonal-card">
-        <summary><span class="ico">&#10024;</span><span data-i18n="portal.section.seasonal.title">Seasonal</span><span class="sum" data-i18n="portal.section.seasonal.summary">Santa Tracker, New Year's Eve</span><span class="chev">&#9656;</span></summary>
+        <summary><span class="ico">&#10024;</span><span data-i18n="portal.section.seasonal.title">Seasonal</span><span class="sum" data-i18n="portal.section.seasonal.summary">Santa Tracker, New Year's Eve, personal days</span><span class="chev">&#9656;</span></summary>
         <div class="body">
             <details class="card santa-card" id="santa-card" style="margin:0 0 .75rem;border-color:var(--fline)">
                 <summary><span class="ico">&#127877;</span><span data-i18n="portal.section.santa.title">Santa Tracker</span><span class="sum" data-i18n="portal.section.santa.summary">Christmas Eve, Dec 24-25</span><span class="chev">&#9656;</span></summary>
@@ -701,6 +705,35 @@
                     <button class="btn btn-sm" id="btn-newyear-stop" type="button" data-i18n="portal.radar.newyear.preview.stop">Stop preview</button>
                     <p class="hint" data-i18n="portal.radar.newyear.preview.hint">Plays New Year's Eve now exactly as it happens on the night: the one-minute countdown with the melody, then the one-minute fireworks show, with the gold and silver beam. It plays even when the options above are off, but the sounds follow the New Year sounds switch. The display switches to the radar.</p>
                     <div id="newyear-preview-status" class="status"></div>
+                </div>
+            </details>
+            <details class="card personal-card" id="personal-card" style="margin:0;border-color:var(--fline)">
+                <summary><span class="ico">&#127881;</span><span data-i18n="portal.section.personal.title">Personal days</span><span class="sum" data-i18n="portal.section.personal.summary">Birthdays, anniversaries, your own days</span><span class="chev">&#9656;</span></summary>
+                <div class="body">
+                    <div class="chk">
+                        <label for="personal_days_enabled" data-i18n="portal.radar.personal.enabled.label">Celebrate personal days</label>
+                        <span class="switch"><input id="personal_days_enabled" type="checkbox" checked><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.personal.enabled.hint">On each day in the list the radar shows a banner all day, such as “Happy birthday, Emma!”. At the show time, confetti and fireworks play once for a minute, and tapping the banner plays them again. The display switches to the radar for the show unless it is in off hours. The list stays on this device; nothing is sent anywhere.</p>
+                    <label data-i18n="portal.radar.personal.list.label">Days</label>
+                    <div id="personal_days_list" class="personal-days-list"></div>
+                    <button class="btn btn-sm" id="btn-personal-add" type="button" data-i18n="portal.radar.personal.add">Add a day</button>
+                    <p class="hint" data-i18n="portal.radar.personal.list.hint">Birthday or anniversary: the name, e.g. “Emma” or “Mum &amp; Dad”. Add the year to show the age or the years. Custom: the whole banner, e.g. “Welcome home, Dad!”; with a year it shows that year only. Feb 29 days show on Feb 28 in other years. Up to 20 days.</p>
+                    <label for="personal_days_show_time" data-i18n="portal.radar.personal.show_time.label">Show time</label>
+                    <input type="time" id="personal_days_show_time" value="08:00">
+                    <p class="hint" data-i18n="portal.radar.personal.show_time.hint">When the confetti and fireworks play on the day.</p>
+                    <div class="chk">
+                        <label for="personal_days_sounds" data-i18n="portal.radar.personal.sounds.label">Fireworks sounds</label>
+                        <span class="switch"><input id="personal_days_sounds" type="checkbox" checked><span class="track"></span></span>
+                    </div>
+                    <p class="hint" data-i18n="portal.radar.personal.sounds.hint">The New Year fireworks bangs play through the show. Needs a speaker and follows the master sound switch; the scheduled show stays quiet in off hours.</p>
+                    <button class="btn btn-primary" id="btn-personal" style="margin-top:.7rem" type="button" data-i18n="portal.radar.personal.save">Save personal days</button>
+                    <div id="personal-status" class="status"></div>
+                    <label data-i18n="portal.radar.personal.preview.title">Try it now</label>
+                    <button class="btn btn-sm" id="btn-personal-preview" type="button" data-i18n="portal.radar.personal.preview.start">Preview the show (1 min)</button>
+                    <button class="btn btn-sm" id="btn-personal-stop" type="button" data-i18n="portal.radar.personal.preview.stop">Stop preview</button>
+                    <p class="hint" data-i18n="portal.radar.personal.preview.hint">Plays the show now with today's banner, or the first day in the list. It plays even when personal days are off. The display switches to the radar.</p>
+                    <div id="personal-preview-status" class="status"></div>
                 </div>
             </details>
         </div>
@@ -2276,6 +2309,11 @@ async function loadAll() {
         ["new_year_fireworks", "new_year_beam", "new_year_melody"].forEach((k) => {
             if ($(k)) $(k).checked = r[k] !== false;
         });
+        ["personal_days_enabled", "personal_days_sounds"].forEach((k) => {
+            if ($(k)) $(k).checked = r[k] !== false;
+        });
+        if ($("personal_days_show_time")) $("personal_days_show_time").value = r.personal_days_show_time || "08:00";
+        renderPersonalDays(Array.isArray(r.personal_days) ? r.personal_days : []);
         ["bells", "hohoho"].forEach((snd) => {
             const el = $(`santa_${snd}_volume`);
             if (!el) return;
@@ -4651,6 +4689,123 @@ async function newYearPreview(mode) {
 }
 if ($("btn-newyear-preview")) $("btn-newyear-preview").addEventListener("click", () => newYearPreview("start"));
 if ($("btn-newyear-stop")) $("btn-newyear-stop").addEventListener("click", () => newYearPreview("stop"));
+
+// Personal days: one row per day (type, month, day, optional year, text).
+function personalMonthNames() {
+    const lang = document.documentElement.lang || "en";
+    let fmt;
+    try { fmt = new Intl.DateTimeFormat(lang, { month: "long" }); } catch (_) { fmt = new Intl.DateTimeFormat("en", { month: "long" }); }
+    return Array.from({ length: 12 }, (_, i) => fmt.format(new Date(2000, i, 1)));
+}
+function personalTextPlaceholder(kind) {
+    return kind === "custom"
+        ? i18nText("portal.radar.personal.text.custom", "Banner text")
+        : i18nText("portal.radar.personal.text.name", "Name");
+}
+function addPersonalRow(entry = {}) {
+    const list = $("personal_days_list");
+    if (!list || list.children.length >= 20) return;
+    const row = document.createElement("div");
+    row.className = "personal-row";
+    const kind = document.createElement("select");
+    kind.className = "pd-kind";
+    [["birthday", "Birthday"], ["anniversary", "Anniversary"], ["custom", "Custom"]].forEach(([id, fallback]) => {
+        const opt = document.createElement("option");
+        opt.value = id;
+        opt.textContent = i18nText(`portal.radar.personal.kind.${id}`, fallback);
+        kind.appendChild(opt);
+    });
+    kind.value = entry.kind || "birthday";
+    const month = document.createElement("select");
+    month.className = "pd-month";
+    personalMonthNames().forEach((name, i) => {
+        const opt = document.createElement("option");
+        opt.value = String(i + 1);
+        opt.textContent = name;
+        month.appendChild(opt);
+    });
+    const today = new Date();
+    month.value = String(entry.month || today.getMonth() + 1);
+    const day = document.createElement("input");
+    day.type = "number"; day.min = "1"; day.max = "31"; day.className = "pd-day";
+    day.value = String(entry.day || today.getDate());
+    day.title = day.placeholder = i18nText("portal.radar.personal.day", "Day");
+    const text = document.createElement("input");
+    text.type = "text"; text.maxLength = 40; text.className = "pd-text wide";
+    text.value = entry.text || "";
+    text.placeholder = personalTextPlaceholder(kind.value);
+    kind.addEventListener("change", () => { text.placeholder = personalTextPlaceholder(kind.value); });
+    const year = document.createElement("input");
+    year.type = "number"; year.min = "1900"; year.max = "2200"; year.className = "pd-year";
+    year.value = entry.year ? String(entry.year) : "";
+    year.title = year.placeholder = i18nText("portal.radar.personal.year", "Year (optional)");
+    const remove = document.createElement("button");
+    remove.type = "button"; remove.className = "btn btn-sm";
+    remove.textContent = i18nText("portal.radar.personal.remove", "Remove");
+    remove.addEventListener("click", () => row.remove());
+    [kind, month, day, text, year, remove].forEach((el) => row.appendChild(el));
+    list.appendChild(row);
+}
+function renderPersonalDays(days) {
+    const list = $("personal_days_list");
+    if (!list) return;
+    list.replaceChildren();
+    days.forEach((d) => addPersonalRow(d));
+}
+function collectPersonalDays() {
+    return Array.from(document.querySelectorAll("#personal_days_list .personal-row")).map((row) => ({
+        kind: row.querySelector(".pd-kind").value,
+        month: Number(row.querySelector(".pd-month").value),
+        day: Number(row.querySelector(".pd-day").value),
+        year: row.querySelector(".pd-year").value ? Number(row.querySelector(".pd-year").value) : null,
+        text: row.querySelector(".pd-text").value.trim(),
+    })).filter((d) => d.text);
+}
+async function savePersonalDays() {
+    clearStatus("personal-status");
+    try {
+        const res = await jsonFetch("/radar", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                personal_days: collectPersonalDays(),
+                personal_days_enabled: $("personal_days_enabled").checked,
+                personal_days_sounds: $("personal_days_sounds").checked,
+                personal_days_show_time: $("personal_days_show_time").value || "08:00",
+            }),
+        });
+        if (res && Array.isArray(res.personal_days)) renderPersonalDays(res.personal_days);
+        showStatus("personal-status", i18nText("portal.radar.personal.saved", "Personal days saved."));
+    } catch (e) {
+        showStatus("personal-status", e.message, true);
+    }
+}
+if ($("btn-personal")) $("btn-personal").addEventListener("click", savePersonalDays);
+if ($("btn-personal-add")) $("btn-personal-add").addEventListener("click", () => addPersonalRow());
+async function personalPreview(mode) {
+    clearStatus("personal-preview-status");
+    const failed = i18nText("portal.radar.personal.preview.failed", "Could not start the preview.");
+    try {
+        const res = await fetch("/personal-days/preview", {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+            showStatus("personal-preview-status", data.message || failed, true);
+        } else if (mode === "stop") {
+            showStatus("personal-preview-status", i18nText("portal.radar.personal.preview.stopped", "Preview stopped."));
+        } else {
+            showStatus("personal-preview-status", i18nText("portal.radar.personal.preview.started", "Show started! Watch the radar."));
+        }
+    } catch (err) {
+        showStatus("personal-preview-status", failed, true);
+    }
+}
+if ($("btn-personal-preview")) $("btn-personal-preview").addEventListener("click", () => personalPreview("start"));
+if ($("btn-personal-stop")) $("btn-personal-stop").addEventListener("click", () => personalPreview("stop"));
 function syncSantaVolumeLabel(snd) {
     const el = $(`santa_${snd}_volume`);
     const lab = $(`santa_${snd}_volume_label`);
@@ -5615,7 +5770,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // rides along at the bottom of the screen while the section is open.
     (function stickySaveBars() {
         const ids = [
-            "btn-language-region", "btn-radar", "btn-santa", "btn-newyear", "btn-dump1090",
+            "btn-language-region", "btn-radar", "btn-santa", "btn-newyear", "btn-personal", "btn-dump1090",
             "btn-route-source-order", "btn-position-sources", "btn-alerts",
             "btn-save-reload", "btn-save-lofi", "btn-offhours", "btn-targets",
             "btn-weather", "btn-atc-save", "btn-keys-save",
