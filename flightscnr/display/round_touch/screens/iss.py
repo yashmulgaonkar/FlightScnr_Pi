@@ -2007,6 +2007,34 @@ def _draw_live_hud(surface: pygame.Surface, now: float) -> None:
         aa_draw.rect(back, (28, 30, 34, fill[3]), back.get_rect(), border_radius=box.height // 2)
         surface.blit(back, box)
     _draw_over_value(surface, place_top, place, font, color, now, max_w=room)
+    if _live_surface is not None:
+        _draw_iss_time(surface, now, below=max(bottom, place_top + font.get_height()))
+
+
+def iss_time_text(now: float) -> str:
+    """The station's clock: it keeps GMT (UTC), in the user's 12/24 h style."""
+    from datetime import datetime, timezone
+
+    from display.round_touch import radar_hud
+
+    clock, ampm = radar_hud._time_strings(datetime.fromtimestamp(now, timezone.utc))
+    return tr("iss.live_time", time=f"{clock} {ampm} GMT" if ampm else f"{clock} GMT")
+
+
+def _draw_iss_time(surface: pygame.Surface, now: float, *, below: int) -> None:
+    """"Local ISS time" in a see-through pill just inside the top of the picture."""
+    from display.round_touch import radar_hud
+
+    _glyph, fill = radar_hud._hud_chrome()
+    font = draw.load_font(theme.s(11), bold=True)
+    text = font.render(iss_time_text(now), True, (236, 240, 244))
+    pad_x, pad_y = theme.s(8), theme.s(2)
+    box = pygame.Rect(0, 0, text.get_width() + pad_x * 2, text.get_height() + pad_y * 2)
+    box.midtop = (theme.CENTER_X, below + theme.s(6))
+    back = pygame.Surface(box.size, pygame.SRCALPHA)
+    aa_draw.rect(back, (28, 30, 34, fill[3]), back.get_rect(), border_radius=box.height // 2)
+    surface.blit(back, box)
+    surface.blit(text, text.get_rect(center=box.center))
 
 
 def live_frame_seq() -> int:
