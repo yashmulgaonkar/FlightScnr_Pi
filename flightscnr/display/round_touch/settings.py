@@ -9,6 +9,7 @@
 
 """Persisted UI settings for round touch display."""
 
+import calendar
 import json
 import logging
 import math
@@ -471,6 +472,11 @@ _defaults = {
     "new_year_fireworks": True,
     "new_year_beam": True,
     "new_year_melody": True,
+    # Personal days: birthdays, anniversaries and custom days (portal list).
+    "personal_days": [],
+    "personal_days_enabled": True,
+    "personal_days_show_time": "08:00",
+    "personal_days_sounds": True,
     "show_restricted_airspace": False,
     # FAA temporary flight restrictions (US).
     "show_tfrs": False,
@@ -1564,6 +1570,10 @@ def _settings_snapshot(state: dict) -> tuple:
         bool(state.get("santa_festive", True)),
         clamp_sfx_volume(state.get("santa_bells_volume", 80)),
         clamp_sfx_volume(state.get("santa_hohoho_volume", 80)),
+        json.dumps(state.get("personal_days") or [], sort_keys=True),
+        bool(state.get("personal_days_enabled", True)),
+        str(state.get("personal_days_show_time", "08:00")),
+        bool(state.get("personal_days_sounds", True)),
         bool(state.get("show_restricted_airspace")),
         bool(state.get("show_tfrs")),
         state.get("show_airport_centerlines"),
@@ -2686,6 +2696,104 @@ def set_new_year_flag(key: str, enabled: bool) -> None:
     if key not in NEW_YEAR_FLAGS:
         raise ValueError(f"Unknown New Year option: {key}")
     _state[key] = bool(enabled)
+    _save(_state)
+
+
+PERSONAL_DAY_KINDS = ("birthday", "anniversary", "custom")
+PERSONAL_DAYS_MAX = 20
+PERSONAL_DAY_TEXT_MAX = 40
+PERSONAL_DAYS_SHOW_DEFAULT = "08:00"
+PERSONAL_DAYS_FLAGS = ("personal_days_enabled", "personal_days_sounds")
+# Days per month, allowing Feb 29 (shown on Feb 28 in other years).
+_MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def _personal_day(entry) -> dict | None:
+    """One cleaned entry, or None when it cannot be a real day."""
+    if not isinstance(entry, dict):
+        return None
+    kind = str(entry.get("kind") or "birthday").strip().lower()
+    if kind not in PERSONAL_DAY_KINDS:
+        return None
+    try:
+        month, day = int(entry.get("month")), int(entry.get("day"))
+    except (TypeError, ValueError):
+        return None
+    if not (1 <= month <= 12 and 1 <= day <= _MONTH_DAYS[month - 1]):
+        return None
+    year = entry.get("year")
+    if year in (None, "", 0, "0"):
+        year = None
+    else:
+        try:
+            year = int(year)
+        except (TypeError, ValueError):
+            return None
+        if not (1900 <= year <= 2200):
+            return None
+        if month == 2 and day == 29 and not calendar.isleap(year):
+            return None
+    text = " ".join(str(entry.get("text") or "").split())
+    text = "".join(ch for ch in text if ch.isprintable())[:PERSONAL_DAY_TEXT_MAX].strip()
+    if not text:
+        return None
+    return {"kind": kind, "month": month, "day": day, "year": year, "text": text}
+
+
+def normalise_personal_days(value) -> list[dict]:
+    """Cleaned personal days; unusable entries are dropped, at most PERSONAL_DAYS_MAX."""
+    out: list[dict] = []
+    for entry in value if isinstance(value, (list, tuple)) else []:
+        clean = _personal_day(entry)
+        if clean is not None:
+            out.append(clean)
+        if len(out) >= PERSONAL_DAYS_MAX:
+            break
+    return out
+
+
+def personal_days() -> list[dict]:
+    return normalise_personal_days(_state.get("personal_days"))
+
+
+def set_personal_days(value) -> list[dict]:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("Personal days must be a list")
+    days = normalise_personal_days(value)
+    _state["personal_days"] = days
+    _save(_state)
+    return days
+
+
+def personal_days_enabled() -> bool:
+    return bool(_state.get("personal_days_enabled", True))
+
+
+def personal_days_sounds() -> bool:
+    """Fireworks bangs during the personal-day show."""
+    return bool(_state.get("personal_days_sounds", True))
+
+
+def set_personal_days_flag(key: str, enabled: bool) -> None:
+    if key not in PERSONAL_DAYS_FLAGS:
+        raise ValueError(f"Unknown personal days option: {key}")
+    _state[key] = bool(enabled)
+    _save(_state)
+
+
+def personal_days_show_time() -> str:
+    """'HH:MM' (24 h) when the day's celebration show plays."""
+    try:
+        return normalise_santa_bedtime(_state.get("personal_days_show_time")) or PERSONAL_DAYS_SHOW_DEFAULT
+    except ValueError:
+        return PERSONAL_DAYS_SHOW_DEFAULT
+
+
+def set_personal_days_show_time(value) -> None:
+    text = normalise_santa_bedtime(value)
+    if not text:
+        raise ValueError("Show time must be HH:MM")
+    _state["personal_days_show_time"] = text
     _save(_state)
 
 
