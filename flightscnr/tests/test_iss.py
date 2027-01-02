@@ -656,13 +656,13 @@ class TestDraw(unittest.TestCase):
         inject_fix_for_tests(0.0, 10.0, 0.0)
         iss_screen.draw_iss(surface, now=0.0)
         rect = iss_screen.map_rect()
-        accent = iss_screen._accent()
         bright = 0
         for x in range(rect.left, rect.right, 2):
             for y in range(rect.top, rect.bottom, 2):
                 pixel = surface.get_at((x, y))
-                if all(abs(pixel[i] - accent[i]) < 40 for i in range(3)):
-                    bright += 1
+                for rgb in (iss_screen.TRACK_SUNLIT, iss_screen.TRACK_SHADOW):
+                    if all(abs(pixel[i] - rgb[i]) < 40 for i in range(3)):
+                        bright += 1
         self.assertGreater(bright, 20, "the ground track should cross the chart")
 
     def test_mercator_axes(self):
@@ -814,29 +814,39 @@ class TestDraw(unittest.TestCase):
             self._with_side(side, check)
 
     def test_accent_follows_the_radar_theme_colour(self):
-        inject_fix_for_tests(0.0, 10.0, 0.0)
         original = theme.SWEEP
         try:
             theme.SWEEP = (200, 40, 220)
             self.assertEqual(iss_screen._accent(), (200, 40, 220))
-            surface = self._surface()
-            iss_screen.draw_iss(surface, now=0.0)
-            rect = iss_screen.map_rect()
-            hits = sum(
+        finally:
+            theme.SWEEP = original
+
+    def test_track_is_coloured_sunlit_and_shadow(self):
+        # The track means day/night in every theme, so it ignores the accent.
+        inject_fix_for_tests(0.0, 10.0, 0.0)
+        surface = self._surface()
+        iss_screen.draw_iss(surface, now=0.0)
+        rect = iss_screen.map_rect()
+
+        def hits(rgb):
+            return sum(
                 1
                 for x in range(rect.left, rect.right, 2)
                 for y in range(rect.top, rect.bottom, 2)
-                if all(abs(surface.get_at((x, y))[i] - (200, 40, 220)[i]) < 40 for i in range(3))
+                if all(abs(surface.get_at((x, y))[i] - rgb[i]) < 40 for i in range(3))
             )
-            self.assertGreater(hits, 20, "the track should use the theme colour")
-        finally:
-            theme.SWEEP = original
+
+        self.assertGreater(
+            hits(iss_screen.TRACK_SUNLIT) + hits(iss_screen.TRACK_SHADOW), 20,
+            "the track should be drawn in the sunlit/shadow colours",
+        )
 
     def test_flown_track_has_a_soft_glow_inside_the_chart(self):
         inject_fix_for_tests(-31.5, 149.6, 23.0)
         with_glow = self._surface()
         iss_screen.draw_iss(with_glow, now=23.0)
         without = self._surface()
+        iss_screen._track_cache = None
         with mock.patch.object(iss_screen, "_draw_track_glow"):
             iss_screen.draw_iss(without, now=23.0)
         rect = iss_screen.map_rect()
